@@ -75,10 +75,14 @@ $(DTD_ZIP): $(shell find $(DTD_SRC) -type f 2>/dev/null)
 	zip -rq "$@" "$(DTD_SRC)"
 	@echo "Archive ready: $@"
 
-$(UAV_ZIP): $(shell find $(UAVSDK_SRC) $(UAVVA_SRC) $(UAVGS_SRC) -type f 2>/dev/null)
+# The test suite of uav-vision-analytics (tests/, with its virtual environment and reports) is for developers and CI:
+# it stays in the repository and is left out of the ZIPs.
+UAV_EXCLUDES := '$(UAVVA_SRC)/tests/*'
+
+$(UAV_ZIP): $(shell find $(UAVSDK_SRC) $(UAVVA_SRC) $(UAVGS_SRC) -path '$(UAVVA_SRC)/tests' -prune -o -type f -print 2>/dev/null)
 	@mkdir -p "$(DIST_DIR)"
 	@rm -f "$@"
-	zip -rq "$@" "$(UAVSDK_SRC)" "$(UAVVA_SRC)" "$(UAVGS_SRC)"
+	zip -rq "$@" "$(UAVSDK_SRC)" "$(UAVVA_SRC)" "$(UAVGS_SRC)" -x $(UAV_EXCLUDES)
 	@echo "Archive ready: $@"
 
 # --- Full solution ZIP -------------------------------------------------------
@@ -88,7 +92,7 @@ $(UAV_ZIP): $(shell find $(UAVSDK_SRC) $(UAVVA_SRC) $(UAVGS_SRC) -type f 2>/dev/
 SOLUTION_STAGE := $(BUILD_DIR)/federal-and-aerospace-ai-suite
 
 $(SOLUTION_ZIP): \
-		$(shell find $(HANDHELD_SRC) $(DTD_SRC) $(UAVSDK_SRC) $(UAVVA_SRC) $(UAVGS_SRC) docs -type f 2>/dev/null) \
+		$(shell find $(HANDHELD_SRC) $(DTD_SRC) $(UAVSDK_SRC) $(UAVVA_SRC) $(UAVGS_SRC) docs -path '$(UAVVA_SRC)/tests' -prune -o -type f -print 2>/dev/null) \
 		README.md
 	@echo ">> Staging federal-and-aerospace-ai-suite (full solution)"
 	@rm -rf "$(SOLUTION_STAGE)"
@@ -103,6 +107,7 @@ $(SOLUTION_ZIP): \
 		--exclude='handheld-multi-modal/docs/application' \
 		--exclude='handheld-multi-modal/.env' \
 		--exclude='handheld-multi-modal/.demo-assets.lock' \
+		--exclude='$(UAVVA_SRC)/tests' \
 		./ "$(SOLUTION_STAGE)/federal-and-aerospace-ai-suite/"
 	@mkdir -p "$(DIST_DIR)"
 	@rm -f "$@"
