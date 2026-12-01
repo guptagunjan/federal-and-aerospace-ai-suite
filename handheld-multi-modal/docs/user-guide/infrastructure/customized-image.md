@@ -229,7 +229,7 @@ Validate and build this variant using the same commands as the default template 
 
 Expected output artifact type:
 
-- compressed raw image (`.raw.gz`)
+- ISO image (`.iso`)
 
 ### Safety and rollback
 
