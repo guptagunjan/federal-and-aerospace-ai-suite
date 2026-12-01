@@ -38,30 +38,30 @@ workspace (for example, `/home/user`).
 export ICT_HOME=$(pwd)/image-composer-tool
 ```
 
+### Install image composition prerequisites
+
+These packages are required before composing any image:
+
+```bash
+sudo apt install systemd-ukify golang mmdebstrap
+```
+
+Follow the instructions at [Image Composition Prerequisites](https://docs.openedgeplatform.intel.com/dev/platform-software/image-composer-tool/get-started/installation.html#image-composition-prerequisites) if you face issues installing packages using apt.
+
+> [!NOTE]
+> `mmdebstrap` version 0.8.x (shipped with Ubuntu OS version 22.04) has known
+> issues. Ensure you have version 1.4.3 or later. On Ubuntu OS version 23.04 or later, the
+> repository version is sufficient.
+
 ### Build the tool
 
-Produces `./image-composer-tool` in the repo root:
+Produces `./image-composer-tool` and `live-installer` in the repo root:
 
 ```bash
 cd "$ICT_HOME"
 go build -buildmode=pie -ldflags "-s -w" ./cmd/image-composer-tool
 go build -buildmode=pie -o ./build/live-installer ./cmd/live-installer
 ```
-
-### Install image composition prerequisites
-
-These packages are required before composing any image:
-
-```bash
-sudo apt install systemd-ukify mmdebstrap
-```
-
-Follow the instructions at [Image Composition Prerequisites](https://docs.openedgeplatform.intel.com/dev/image-composer-tool/get-started/installation.html#image-composition-prerequisites) if you face issues installing packages using apt.
-
-> [!NOTE]
-> `mmdebstrap` version 0.8.x (shipped with Ubuntu OS version 22.04) has known
-> issues. Ensure you have version 1.4.3 or later. On Ubuntu OS version 23.04 or later, the
-> repository version is sufficient.
 
 ### Configure the template
 
@@ -169,7 +169,7 @@ Remove filesystem on USB stick and write ISO file. Make sure to replace `sdb` to
 ```bash
 sudo umount /dev/sdb || echo "not mounted"
 sudo wipefs --all /dev/sdb
-sudo dd if=workspace/ubuntu-ubuntu24-x86_64/imagebuild/Default_ISO/fedaero-handheld-blueprint-docker-ubuntu-unattended-24.04.iso of=/dev/sdb bs=16M status=progress oflag=sync
+sudo dd if=$ICT_HOME/workspace/ubuntu-ubuntu24-x86_64/imagebuild/Default_ISO/fedaero-handheld-blueprint-docker-ubuntu-unattended-24.04.iso of=/dev/sdb bs=16M status=progress oflag=sync
 ```
 
 After writing is done, remove USB stick from computer, connect it to target system and go into BIOS settings of target system. Select **Boot → Boot options** and select USB stick as boot device. Save changes and reboot. After reboot, automatic installation will start.

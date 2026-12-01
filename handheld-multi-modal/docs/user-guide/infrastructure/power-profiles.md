@@ -238,17 +238,17 @@ sudo turbostat -S --interval 1 --num_iterations 60 \
 > way to either.
 
 Validate a profile or cap under real load with `stress_gen.sh` (wraps
-`stress-ng`). No `sudo` needed — it runs as the current user:
+`stress-ng`).
 
 ```bash
 # All CPUs at 100% + 12 iGPU workers, until Ctrl-C
-tools/power-tuning/stress_gen.sh
+sudo tools/power-tuning/stress_gen.sh
 
 # 4 CPU workers at 80%, no GPU load, for 2 minutes
-tools/power-tuning/stress_gen.sh --cpus 4 --load 80 --gpu 0 --duration 2m
+sudo tools/power-tuning/stress_gen.sh --cpus 4 --load 80 --gpu 0 --duration 2m
 
 # CPU + iGPU burn-in for 5 minutes
-tools/power-tuning/stress_gen.sh --gpu 8 --duration 5m
+sudo tools/power-tuning/stress_gen.sh --gpu 8 --duration 5m
 ```
 
 | Option | Meaning |
