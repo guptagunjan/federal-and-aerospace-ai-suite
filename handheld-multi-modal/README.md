@@ -10,9 +10,10 @@ on the device and is built from published container images from Open Edge Platfo
 plus an application Backend and browser UI. Models are downloaded on the first start; after that,
 all inference runs locally, the application works offline, and data does not leave the device.
 
-The application can be deployed on top of the Edge Node Infrastructure software - an edge
-computing platform, which enables hardware acceleration capabilities. See
-[Infrastructure Setup](docs/user-guide/infrastructure-setup.md) for build and provisioning steps.
+The application can be deployed on top of the Open Edge Platform Infrastructure software - an
+edge computing platform, which enables hardware acceleration capabilities. See
+[Infrastructure Setup](docs/user-guide/infrastructure-setup.md) for build and provisioning
+steps.
 
 ![Operator console: live camera with detection boxes, object tracks with evidence images, open alerts, model placement, and resource telemetry with per-service CPU and memory use](docs/user-guide/_assets/operator-ui.jpg)
 

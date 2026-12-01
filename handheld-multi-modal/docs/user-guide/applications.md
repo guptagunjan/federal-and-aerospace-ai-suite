@@ -1,7 +1,7 @@
 # Reference Applications
 
-Reference applications run on top of the Edge Node Infrastructure software platform, which
-provides the drivers and runtimes for Intel® GPU and NPU acceleration. Set up the platform
+Reference applications run on top of the Open Edge Platform Infrastructure software platform,
+which provides the drivers and runtimes for Intel® GPU and NPU acceleration. Set up the platform
 first, as described in [Infrastructure Setup](./infrastructure-setup.md), and then deploy
 one or more of the following applications:
 

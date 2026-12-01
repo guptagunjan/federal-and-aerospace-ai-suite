@@ -4,7 +4,8 @@
 
 The [Edge Workloads and Benchmarks](https://github.com/open-edge-platform/edge-workloads-and-benchmarks) suite validates Intel edge platform performance across four workload categories: vision AI inference, hardware-accelerated media processing, end-to-end video analytics pipelines, and generative AI. It measures throughput, latency, power consumption, and power efficiency across CPU, GPU, and NPU devices.
 
-Use this guide after provisioning an edge node with the Infrastructure software to quantify platform performance and validate hardware acceleration readiness.
+Use this guide after provisioning an edge node with the infrastructure software to quantify
+platform performance and validate hardware acceleration readiness.
 
 The Handheld Multi-Modal application itself reports live CPU, memory, GPU, NPU, and power
 telemetry in the **Resources** panel of the operator console. See the

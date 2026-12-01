@@ -1,6 +1,9 @@
 # Infrastructure AI Agent Integration
 
-The Open edge Platform Infrastructure software ships a set of agent skills that let you run platform workflows through natural language, using GitHub Copilot or Claude Code. Instead of manually running scripts and commands, describe the outcome you want and the agent takes care of the rest.
+The Open Edge Platform Infrastructure software ships with a set of agent skills that let you run
+platform workflows through natural language, using GitHub Copilot or Claude Code. Instead of
+manually running scripts and commands, describe the outcome you want and the agent takes care
+of the rest.
 
 Some skills are meant to run from the `edge-node-infrastructure-blueprint` folder, while others are meant to run directly in the `image-composer-tool`.
 

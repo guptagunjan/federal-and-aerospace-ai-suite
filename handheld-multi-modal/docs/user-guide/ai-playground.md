@@ -1,8 +1,3 @@
-<!--
-SPDX-FileCopyrightText: (C) 2026 Intel Corporation
-SPDX-License-Identifier: Apache-2.0
--->
-
 # AI Playground — FedAero Setup Guide
 
 AI Playground is an open source generative AI application suite for offline Ai chat, code
@@ -10,7 +5,7 @@ assistance, document search, image analysis, and image and video generation. All
 powered by your PC’s Intel® Core™ Ultra with built-in Intel® Arc™ GPU or discrete Intel® Arc™
 GPU Series A or B with 8GB+ of vRAM.
 
-**Edge Node Infrastructure software (ENIs)** images ship with GPU, NPU, and compute-runtime
+**Open Edge Platform Infrastructure software** images ship with GPU, NPU, and compute-runtime
 drivers pre-installed. This guide covers how to install and run AI Playground on an ENIs
 system.
 
