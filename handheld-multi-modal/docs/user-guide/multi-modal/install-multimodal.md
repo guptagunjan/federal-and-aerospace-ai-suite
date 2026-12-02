@@ -47,56 +47,33 @@ After installation is done, start application by running
 openedge-cli start handheld_multi_modal
 ```
 
-## Deploying the Application with different settings
+> [!NOTE]
+> `openedge-cli start` runs without cameras. Use [Starting with Demo Cameras](#starting-with-demo-cameras) for sample feeds, or [Adding Cameras](access-application.md#adding-cameras) for your own.
 
-If you want to use application with non-default settings, that are described in [openedge-cli start](#installing-application), you can modify options as following:
+## Starting with Demo Cameras
 
-Go into application folder
-
-```bash
-cd ~/.local/open-edge-platform/handheld-multi-modal
-```
-
-Start the application with the looping demo camera feeds:
+To launch the application with looping sample camera feeds:
 
 ```bash
+cd ~/.local/open-edge-platform/handheld-multi-modal/handheld-multi-modal
 make demo-up
 ```
 
-Or start it without demo cameras, and add your own cameras later in the console:
+`make demo-up` downloads the demo videos and waits until both demo cameras produce detections and annotated video, printing progress every 30 seconds.
 
-```bash
-make up
-```
+> [!NOTE]
+> First start prompts to accept third-party licenses from [third-party-components.spdx](../../../third-party-components.spdx) (pass `CONFIRM=yes` to skip) and can take up to 90 minutes to download and convert models.
 
-Both targets check the host and then list the third-party container images, Python packages,
-models, and (for `make demo-up`) demo videos they download, with their licenses, and ask you
-to accept them. Answer `y` to continue, or pass `CONFIRM=yes` to accept without the question,
-for example in scripts: `make demo-up CONFIRM=yes`. The list is generated from
-[`third-party-components.spdx`](../../../third-party-components.spdx).
+## Custom Deployment Options
 
-They then download the YOLO26s INT8 detector through the Model Download
-microservice, generate a self-signed TLS certificate for `localhost`, build the Backend image,
-and start every service. `make demo-up` also downloads the demo videos and waits until both
-demo cameras produce detections and annotated video. While waiting, Make prints progress and
-the latest error every 30 seconds.
+From `~/.local/open-edge-platform/handheld-multi-modal/handheld-multi-modal`, run `make` to list all commands, or use:
 
-The first start downloads and converts the language, speech-to-text, and text-to-speech models
-through their stock microservices and can take up to 90 minutes, depending on network bandwidth.
-Later starts use the cached models and do not need Internet access.
-
-Run `make` on its own to list all commands. Use `CAMERAS=1` to start a single demo camera and
-`TTS_DEVICE=GPU` to run text-to-speech on the GPU instead of the CPU, for example:
-
-```bash
-make demo-up CAMERAS=1
-```
-
-Optionally, load the synthetic example mission document:
-
-```bash
-make demo-mission
-```
+| Command | Purpose |
+| ------- | ------- |
+| `make demo-up CAMERAS=1` | Start with a single demo camera |
+| `make demo-up TTS_DEVICE=GPU` | Run text-to-speech on the GPU instead of the CPU |
+| `make up` | Start without cameras (see [Adding Cameras](access-application.md#adding-cameras)) |
+| `make demo-mission` | Load the synthetic example mission document |
 
 ## Verifying the Installation
 
