@@ -167,14 +167,14 @@ sdb           8:16   1  28.7G  0 disk
 Remove filesystem on USB stick and write ISO file. Make sure to replace `sdb` to correct path if it is different using output from previous command.
 
 ```bash
-sudo umount /dev/sdb || echo "not mounted"
+sudo umount /dev/sdb* || echo "not mounted"
 sudo wipefs --all /dev/sdb
 sudo dd if=$ICT_HOME/workspace/ubuntu-ubuntu24-x86_64/imagebuild/Default_ISO/fedaero-handheld-blueprint-docker-ubuntu-unattended-24.04.iso of=/dev/sdb bs=16M status=progress oflag=sync
 ```
 
 After writing is done, remove USB stick from computer, connect it to target system and go into BIOS settings of target system. Select **Boot → Boot options** and select USB stick as boot device. Save changes and reboot. After reboot, automatic installation will start.
 
-After OS is installed, follow [Deploy Application](../multi-modal/install-multimodal.md) using `openedge-cli` tool to install application.
+After the OS is installed, configure connection and/or proxy to access Internet and wait for around ~5 minutes for automatic updates to finish. After that, follow [Deploy Application](../multi-modal/install-multimodal.md) using `openedge-cli` tool to install application.
 
 ## Package curation and template customization
 

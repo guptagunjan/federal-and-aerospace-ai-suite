@@ -6,8 +6,8 @@ powered by your PC’s Intel® Core™ Ultra with built-in Intel® Arc™ GPU or
 GPU Series A or B with 8GB+ of vRAM.
 
 **Open Edge Platform Infrastructure software** images ship with GPU, NPU, and compute-runtime
-drivers pre-installed. This guide covers how to install and run AI Playground on an ENIs
-system.
+drivers pre-installed. This guide covers how to install and run AI Playground on an 
+system that is configured according to [infrastructure setup](./infrastructure-setup.md).
 
 For more information about AI Playground features, see
 [`AI Playground Documentation`](https://github.com/intel/AI-Playground/blob/main/readme.md).
@@ -21,18 +21,18 @@ For GPU driver requirements on standalone Ubuntu, see
 3. [Download and install AI Playground](#3-download-and-install-ai-playground)
 4. [First run and backend setup](#4-first-run-and-backend-setup)
 5. [Verify GPU and NPU are detected](#5-verify-gpu-and-npu-are-detected)
-6. [Known ENIs-specific issues and fixes](#6-known-enis-specific-issues-and-fixes)
+6. [Known infrastructure-specific issues and fixes](#6-known-infrastructure-specific-issues-and-fixes)
 7. [Uninstall](#7-uninstall)
 
 ## 1. Prerequisites and hardware
 
-**What ENIs provides (already installed):**
+**What infrastrcture provides (already installed):**
 
 - Intel GPU compute-runtime (`libze-intel-gpu1`, `intel-igc-*`, `intel-gmmlib`)
 - Level Zero loader (`level-zero` package, `libze_loader.so.1`)
 - Intel NPU userspace driver (`intel-driver-compiler-npu`, `intel-fw-npu`, `intel-level-zero-npu`)
 - Vulkan loader and Intel ANV driver (`libvulkan1`, `mesa-vulkan-drivers`) — for llama.cpp GPU
-- Kernel with `xe` driver support (kernel ≥ 6.10 or ENIs-supplied 6.18-intel)
+- Kernel with `xe` driver support (kernel ≥ 6.10 or ICT-supplied 7.0 kernel)
 - System proxy variables in `/etc/environment`
 
 **Before installing AI Playground, add** UV proxy environment variables to `/etc/environment`
@@ -49,7 +49,7 @@ AI Playground UI on first run.
 
 ## 2. Proxy configuration
 
-ENIs images ship with `http_proxy` / `https_proxy` already set in `/etc/environment`.
+ICT images ship with `http_proxy` / `https_proxy` already set in `/etc/environment`.
 The UV-specific proxy variables still need to be added —
 uv (AI Playground's Python package manager) reads `UV_HTTP_PROXY` / `UV_HTTPS_PROXY`
 in addition to the standard environment proxy.
@@ -89,7 +89,7 @@ EOF
 > Changes to `/etc/environment` only take effect after a **logout and re-login**.
 > The GNOME desktop launcher reads the PAM session environment set at login time — it does not
 > inherit variables exported in a terminal. Skipping the re-login is the most common cause of
-> backend install failures on ENIs.
+> backend install failures.
 
 After re-login, confirm all proxy vars are present and contain no quote characters:
 
@@ -102,15 +102,15 @@ printenv | grep -i proxy
 
 ### Download the installer
 
-**AI Playground 3.1.2-beta-hf2:**
+**AI Playground v3.3.0-beta-rc2:**
 
-- [Release Notes](https://github.com/intel/AI-Playground/releases/tag/v3.2.0-beta-rc2)
-- [Linux Installer (.deb)](https://github.com/intel/AI-Playground/releases/download/v3.2.0-beta-rc2/AI-Playground-installer.deb)
+- [Release Notes](https://github.com/intel/AI-Playground/releases/tag/v3.3.0-beta-rc2)
+- [Linux Installer (.deb)](https://github.com/intel/AI-Playground/releases/download/v3.3.0-beta-rc2/AI-Playground-installer.deb)
 
 ```bash
 curl -fL --proxy "$http_proxy" \
   -o ~/AI-Playground.deb \
-  "https://github.com/intel/AI-Playground/releases/download/v3.2.0-beta-rc2/AI-Playground-installer.deb"
+  "https://github.com/intel/AI-Playground/releases/download/v3.3.0-beta-rc2/AI-Playground-installer.deb"
 ```
 
 ### Install the .deb
@@ -124,7 +124,7 @@ sudo apt install ~/AI-Playground.deb
 
 ### Add the user to render and video groups
 
-If not already done by the ENIs image:
+If not already done by the ICT image:
 
 ```bash
 sudo gpasswd -a "$USER" render
@@ -150,7 +150,7 @@ ai-playground
 
 ### Hardware Profile
 
-On initial set up, AI Playground detects your hardware profile and selects the appropriate feature mode (Studio, Essentials, Nvidia) to install. For ENIs systems (Intel Core Ultra - Panther Lake ), AI Playground Studio will be selected by default. Leave this as selected.
+On initial set up, AI Playground detects your hardware profile and selects the appropriate feature mode (Studio, Essentials, Nvidia) to install. For ICT systems on [supported platforms](https://docs.openedgeplatform.intel.com/dev/platform-software/edge-pack/get-started/system-requirements.html), AI Playground Studio will be selected by default. Leave this as selected.
 
 ### Backend installation
 
@@ -216,7 +216,7 @@ After installing the ComfyUI backend:
 
 ---
 
-## 6. Known ENIs-specific issues and fixes
+## 6. Known infrastructure-specific issues and fixes
 
 ### Backend installation fails with proxy / network errors
 
@@ -230,11 +230,11 @@ without proxy variables exported in `~/.profile` or `~/.bashrc`. Only variables 
 **Fix:** Confirm `/etc/environment` has both the system proxy and UV proxy vars (§2), then
 log out and back in. Confirm with `printenv http_proxy UV_HTTP_PROXY` in a new terminal.
 
-### ENIs GPU stack — Level Zero package naming
+### ICT GPU stack — Level Zero package naming
 
-ENIs ships Level Zero as the `level-zero` package (not `libze1`). These are the same loader
+ICT ships Level Zero as the `level-zero` package (not `libze1`). These are the same loader
 under different package names for different Ubuntu generations. Installing `libze1` from the
-Intel apt repo on top of the ENIs `level-zero` package will conflict.
+Intel apt repo on top of the ICT `level-zero` package will conflict.
 
 ### Disk space — model storage
 
@@ -260,7 +260,7 @@ Models are stored at `~/.local/share/ai-playground/resources/models/`.
 
 **Symptom:** GPU monitoring tools (e.g. `intel_gpu_top`) show no data or fail to start.
 
-**Cause:** ENIs uses the `xe` kernel driver (not `i915`). `intel_gpu_top` does not support
+**Cause:** ICT uses the `xe` kernel driver (not `i915`). `intel_gpu_top` does not support
 `xe`.
 
 GPU frequency is readable via sysfs without any permission changes:

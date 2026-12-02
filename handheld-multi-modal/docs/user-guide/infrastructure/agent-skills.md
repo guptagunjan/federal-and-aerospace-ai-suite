@@ -15,7 +15,7 @@ Some skills are meant to run from the `edge-node-infrastructure-blueprint` folde
 | `image-composer-custom` | Create custom disk image templates by extending canonical base templates with additional packages, repositories, and metadata — without touching the original image-templates/ directory | image-composer-tool |
 | `image-composer-list-os` | Create custom disk image templates by extending canonical base templates with additional packages, repositories, and metadata — without touching the original image-templates/ directory | image-composer-tool |
 | `validate-platform-config` | Validates a provisioned edge node — checks k3s pod health, binary paths, cloud-init state, network/proxy settings, and device readiness (GPU VFs, NPU) | edge-node-infrastructure-blueprint |
-| `update-install-packages` | Updates Ubuntu package configuration and installs required packages on a provisioned system | Developer host |
+| `update-install-packages` | Updates Ubuntu package configuration and installs required packages on a provisioned system | edge-node-infrastructure-blueprint |
 | `set-power-profile` | Sets the platform power envelope — a named profile (LowPower 10 W, BalancedLow 15 W, BalancedHigh 20 W, Performance 25 W, MaxPerformance) or a custom PkgWatt (PL1) / SysWatt (psys) envelope with burst ratio and time window | edge-node-infrastructure-blueprint |
 | `set-thermal-profile` | Sets the thermald thermal escalation policy — generates, validates, applies, and verifies staged Fan/Processor/powerclamp trip points (cool, warm, hot, thermal-max, or custom) | edge-node-infrastructure-blueprint |
 | `monitor-power-thermal` | Monitors package temperature and RAPL power domains and logs results (`pt_mon.txt`) | edge-node-infrastructure-blueprint |

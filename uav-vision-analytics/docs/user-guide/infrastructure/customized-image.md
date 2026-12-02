@@ -155,7 +155,7 @@ sudo dd if="$ICT_HOME/workspace/ubuntu-ubuntu24-x86_64/imagebuild/Default_ISO/fe
 Remove the USB stick, connect it to the target system, open the BIOS settings, and select the USB
 stick under **Boot → Boot options**. Save the changes and reboot; the automatic installation starts.
 
-After the OS is installed, install the applications with `openedge-cli`:
+After the OS is installed, configure connection and/or proxy to access Internet and wait for around ~5 minutes for automatic updates to finish. After that, install the applications with `openedge-cli`:
 
 - [Install UAV Vision Analytics on Ubuntu](../uav-vision-analytics/installation-on-ubuntu.md)
 - [Install UAV Ground Station on Ubuntu](../uav-ground-station/installation-on-ubuntu.md)

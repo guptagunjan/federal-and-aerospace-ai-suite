@@ -63,12 +63,12 @@ an interactive architecture page at `/architecture.html`.
 | Alert Agent | `intel/alert-agent-service` | Rule-mode alert dispatch, no LLM in the alert path |
 | Metrics Manager | `intel/metrics-manager` | Hardware telemetry |
 | Model Download | `intel/model-download` | Prepares the YOLO26s OpenVINO™ IR on the first start |
-| MediaMTX | `bluenviron/mediamtx:1.21.3` | RTSP input, WHIP/WHEP relay |
-| Coturn | `coturn/coturn:4.18.0-alpine` | Loopback-only TURN relay for tunnelled browsers |
-| Mosquitto | `eclipse-mosquitto:2.0.22` | MQTT between the pipeline server and the Backend |
-| NGINX | `nginx:1.30.6-alpine` | TLS reverse proxy on `127.0.0.1:8443` |
-| FFmpeg | `bluenviron/mediamtx:1.21.3-ffmpeg` | Demo camera publishers only |
-| Backend and UI | `handheld/backend:dev` (built locally) | Application logic; calls stock microservice APIs only |
+| MediaMTX | `bluenviron/mediamtx` | RTSP input, WHIP/WHEP relay |
+| Coturn | `coturn/coturn` | Loopback-only TURN relay for tunnelled browsers |
+| Mosquitto | `eclipse-mosquitto` | MQTT between the pipeline server and the Backend |
+| NGINX | `nginx` | TLS reverse proxy on `127.0.0.1:8443` |
+| FFmpeg | `bluenviron/mediamtx` | Demo camera publishers only |
+| Backend and UI | `handheld/backend` (built locally) | Application logic; calls stock microservice APIs only |
 
 Open Edge Platform services use unmodified published container images. Exact image tags are pinned in
 [`compose/handheld-multi-modal.yaml`](https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/blob/release-2026.3.0/handheld-multi-modal/compose/handheld-multi-modal.yaml).
