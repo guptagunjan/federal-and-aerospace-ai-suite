@@ -4,7 +4,7 @@ This section covers the AI agent skills and coding-agent workflows available for
 Aerial Vehicle (UAV) Blueprint — from platform-level automation (image build, provisioning,
 power and thermal tuning) to application-level pipeline generation with Intel DL Streamer.
 
-- [DL Streamer Pipelines Guide](infrastructure/build-dlstreamer-pipelines.md) — Building,
+- [DL Streamer Agent Guide](infrastructure/use-dlstreamer-coding-agent.md) — Building,
   running, and troubleshooting DL Streamer video analytics pipelines, including AI-assisted
   pipeline generation with the DL Streamer Coding Agent.
 - [Infrastructure AI Agent Integration](infrastructure/agent-skills.md) — Available
@@ -24,7 +24,7 @@ power and thermal tuning) to application-level pipeline generation with Intel DL
 :::{toctree}
 :hidden:
 
-DL Streamer Pipelines Guide <infrastructure/build-dlstreamer-pipelines.md>
+DL Streamer Pipelines Guide <infrastructure/use-dlstreamer-coding-agent.md>
 Infrastructure AI Agent Integration <infrastructure/agent-skills.md>
 SDK Agent Commands and MCP Tools <infrastructure/uav-sdk-apps-skill.md>
 Vision Analytics skills <https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/tree/release-2026.3.0/uav-vision-analytics/.github/skills>

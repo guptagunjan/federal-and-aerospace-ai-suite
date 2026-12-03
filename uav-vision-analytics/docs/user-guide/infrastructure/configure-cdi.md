@@ -14,6 +14,9 @@ CDI uses predefined YAML specification files in `/etc/cdi/` to describe the devi
 | `intel.com/gpu` | `intel.com-gpu.yaml` | `card0`, `card1`, … | Intel® GPU devices [Physical Function (PF) and SR-IOV Virtual Functions (VFs)] |
 | `intel.com/npu` | `intel.com-npu.yaml` | `npu0`   | Intel® NPU accelerator device |
 
+> [!NOTE]
+> Depending on initialization order at boot, numbers at the end of device names could change. So intead of `/dev/dri/card0` and `/dev/dri/renderD128` you might have `/dev/dri/card1` and `/dev/dri/renderD129` - CDI will properly handle this and will regenerate YAML specification. 
+
 ## Prerequisites
 
 - Open Edge Platform Infrastructure software image deployed
@@ -83,7 +86,7 @@ Expected output — the container sees only the assigned GPU device:
 
 ```text
 card0
-renderD129
+renderD128
 ```
 
 ### NPU Container
@@ -164,8 +167,8 @@ devices:
             - path: /dev/dri/card0
               hostPath: /dev/dri/card0
               type: c
-            - path: /dev/dri/renderD129
-              hostPath: /dev/dri/renderD129
+            - path: /dev/dri/renderD128
+              hostPath: /dev/dri/renderD128
               type: c
         mounts:
             - hostPath: /dev/dri/by-path/pci-0000:00:02.1-card

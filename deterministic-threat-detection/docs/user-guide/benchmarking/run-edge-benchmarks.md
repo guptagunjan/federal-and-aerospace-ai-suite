@@ -206,4 +206,3 @@ make clean-all        # Remove all generated content (models, media, results)
 - [Edge Workloads and Benchmarks Repository](https://github.com/open-edge-platform/edge-workloads-and-benchmarks)
 - [OpenVINO™ Toolkit](https://docs.openvino.ai/)
 - [DL Streamer Documentation](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/index.html)
-- [DL Streamer Pipelines Guide](../infrastructure/build-dlstreamer-pipelines.md) — Building custom pipelines

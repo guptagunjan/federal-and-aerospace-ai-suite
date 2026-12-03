@@ -4,7 +4,7 @@ This section covers the AI agent skills and coding-agent workflows available for
 Mission Sensing Service Blueprint — from platform-level automation (image build, provisioning,
 power and thermal tuning) to application-level pipeline generation with Intel DL Streamer.
 
-- [DL Streamer Pipelines Guide](infrastructure/build-dlstreamer-pipelines.md) — Building,
+- [DL Streamer Agent Guide](infrastructure/use-dlstreamer-coding-agent.md) — Building,
   running, and troubleshooting DL Streamer video analytics pipelines, including AI-assisted
   pipeline generation with the DL Streamer Coding Agent.
 - [Infrastructure AI Agent Integration](infrastructure/agent-skills.md) — Available
@@ -16,7 +16,7 @@ power and thermal tuning) to application-level pipeline generation with Intel DL
 :::{toctree}
 :hidden:
 
-DL Streamer Pipelines Guide <infrastructure/build-dlstreamer-pipelines.md>
+DL Streamer Coding Agent Guide <infrastructure/use-dlstreamer-coding-agent.md>
 Infrastructure AI Agent Integration <infrastructure/agent-skills.md>
 :::
 hide_directive-->

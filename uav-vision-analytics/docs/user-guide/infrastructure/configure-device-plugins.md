@@ -116,7 +116,7 @@ kubectl logs gpu-test
 Expected output:
 
 ```text
-crw-rw---- 1 root render 226, 129 Jun 17 10:00 renderD129
+crw-rw---- 1 root render 226, 129 Jun 17 10:00 renderD128
 GPU accessible
 ```
 

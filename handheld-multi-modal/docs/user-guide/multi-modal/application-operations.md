@@ -34,8 +34,7 @@ make clean-history CONFIRM=yes  # tracks, evidence images, rules, alerts, missio
 make clean-all CONFIRM=yes      # everything above + models, caches, TLS keys
 ```
 
-`clean-history` and `clean-all` refuse to run without `CONFIRM=yes`. Container images are never
-removed or downloaded. Camera crops are owned by a container user; if no application image is
+`clean-history` and `clean-all` refuse to run without `CONFIRM=yes`. Container images are downloaded on first start or imported from bundle and are never deleted on the machine. Camera crops are owned by a container user; if no application image is
 left to delete them, the command finishes and prints the `sudo rm -rf` command to run.
 
 | Option | Default | Meaning |
