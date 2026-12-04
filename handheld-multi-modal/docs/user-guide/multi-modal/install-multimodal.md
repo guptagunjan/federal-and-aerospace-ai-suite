@@ -43,12 +43,21 @@ After installation is done, start application by running
 openedge-cli start handheld_multi_modal
 ```
 
+`openedge-cli start` starts the
+application with looping demo camera feeds, downloads the demo videos, and waits until the
+application is ready.
+
 > [!NOTE]
-> `openedge-cli start` runs without cameras. Use [Starting with Demo Cameras](#starting-with-demo-cameras) for sample feeds, or [Adding Cameras](access-application.md#adding-cameras) for your own.
+> `openedge-cli start` passes `CONFIRM=yes`, which accepts the third-party licenses listed in
+> [third-party-components.spdx](../../../third-party-components.spdx) without a prompt. Review
+> them before you start. The first start can take up to 90 minutes to download and convert
+> models.
 
-## Starting with Demo Cameras
+## Starting with Make
 
-To launch the application with looping sample camera feeds:
+The installer places the application in
+`~/.local/open-edge-platform/handheld-multi-modal/handheld-multi-modal`. You can also start it
+directly from that directory:
 
 ```bash
 cd ~/.local/open-edge-platform/handheld-multi-modal/handheld-multi-modal
@@ -93,10 +102,24 @@ Then open the operator console as described in
 
 ## Stopping and Removing the Application
 
+With the installer:
+
 ```bash
-make stop                      # stop every service; nothing is deleted
-make down                      # remove containers; keep models, history, and TLS keys
-make clean-all CONFIRM=yes     # also delete history, downloaded models, caches, and TLS keys
+openedge-cli stop handheld_multi_modal      # runs make demo-stop; nothing is deleted
+openedge-cli remove handheld_multi_modal    # runs make clean-demo and make clean-all CONFIRM=yes
+```
+
+`openedge-cli remove` deletes the demo videos and running containers, all history, downloaded
+models, caches, and TLS keys, and then removes the application directory. Container images
+remain on the machine.
+
+From the application directory:
+
+```bash
+make stop                           # stop every service; nothing is deleted
+make demo-stop                      # stop every service; nothing is deleted; Stops all additional resources used by `demo-up`
+make down                           # remove containers; keep models, history, and TLS keys
+make clean-all CONFIRM=yes          # also delete history, downloaded models, caches, and TLS keys
 ```
 
 See [Application Operations](application-operations.md) for all lifecycle commands, offline
