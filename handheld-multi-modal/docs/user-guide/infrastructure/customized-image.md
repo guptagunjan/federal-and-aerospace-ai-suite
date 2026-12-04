@@ -28,7 +28,7 @@ This article will show you how to:
 ### Clone the repositories
 
 ```bash
-git clone https://github.com/open-edge-platform/image-composer-tool.git -b 2026.3.0
+git clone https://github.com/open-edge-platform/image-composer-tool.git -b release/ict-2026.3
 ```
 
 Now, you should have the source code available in `image-composer-tool` directory in your

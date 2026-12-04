@@ -20,11 +20,11 @@ openedge-cli remove deterministic_threat_detection
 ## Start the Application
 
 The installer places the application in
-`$HOME/.local/open-edge-platform/openedge-cli/installed/deterministic_threat_detection`. Go to that
+`$HOME/.local/open-edge-platform/federal-and-aerospace-ai-suite/deterministic-threat-detection`. Go to that
 directory and follow the steps in the regular documentation:
 
 ```bash
-cd $HOME/.local/open-edge-platform/openedge-cli/installed/deterministic_threat_detection
+cd $HOME/.local/open-edge-platform/federal-and-aerospace-ai-suite/deterministic-threat-detection
 ```
 
 - [System Requirements](./get-started/system-requirements.md) for the host, TSN and switch preparation.
