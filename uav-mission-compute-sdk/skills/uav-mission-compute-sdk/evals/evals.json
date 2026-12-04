@@ -87,7 +87,7 @@
       "expectations": [
         "Uses make up-ethernet FC_IP=<flight-controller-ip> and states FC_IP is required",
         "References docs/user-guide/ethernet-px4.md for the remote PX4 procedure",
-        "Identifies REST at localhost:8080 and MQTT at localhost:1884",
+        "Identifies REST at localhost:8080 and MQTT at localhost:1883",
         "Identifies raw RTSP at localhost:8554 and Grafana at localhost:3000",
         "Identifies InfluxDB at localhost:8086 and notes observability may be omitted by lean profiles",
         "Does not expose Docker-network-only MediaMTX APIs as normal host-facing services"

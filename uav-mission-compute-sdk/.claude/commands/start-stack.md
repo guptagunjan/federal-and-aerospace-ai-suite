@@ -50,7 +50,7 @@ docker logs realsense-camera-bridge --tail 3
 Look for "Connected to PX4" and camera frame push logs.
 
 ## Access Points
-- MQTT broker: localhost:1884
+- MQTT broker: localhost:1883
 - Companion REST API: localhost:8080
 - RTSP raw stream: rtsp://localhost:8554/uav-1/nadir
 

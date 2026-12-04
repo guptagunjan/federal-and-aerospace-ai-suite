@@ -50,7 +50,7 @@ from report_html import write_html_report  # noqa: E402
 
 
 MQTT_BROKER_HOST = os.getenv("MQTT_BROKER_HOST", "localhost")
-MQTT_BROKER_PORT = int(os.getenv("MQTT_BROKER_PORT", "1884"))
+MQTT_BROKER_PORT = int(os.getenv("MQTT_BROKER_PORT", "1883"))
 UAV_ID         = os.getenv("UAV_ID", "uav-1")
 
 # Repo root — used by --bridge-sweep to locate docker-compose.yml.

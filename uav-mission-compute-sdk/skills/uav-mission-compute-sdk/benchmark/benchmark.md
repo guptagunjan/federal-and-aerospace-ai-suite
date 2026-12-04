@@ -165,7 +165,7 @@ SPDX-License-Identifier: Apache-2.0
 3. ✅ Primary reference: `docs/user-guide/ethernet-px4.md`
 4. ✅ Port reference: `docs/user-guide/ports.md`
 5. ✅ REST: localhost:8080
-6. ✅ MQTT: localhost:1884
+6. ✅ MQTT: localhost:1883
 7. ✅ RTSP: localhost:8554
 8. ✅ Grafana: localhost:3000, InfluxDB: localhost:8086
 

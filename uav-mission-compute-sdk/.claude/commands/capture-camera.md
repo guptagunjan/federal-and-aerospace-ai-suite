@@ -129,7 +129,7 @@ def on_msg(c, u, m):
 
 c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
 c.on_message = on_msg
-c.connect('localhost', 1884)
+c.connect('localhost', 1883)
 c.subscribe('uav/uav-1/camera/nadir/frame')
 c.loop_forever()
 "

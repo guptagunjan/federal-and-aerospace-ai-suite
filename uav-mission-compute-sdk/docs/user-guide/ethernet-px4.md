@@ -288,8 +288,8 @@ infra/scripts/
 
 **`Connection refused` on MQTT in companion-bridge logs**
 - In ethernet mode, `companion-bridge` runs with `network_mode: host` and must
-  reach mosquitto via the published host port (`1884`), not the container port (`1883`).
-  The ethernet override already sets `MQTT_BROKER_PORT=1884` — verify it is applied:
+  reach mosquitto via the published host port (`1883`, bound to `HOST_IP`).
+  The ethernet override already sets `MQTT_BROKER_PORT=1883` — verify it is applied:
   `docker inspect companion-bridge | grep MQTT_BROKER_PORT`
 
 **`FC_IP must be set` error on bridge startup**

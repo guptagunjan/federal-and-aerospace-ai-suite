@@ -357,7 +357,7 @@ In addition to video, live depth statistics are published as JSON so depth
 can be consumed as data, not just as an image:
 
 ```bash
-mosquitto_sub -h localhost -p 1884 -t "uav/uav-1/camera/depth/depth_stats"
+mosquitto_sub -h localhost -p 1883 -t "uav/uav-1/camera/depth/depth_stats"
 # {"seq": 128, "min_m": 0.412, "max_m": 6.981, "mean_m": 2.35, "valid_pixels": 289112}
 ```
 
@@ -651,7 +651,7 @@ make up-sim-camera                  # Start PX4 + Gazebo + sim cameras
 make up-usb-camera       # Start PX4 + USB camera bridge
 make up-realsense-camera # Start PX4 + RealSense camera bridge (IR + depth)
 make down                # Stop all containers
-make logs-infra          # Tail infrastructure logs
+make logs                # Tail infrastructure logs
 make clean               # Remove all containers, networks, volumes
 ```
 
@@ -943,9 +943,9 @@ GST_DEBUG=3 gst-launch-1.0 gencamsrc device-index=0 ! fakesink
 ### Resources
 
 - **Aravis Documentation**: https://aravisproject.github.io/
-- **GStreamer gencamsrc**: https://gstreamer.freedesktop.org/documentation/bad/plugins_elements.html
+- **GStreamer gencamsrc**: https://github.com/open-edge-platform/edge-ai-libraries/tree/release-2026.3.0/microservices/dlstreamer-pipeline-server/plugins/camera/src-gst-gencamsrc
 - **GenICam Standard**: https://www.emva.org/standards-technology/genicam/
-- **GigE Vision Standard**: https://www.emva.org/standards-technology/gige-vision/
+- **GigE Vision Standard**: https://en.wikipedia.org/wiki/GigE_Vision
 - **Example**: FLIR Blackfly S on Aravis: https://github.com/aravisproject/aravis/wiki/FLIR-Blackfly-S
 
 ---

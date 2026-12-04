@@ -17,7 +17,7 @@ Validate the UAV infrastructure (PX4 + Gazebo stack) is healthy and streaming.
 - Compose file: `docker-compose.yml` at repo root
 - Core services: mosquitto, mediamtx, px4, companion-bridge, one camera bridge
 - AI helpers (vision-processor): `sample-apps/docker-compose.yml`
-- MQTT broker exposed on host port 1884 (telemetry + detections only)
+- MQTT broker exposed on host port 1883 (telemetry + detections only)
 - MediaMTX RTSP server on host port 8554 (camera streams)
 - Companion REST API at px4-gazebo:8080 (sim) / px4-sitl:8080 (usb) on container network; host: localhost:8080
 - PX4 MAVLink on host UDP ports 14540/14580

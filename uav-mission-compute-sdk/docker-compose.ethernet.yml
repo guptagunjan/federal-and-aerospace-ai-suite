@@ -33,7 +33,7 @@ services:
     environment:
       - PX4_ADDRESS=udpout://${FC_IP:?FC_IP must be set — IP of FC machine running mavlink-router}:14541
       - MQTT_BROKER_HOST=localhost
-      - MQTT_BROKER_PORT=1884
+      - MQTT_BROKER_PORT=1883
       - UAV_ID=${UAV_ID:-uav-1}
       - REST_PORT=8080
     depends_on:

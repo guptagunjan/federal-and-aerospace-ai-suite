@@ -32,7 +32,7 @@ pip install flask==3.0.0 flask-sock==0.7.0 paho-mqtt==2.1.0
 
 # Set environment
 export MQTT_BROKER_HOST=localhost
-export MQTT_BROKER_PORT=1884
+export MQTT_BROKER_PORT=1883
 export UAV_ID=uav-1
 
 # Run

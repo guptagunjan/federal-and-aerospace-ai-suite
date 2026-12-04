@@ -18,7 +18,7 @@ infra/                     Core simulation + messaging (root compose)
 │   ├── usb-camera/        V4L2 webcam → RTSP (usb-camera profile)
 │   └── realsense-camera/  Intel RealSense D400 → RTSP, IR + depth (realsense-camera profile)
 ├── mediamtx/              RTSP server (port 8554) for camera streams
-├── mosquitto/             MQTT broker (host port 1884) for telemetry + detections
+├── mosquitto/             MQTT broker (host port 1883) for telemetry + detections
 └── metrics-manager/       CPU/mem/GPU/NPU/power → InfluxDB + Grafana (observability profile)
 
 sample-apps/               AI helper + demo app (sample-apps/docker-compose.yml)
@@ -61,7 +61,7 @@ corresponding `make up-*` target (each rewrites the relevant `.env` vars).
 > enabling them would require extending the bridge with the corresponding `rs.stream.*` config.
 
 ## MQTT Topics
-All topics use the pattern `uav/{uav_id}/...` (default `uav_id` = `uav-1`) on broker `localhost:1884`.
+All topics use the pattern `uav/{uav_id}/...` (default `uav_id` = `uav-1`) on broker `localhost:1883`.
 
 **Telemetry** (published by `companion-bridge`):
 - `uav/{id}/telemetry/position` — GPS position (lat, lon, altitude)
@@ -85,7 +85,7 @@ All topics use the pattern `uav/{uav_id}/...` (default `uav_id` = `uav-1`) on br
 
 Listen example:
 ```bash
-mosquitto_sub -h localhost -p 1884 -t "uav/uav-1/telemetry/#" -v
+mosquitto_sub -h localhost -p 1883 -t "uav/uav-1/telemetry/#" -v
 ```
 
 ## Commands
@@ -103,7 +103,7 @@ mosquitto_sub -h localhost -p 1884 -t "uav/uav-1/telemetry/#" -v
 ```bash
 make deps          # one-time, from repo root: creates .venv
 cd sample-apps/mission-simulation
-MQTT_BROKER_HOST=localhost MQTT_BROKER_PORT=1884 \
+MQTT_BROKER_HOST=localhost MQTT_BROKER_PORT=1883 \
 REST_API_HOST=localhost REST_API_PORT=8080 \
 ../../.venv/bin/python mission_1_survey.py
 ```

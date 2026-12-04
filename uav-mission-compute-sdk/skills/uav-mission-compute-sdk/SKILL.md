@@ -85,7 +85,7 @@ make clean-all              # Destructive: removes volumes + images
 | Service | Port | Purpose |
 |---------|------|---------|
 | REST API | :8080 | Arm, takeoff, land |
-| MQTT | :1884 | Telemetry + detections |
+| MQTT | :1883 | Telemetry + detections |
 | RTSP (raw) | :8554 | Camera streams |
 | Grafana | :3000 | Dashboards (admin/uav-sdk) |
 | InfluxDB | :8086 | Time-series DB |

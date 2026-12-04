@@ -9,7 +9,7 @@ SPDX-License-Identifier: Apache-2.0
 
 | Port | Service | Description | Authenticated | Encrypted |
 |------|---------|-------------|:---:|:---:|
-| 1884 | MQTT broker | Telemetry + detections (container port 1883) | No | No |
+| 1883 | MQTT broker | Telemetry + detections | No | No |
 | 8080 | REST API | UAV commands (arm, takeoff, land, goto) | No | No |
 | 8554 | MediaMTX RTSP | Raw + annotated camera streams (rtsp://localhost:8554/uav-1/{camera}[/processed]) | No | No |
 | 8888 | MediaMTX HLS | Optional web viewing | No | No |

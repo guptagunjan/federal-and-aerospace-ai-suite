@@ -10,7 +10,7 @@ Status: ✅ ALL TOOLS VERIFIED
 ## Environment
 
 - ✅ PX4 SITL + Gazebo running (docker-compose.yml)
-- ✅ MQTT broker :1884
+- ✅ MQTT broker :1883
 - ✅ MCP server configured
 - ✅ 24 tools loaded
 

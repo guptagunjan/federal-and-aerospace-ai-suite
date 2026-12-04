@@ -81,7 +81,7 @@ flowchart LR
     SIM[PX4 + Gazebo<br/>3 Cameras 416x416]
     BRIDGE[Bridges<br/>MAVLink + RTSP H264]
     RTSP[MediaMTX<br/>RTSP :8554]
-    MQTT[MQTT Broker<br/>:1884]
+    MQTT[MQTT Broker<br/>:1883]
     AI[Intel Edge AI<br/>YOLOv2 GPU]
     APPS[Applications<br/>Dashboards]
 
@@ -161,7 +161,7 @@ docker-compose.ethernet.yml  Override for remote PX4 FC over Ethernet
 | --- | --- | --- |
 | REST API | `http://localhost:8080` | UAV commands (arm, takeoff, land, goto) |
 | RTSP Streams | `rtsp://localhost:8554/uav-1/{cam}` | Raw + annotated video |
-| MQTT broker | `localhost:1884` | Telemetry + detection events |
+| MQTT broker | `localhost:1883` | Telemetry + detection events |
 | Grafana | `http://localhost:3000` | Flight telemetry + platform health dashboards |
 | InfluxDB | `http://localhost:8086` | Time-series data UI |
 

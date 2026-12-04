@@ -18,10 +18,10 @@ Dashboard demonstrating Intel Edge AI with multi-camera UAV surveillance.
 
 ```bash
 # Requires UAV stack running first
-# From repo root:
-make up
+# From the uav-mission-compute-sdk directory:
+make up-sim-camera
 
-# Start dashboard
+# Start dashboard (from sample-apps/edge-ai-showcase)
 docker compose up -d
 ```
 
@@ -144,7 +144,7 @@ docker compose -f sample-apps/docker-compose.yml restart vision-processor
 docker logs edge-ai-showcase --tail 20
 
 # Verify broker
-docker exec mosquitto mosquitto_sub -t "uav/#" -C 3
+docker exec mqtt-broker mosquitto_sub -t "uav/#" -C 3
 ```
 
 ## 🔗 Related Links

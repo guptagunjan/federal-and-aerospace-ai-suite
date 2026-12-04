@@ -49,7 +49,7 @@ exposure for one service beyond what local mode allows.
 
 All host-published ports bind to `${HOST_IP:-127.0.0.1}` — loopback-only.
 
-- Exposed ports: `1884` (MQTT), `8080` (REST API), `8554`/`8888`/`8889`
+- Exposed ports: `1883` (MQTT), `8080` (REST API), `8554`/`8888`/`8889`
   (MediaMTX RTSP/HLS/WebRTC), `5002` (edge-ai-showcase), `14540`/`14580` UDP
   (MAVLink), `8086` (InfluxDB, `observability` profile), `3000` (Grafana,
   `observability` profile).
@@ -59,7 +59,7 @@ All host-published ports bind to `${HOST_IP:-127.0.0.1}` — loopback-only.
 
 - `px4` and `camera-bridge` are disabled entirely — not exposed.
 - `mosquitto`, `influxdb`, `grafana` are unchanged from local mode — still
-  bound to `${HOST_IP:-127.0.0.1}` (ports `1884`, `8086`, `3000`).
+  bound to `${HOST_IP:-127.0.0.1}` (ports `1883`, `8086`, `3000`).
 - **`companion-bridge` switches to `network_mode: host`**.
   Host networking bypasses Docker's port-publish/`HOST_IP` scoping entirely,
   so **port `8080` becomes reachable on every network interface of the

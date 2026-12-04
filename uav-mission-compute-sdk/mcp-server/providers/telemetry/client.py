@@ -11,7 +11,7 @@ from typing import Any
 import paho.mqtt.client as mqtt
 
 MQTT_BROKER_HOST = os.getenv("MQTT_BROKER_HOST", "localhost")
-MQTT_BROKER_PORT = int(os.getenv("MQTT_BROKER_PORT", "1884"))
+MQTT_BROKER_PORT = int(os.getenv("MQTT_BROKER_PORT", "1883"))
 UAV_ID = os.getenv("UAV_ID", "uav-1")
 
 

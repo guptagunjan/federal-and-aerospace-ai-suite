@@ -140,7 +140,7 @@ These can be set in `.env` or exported in the shell.
 | Variable | Default | Notes |
 |---|---|---|
 | `MQTT_BROKER_HOST` | `localhost` | Broker host |
-| `MQTT_BROKER_PORT` | `1884` | Host-mapped broker port |
+| `MQTT_BROKER_PORT` | `1883` | Host-mapped broker port |
 | `UAV_ID` | `uav-1` | Topic prefix |
 
 CLI flags `--host` and `--port` override env values.

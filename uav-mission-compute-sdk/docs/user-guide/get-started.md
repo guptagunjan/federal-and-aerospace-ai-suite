@@ -218,7 +218,7 @@ docker logs camera-bridge --tail 30          # Sim mode
 docker logs usb-camera-bridge --tail 30      # USB mode
 
 # Or follow all logs in real-time
-make logs-infra    # Infrastructure
+make logs          # Infrastructure
 ```
 
 **Switching camera modes**:
@@ -229,7 +229,7 @@ See [camera-modes.md](camera-modes.md) → "Switching Between Modes" for step-by
 | Service | URL | Purpose |
 |---|---|---|
 | REST API (arm/takeoff/land) | http://localhost:8080 | Command interface for UAV control |
-| MQTT broker | localhost:1884 | Publish/subscribe for telemetry + detections |
+| MQTT broker | localhost:1883 | Publish/subscribe for telemetry + detections |
 | Grafana dashboards | http://localhost:3000 | System metrics + performance monitoring |
 
 ---
@@ -269,7 +269,7 @@ ffmpeg -rtsp_transport tcp -i rtsp://localhost:8554/uav-1/nadir -t 10 -c:v copy 
 
 **Monitor system in real-time**:
 ```bash
-make logs-infra              # Infrastructure (PX4, bridges, MQTT, etc)
+make logs                    # Infrastructure (PX4, bridges, MQTT, etc)
 docker compose ps            # Check container status
 ```
 

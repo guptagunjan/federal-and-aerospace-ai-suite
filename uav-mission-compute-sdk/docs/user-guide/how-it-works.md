@@ -41,7 +41,7 @@ flowchart TD
     end
 
     subgraph COMMON["✓ Shared Infrastructure (Both Profiles)"]
-        MQTT["MQTT Broker<br/>:1884"]
+        MQTT["MQTT Broker<br/>:1883"]
         RTSP["MediaMTX<br/>:8554"]
         AI["vision-processor<br/>YOLOv2-tiny"]
         APP["edge-ai-showcase<br/>:5002"]
@@ -240,11 +240,11 @@ videoscale → gvadetect → gvawatermark → tee
 ```
 
 ### MQTT Broker (mosquitto)
-- Port 1884 (host) → 1883 (container)
+- Port 1883 (host and container)
 - **Topics**: Telemetry, armed state, detections (NO camera frames)
 
 ## MQTT Topics
-All topics use the pattern `uav/{id}/...` (default `id` = `uav-1`) on broker `localhost:1884`.
+All topics use the pattern `uav/{id}/...` (default `id` = `uav-1`) on broker `localhost:1883`.
 
 ### Published by companion-bridge
 - `uav/{id}/telemetry/position` - lat, lng, altitude
@@ -268,7 +268,7 @@ All topics use the pattern `uav/{id}/...` (default `id` = `uav-1`) on broker `lo
 
 ### Listen example
 ```bash
-mosquitto_sub -h localhost -p 1884 -t "uav/uav-1/telemetry/#" -v
+mosquitto_sub -h localhost -p 1883 -t "uav/uav-1/telemetry/#" -v
 ```
 
 
