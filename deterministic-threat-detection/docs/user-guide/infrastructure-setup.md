@@ -5,16 +5,11 @@ Ubuntu 24.04 system. Run the install, remove and start steps on machine-1 only: 
 copies what the other machines need. For the full installer documentation, see the
 [OEP CLI Installer guide](https://docs.openedgeplatform.intel.com/dev/OEP-articles/oep-cli-installer/index.html).
 
-## Install
+See [Installation on Ubuntu](./infrastructure/installation-on-ubuntu.md) for the prerequisites,
+the Edge Pack components, and the install and remove steps. In short:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace | bash -s -- install deterministic_threat_detection
-```
-
-## Remove
-
-```bash
-openedge-cli remove deterministic_threat_detection
 ```
 
 ## Start the Application
@@ -37,6 +32,7 @@ cd $HOME/.local/open-edge-platform/federal-and-aerospace-ai-suite/deterministic-
 :::{toctree}
 :hidden:
 
+Installation on Ubuntu <./infrastructure/installation-on-ubuntu.md>
 System Requirements <./get-started/system-requirements.md>
 
 :::

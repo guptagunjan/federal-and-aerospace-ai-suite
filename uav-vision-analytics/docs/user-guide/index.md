@@ -28,7 +28,7 @@ enables hardware acceleration capabilities. See
 
 Follow the steps below to set up and run the UAV Blueprint:
 
-1. [Infrastructure Setup](./infrastructure-setup.md) — Prepare the target with [Installation on Ubuntu](./uav-vision-analytics/installation-on-ubuntu.md) or a [Customized Image](./infrastructure/customized-image.md).
+1. [Infrastructure Setup](./infrastructure-setup.md) — Prepare the target with [Installation on Ubuntu](./infrastructure/installation-on-ubuntu.md) or a [Customized Image](./infrastructure/customized-image.md).
 2. [Reference Applications](./applications.md) — Install, operate, and customize
    UAV Vision Analytics, and optionally add the UAV Ground Station to view the cameras from a
    separate machine.
