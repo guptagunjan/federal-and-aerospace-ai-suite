@@ -26,7 +26,7 @@ Edge Pack provides the platform-level services (EP-IPU, EP-Manageability, and EP
 suite blueprint runs on. Pass `--edgepack` when installing the blueprint to install them first:
 
 ```bash
-curl -fL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli | bash -s -- install handheld_blueprint --edgepack
+curl -fsSL https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/refs/heads/release-2026.3.0/frameworks/oep-installer-cli/rendered/openedge-cli-federal-aerospace | bash -s -- install handheld_blueprint --edgepack
 ```
 
 After the first run, the installer saves itself as `~/.local/bin/openedge-cli`. Open a new shell (or add
