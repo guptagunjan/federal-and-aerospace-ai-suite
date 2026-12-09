@@ -186,11 +186,11 @@ _set_vss_device:
 	fi
 
 up-vss: init _set_vss_device _check_vss_env _build_if_changed ## Relay mode + VSS search containers (enables Live Natural Language Search). DEVICE=CPU|GPU|NPU|all to pick the inference device
-	@$(RESOLVE_PORTS) VSS_MANAGER_PORT:3001 $(if $(HERMES),VSS_MCP_GATEWAY_PORT:12345 UAV_FLIGHT_SUMMARY_MCP_PORT:3003)
+	@$(RESOLVE_PORTS) VSS_MANAGER_PORT:3001 $(if $(HERMES),VSS_MCP_GATEWAY_PORT:12345 UAV_MCP_PORT:3003)
 	@set -a; . ./.env; set +a; \
 	$(VSS_COMPOSE) up -d --no-build && \
 	echo "" && echo "✅ UAV ground station is up. Open the dashboard at: http://$$VIZ_HOST_IP:$${VIZ_PORT:-8080}"$(if $(HERMES), && \
-	echo "   MCP: http://$$VIZ_HOST_IP:$${VSS_MCP_GATEWAY_PORT:-12345}/mcp (VSS)  http://$$VIZ_HOST_IP:$${UAV_FLIGHT_SUMMARY_MCP_PORT:-3003}/mcp (Flight Summary)")
+	echo "   MCP: http://$$VIZ_HOST_IP:$${VSS_MCP_GATEWAY_PORT:-12345}/mcp (VSS)  http://$$VIZ_HOST_IP:$${UAV_MCP_PORT:-3003}/mcp (UAV)")
 
 down-vss: ## Stop the relay + VSS stack, keeping indexed footage/embeddings
 	$(VSS_COMPOSE) down

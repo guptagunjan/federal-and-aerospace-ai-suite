@@ -5,11 +5,12 @@
 # Flight Summary, so a Hermes agent can use both. Start it with `make up-hermes`, or add
 # `-f docker-compose-hermes.yml` to the up-vss command. It needs docker-compose-vss.yml.
 #
-#   VSS MCP:           http://<VIZ_HOST_IP>:<VSS_MCP_GATEWAY_PORT>/mcp
-#   Flight Summary MCP: http://<VIZ_HOST_IP>:<UAV_FLIGHT_SUMMARY_MCP_PORT>/mcp
+#   VSS MCP:  http://<VIZ_HOST_IP>:<VSS_MCP_GATEWAY_PORT>/mcp
+#   UAV MCP:  http://<VIZ_HOST_IP>:<UAV_MCP_PORT>/mcp
 #
 # Neither endpoint has authentication, like VSS_MANAGER_PORT; keep VIZ_HOST_IP on a trusted network.
-# VIZ_HOST_IP must be this host's LAN address, not 127.0.0.1: the VSS MCP server reaches VSS through it.
+# VIZ_HOST_IP must be a non-loopback address of the host (LAN, or 172.17.0.1 with no network), not 127.0.0.1:
+# the VSS MCP server reaches VSS through it, and inside its container 127.0.0.1 is itself.
 # Install the agent with the Agent Harness Installer: hermes-skills/README.md.
 
 services:
@@ -65,18 +66,18 @@ services:
         condition: service_started
     restart: unless-stopped
 
-  # The Flight Summary (POST /api/summary) as an MCP tool. Same image as mcp-server, which already
-  # has fastmcp and httpx, so there is nothing extra to build.
-  flight-summary-mcp:
+  # The ground station's own MCP tools: connected UAVs and cameras, and the Flight Summary (uav-mcp/server.py).
+  # Same image as mcp-server, which already has fastmcp and httpx, so there is nothing extra to build.
+  uav-mcp:
     image: ${VSS_REGISTRY:-intel/}vss-mcp-server:${VSS_TAG:-2026.3.0-rc3}
-    container_name: uav-gs-flight-summary-mcp
-    entrypoint: ["/opt/projsetup/.venv/bin/python", "/opt/projsetup/flight_summary_mcp.py"]
+    container_name: uav-gs-uav-mcp
+    entrypoint: ["/opt/projsetup/.venv/bin/python", "/opt/projsetup/uav_mcp.py"]
     environment:
       - VIZ_BACKEND_URL=http://viz-backend:8080
     volumes:
-      - ./flight-summary-mcp/server.py:/opt/projsetup/flight_summary_mcp.py:ro
+      - ./uav-mcp/server.py:/opt/projsetup/uav_mcp.py:ro
     ports:
-      - "${VIZ_HOST_IP:-127.0.0.1}:${UAV_FLIGHT_SUMMARY_MCP_PORT:-3003}:8000"
+      - "${VIZ_HOST_IP:-127.0.0.1}:${UAV_MCP_PORT:-3003}:8000"
     depends_on:
       - viz-backend
     restart: unless-stopped
