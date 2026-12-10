@@ -207,7 +207,7 @@ def start_cameras(plans: list) -> None:
     running_instances.clear()
     npu_device = os.getenv("NPU_DEVICE", "/dev/null")
     for plan in plans:
-        if plan.pipeline.startswith("uav_object_detection_npu") and npu_device == "/dev/null":
+        if plan.pipeline.startswith(("uav_object_detection_npu", "uav_camera_npu")) and npu_device == "/dev/null":
             log(f"[pipeline] Skipping camera '{plan.camera_id}': NPU_DEVICE not available.")
             continue
         if plan.source_url and not rtsp_available(plan.source_url):
