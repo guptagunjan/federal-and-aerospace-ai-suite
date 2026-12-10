@@ -14,7 +14,7 @@ PYTEST := $(PY) -m pytest
 .DEFAULT_GOAL := help
 
 .PHONY: help deps test test-live-disruptive test-static test-docs test-skills test-unit test-live test-customize test-customize-heavy \
-        test-e2e test-release report clean
+        test-e2e test-package test-pr test-release report clean
 
 help: ## Show the targets
 	@awk 'BEGIN{FS=":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-22s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -27,8 +27,8 @@ $(VENV)/.installed: requirements.txt
 
 deps: $(VENV)/.installed ## Create the virtual environment and install the test dependencies
 
-test: deps ## Every change: static + docs + skills + unit (offline: no Docker, no hardware, no network)
-	cd $(HERE) && $(PYTEST) static docs skills unit $(ARGS)
+test: deps ## Every change: static + docs + skills + unit + package (no Docker, no hardware)
+	cd $(HERE) && $(PYTEST) static docs skills unit package $(ARGS)
 
 test-static: deps ## Repository files only: layout, compose, ports, tags, pipeline contract, Makefiles
 	cd $(HERE) && $(PYTEST) static $(ARGS)
@@ -56,6 +56,12 @@ test-customize-heavy: deps ## The same including captions (VLM models) and the c
 
 test-e2e: deps ## Runs e2e/validate_e2e_uav_app.sh (builds models, starts and stops both stacks) and reports each check
 	cd $(HERE) && UAV_TESTS_DISRUPTIVE=1 UAV_TESTS_HEAVY=1 $(PYTEST) e2e $(ARGS)
+
+test-package: deps ## The ZIP package of the guides: URL, contents, unzip, make init (builds the ZIP; needs make, zip, unzip)
+	cd $(HERE) && $(PYTEST) package $(ARGS)
+
+test-pr: deps ## What a pull request must pass (CI): static + docs + skills + unit + package. The e2e journey is the CI job `e2e`
+	cd $(HERE) && $(PYTEST) static docs skills unit package -m "not heavy and not disruptive" $(ARGS)
 
 test-release: deps ## Release candidate: every tier, heavy and disruptive ones included
 	cd $(HERE) && UAV_TESTS_DISRUPTIVE=1 UAV_TESTS_HEAVY=1 $(PYTEST) static docs skills unit live customize $(ARGS)

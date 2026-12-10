@@ -25,6 +25,10 @@
 # Settings (environment): DET_DEVICE_CHOICE=auto|cpu|gpu|npu  CAPTIONING_CHOICE=auto|off|cpu|gpu
 #   GROUND_STATION_CHOICE=no|basic|vss  GS_VSS_DEVICE_CHOICE=auto|cpu|gpu|npu
 #   E2E_KEEP_STACK=1 leaves the stacks running at the end (default: tear down)
+#   E2E_APP_ROOT=<dir> run against another tree (an unzipped uav-mission-apps.zip)
+#   E2E_SKIP_CAMERA_MANAGER=1 skips stage 4b (the sample camera file targets NPU/GPU, absent on CI runners)
+#   E2E_DASHBOARD_STREAM=require|try|skip  stage 5: prove the dashboard relay carries a live stream
+#       (default try = WARN when it does not, require = FAIL, as CI uses; skip = not checked)
 #   E2E_RESULT_FILE=<path> writes one "STATUS<TAB>message" line per check, for the test runner
 #
 # Every check prints [PASS], [WARN] or [FAIL]. A [FAIL] stops the run with exit code 1.
@@ -34,7 +38,8 @@ set -e
 set -o pipefail
 
 # Three folders up: tests/e2e -> tests -> uav-vision-analytics -> repository root
-SUITE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+# E2E_APP_ROOT points the run at another tree, e.g. an unzipped uav-mission-apps.zip (it has no tests/ folder).
+SUITE_ROOT="${E2E_APP_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 UVA_DIR="${SUITE_ROOT}/uav-vision-analytics"
 UGS_DIR="${SUITE_ROOT}/uav-ground-station"
 
@@ -248,15 +253,19 @@ sleep 2
 # ==============================================================================
 echo "== STAGE 4b: pipeline manager against ${CAMERAS_LABEL}"
 # ==============================================================================
-docker exec -d "${DLSPS_CONTAINER}" python3 /home/pipeline-server/scripts/pipeline_manager.py --start-now
-MANAGER_STARTED=1
-sleep 15
-CAMERAS_STATUS="$(make cameras-status)"
-echo "${CAMERAS_STATUS}"
-if echo "${CAMERAS_STATUS}" | grep -q "not running"; then
-    log_warn "At least one enabled camera is not running yet; it may still be starting."
+if [ "${E2E_SKIP_CAMERA_MANAGER:-0}" = "1" ]; then
+    log_info "Pipeline manager skipped (E2E_SKIP_CAMERA_MANAGER=1)."
 else
-    log_pass "Every enabled camera in ${CAMERAS_LABEL} is RUNNING via the pipeline manager."
+    docker exec -d "${DLSPS_CONTAINER}" python3 /home/pipeline-server/scripts/pipeline_manager.py --start-now
+    MANAGER_STARTED=1
+    sleep 15
+    CAMERAS_STATUS="$(make cameras-status)"
+    echo "${CAMERAS_STATUS}"
+    if echo "${CAMERAS_STATUS}" | grep -q "not running"; then
+        log_warn "At least one enabled camera is not running yet; it may still be starting."
+    else
+        log_pass "Every enabled camera in ${CAMERAS_LABEL} is RUNNING via the pipeline manager."
+    fi
 fi
 
 # ==============================================================================
@@ -308,6 +317,50 @@ else
             "http://${GS_HOST_IP}:${GS_PORT}/api/relay-path?host=${HOST_IP}&camera=uav-front-camera" || echo "000")
         [ "$RELAY_CODE" = "200" ] && log_pass "Dashboard relay-path API accepted ${HOST_IP} / uav-front-camera." \
                                   || log_warn "Dashboard relay-path API returned HTTP ${RELAY_CODE}."
+        # The dashboard shows a camera through the mediamtx relay (RTSP -> WebRTC). The browser's WHEP request is what
+        # starts the on-demand pull, so send one and wait for /api/relay-status to report the path as ready.
+        DASH_MODE="${E2E_DASHBOARD_STREAM:-try}"
+        if [ "${DASH_MODE}" != "skip" ] && [ "${GROUND_STATION_CHOICE}" != "no" ]; then
+            dash_fail() { if [ "${DASH_MODE}" = "require" ]; then log_fail "$*"; else log_warn "$*"; fi; }
+            DASH_ID=$(curl -k -s --noproxy "*" -X POST "${BASE_URL}/pipelines/user_defined_pipelines/uav_object_detection_cpu" \
+                -H "Content-Type: application/json" \
+                -d '{"destination":{"frame":{"type":"rtsp","path":"uav-e2e-dash","encoding":"h264"}},"parameters":{"video":"uav_sample_front.avi","overlay_label":"UAV_E2E_Dashboard"}}' \
+                | tr -d '"' | tr -d ' \n\r')
+            if [ -z "${DASH_ID}" ] || echo "${DASH_ID}" | grep -qi "error"; then
+                dash_fail "Could not start the stream for the dashboard check: ${DASH_ID}"
+            else
+                RELAY_PATH=$(curl -s --noproxy "*" -X POST "http://${GS_HOST_IP}:${GS_PORT}/api/relay-path?host=${HOST_IP}&camera=uav-e2e-dash" \
+                    | python3 -c "import sys,json; print(json.load(sys.stdin).get('path',''))" 2>/dev/null || true)
+                if [ -z "${RELAY_PATH}" ]; then
+                    dash_fail "Dashboard relay-path API did not return a path for uav-e2e-dash."
+                else
+                    python3 - "${GS_HOST_IP}" "${RELAY_PATH}" <<'PYEOF' || true
+import sys, urllib.request
+host, path = sys.argv[1], sys.argv[2]
+fp = ":".join(["AB"] * 32)
+sdp = "\r\n".join(["v=0", "o=- 1 1 IN IP4 127.0.0.1", "s=-", "t=0 0", "a=group:BUNDLE 0",
+    "m=video 9 UDP/TLS/RTP/SAVPF 96", "c=IN IP4 0.0.0.0", "a=mid:0", "a=recvonly", "a=rtcp-mux",
+    "a=ice-ufrag:e2ea", "a=ice-pwd:e2eae2eae2eae2eae2eae2ea", "a=fingerprint:sha-256 " + fp, "a=setup:actpass",
+    "a=rtpmap:96 H264/90000", "a=fmtp:96 packetization-mode=1;profile-level-id=42e01f", ""])
+req = urllib.request.Request(f"http://{host}:8889/{path}/whep", data=sdp.encode(), method="POST",
+                             headers={"Content-Type": "application/sdp"})
+try:
+    urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=70).read()
+except Exception as exc:
+    print("WHEP request:", exc)
+PYEOF
+                    READY="false"
+                    for _ in $(seq 1 30); do
+                        READY=$(curl -s --noproxy "*" "http://${GS_HOST_IP}:${GS_PORT}/api/relay-status?host=${HOST_IP}&camera=uav-e2e-dash" \
+                            | python3 -c "import sys,json; print(str(json.load(sys.stdin).get('ready', False)).lower())" 2>/dev/null || echo false)
+                        [ "${READY}" = "true" ] && break; sleep 2
+                    done
+                    [ "${READY}" = "true" ] && log_pass "Dashboard relay path ${RELAY_PATH} is ready: the stream is visible on the dashboard." \
+                                            || dash_fail "Dashboard relay path ${RELAY_PATH} never became ready (no stream on the dashboard)."
+                fi
+                curl -k -s --noproxy "*" -X DELETE "${BASE_URL}/pipelines/${DASH_ID}" >/dev/null 2>&1 || true
+            fi
+        fi
         DETECT=$(curl -s --noproxy "*" "http://${GS_HOST_IP}:${GS_PORT}/api/detect-pipelines?host=${HOST_IP}" | python3 -c "import sys,json; d=json.load(sys.stdin); print(len(d.get('cameras', [])) if d.get('reachable') else -1)" 2>/dev/null || echo -1)
         [ "${DETECT}" -ge 1 ] 2>/dev/null && log_pass "Ground station sees ${DETECT} running camera(s) on ${HOST_IP}." \
                                           || log_warn "Ground station sees no running camera on ${HOST_IP} (detect-pipelines gave ${DETECT})."

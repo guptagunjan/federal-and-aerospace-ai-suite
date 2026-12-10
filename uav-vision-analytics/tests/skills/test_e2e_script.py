@@ -37,8 +37,24 @@ def test_the_script_stops_at_the_first_failure_and_always_cleans_up():
 
 
 def test_the_script_locates_the_applications_from_its_own_place_inside_the_application_folder():
-    assert 'SUITE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"' in TEXT
+    assert 'SUITE_ROOT="${E2E_APP_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"' in TEXT
     assert SCRIPT.parents[3] == repo.ROOT
+
+
+def test_the_script_can_run_against_an_unzipped_package():
+    """E2E_APP_ROOT: the package has no tests/ folder, so the script cannot find the applications from its own place."""
+    assert "E2E_APP_ROOT" in TEXT.split("set -e", 1)[0], "E2E_APP_ROOT is not documented in the header"
+
+
+def test_the_ci_knobs_are_documented_and_used():
+    head = TEXT.split("set -e", 1)[0]
+    for knob in ("E2E_SKIP_CAMERA_MANAGER", "E2E_DASHBOARD_STREAM"):
+        assert knob in head and TEXT.count(knob) >= 2, f"{knob} must be documented in the header and used"
+
+
+def test_the_dashboard_stream_check_fails_the_run_in_require_mode():
+    assert 'if [ "${DASH_MODE}" = "require" ]; then log_fail' in TEXT
+    assert "/api/relay-status" in TEXT and "/whep" in TEXT
 
 
 def test_the_script_does_not_use_the_sdk():

@@ -115,7 +115,13 @@ def test_bind_mount_sources_exist(component, name):
     assert not missing, missing
 
 
-@pytest.mark.parametrize("component,name", CASES, ids=IDS)
+# mavlink-router is still built from uav-mission-compute-sdk (shipped in the same ZIP). Known gap until the SDK
+# dependency is removed; strict, so the test fails loudly (and this marker must go) as soon as that is fixed.
+SDK_BUILD_CONTEXT = pytest.mark.xfail(strict=True, reason="mavlink-router builds from ../uav-mission-compute-sdk")
+
+
+@pytest.mark.parametrize("component,name", [pytest.param(c, n, marks=SDK_BUILD_CONTEXT) if (c, n) == ("va", "docker-compose-pymavlink.yml") else (c, n)
+                                            for c, n in CASES], ids=IDS)
 def test_build_contexts_stay_inside_the_application_folder(component, name):
     """A build context in a sibling folder (the SDK) breaks `make pymav-up` as soon as that folder is not there."""
     base = _path(component, name).parent

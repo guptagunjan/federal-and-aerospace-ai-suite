@@ -4,6 +4,7 @@
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -28,8 +29,30 @@ def is_skipped(path) -> bool:
             or path.name in SDK_MODE_NAMES)
 
 
+_VISIBLE = {}
+
+
+def _visible(component: Path):
+    """Files git would track (tracked, or new and not ignored); None outside a git checkout (e.g. an unzipped package).
+
+    Local deployment state (.env, generated TLS keys, models) is git-ignored, so it never reaches a PR or a ZIP and
+    must not make a source-hygiene test fail on one machine and pass on another.
+    """
+    if component not in _VISIBLE:
+        try:
+            out = subprocess.run(["git", "-C", str(component), "ls-files", "-co", "--exclude-standard", "-z", "."],
+                                 capture_output=True, timeout=60)
+            _VISIBLE[component] = ({(component / n).resolve() for n in out.stdout.decode().split("\0") if n}
+                                   if out.returncode == 0 else None)
+        except (OSError, subprocess.SubprocessError):
+            _VISIBLE[component] = None
+    return _VISIBLE[component]
+
+
 def files(component: Path, pattern: str):
-    return sorted(p for p in component.rglob(pattern) if p.is_file() and not is_skipped(p))
+    visible = _visible(component)
+    return sorted(p for p in component.rglob(pattern)
+                  if p.is_file() and not is_skipped(p) and (visible is None or p.resolve() in visible))
 
 
 # ── Makefile ──────────────────────────────────────────────────────────────────

@@ -16,7 +16,8 @@ dependency on purpose: the standalone compose file still builds `mavlink-router`
 
 ```bash
 cd uav-vision-analytics/tests
-make test              # every change: static + docs + skills + unit (about 15 s, offline)
+make test              # every change: static + docs + skills + unit + package (about 25 s)
+make test-pr           # what CI runs on a pull request (same, minus heavy/disruptive tests)
 make test-live         # stacks running: make pymav-up here, make up (or up-vss) in the ground station
 make test-customize    # customization guides (extra)
 make report            # where the last report is
@@ -27,14 +28,16 @@ The first run creates `.venv` and installs `requirements.txt`.
 
 | Target | What it covers | Needs |
 | --- | --- | --- |
-| `test` | static, docs, skills, unit | nothing (Docker only for `docker compose config`) |
+| `test` | static, docs, skills, unit, package | `make`, `zip`, `unzip` (Docker only for `docker compose config`) |
+| `test-package` | the ZIP of the guides: build, contents, unzip, `make init`; the release URL (needs Internet, skips offline) | `make`, `zip`, `unzip` |
+| `test-pr` | the pull-request set (see CI below) | as `test` |
 | `test-static` / `-docs` / `-skills` / `-unit` | one tier | nothing |
 | `test-live` | running stacks: REST, nginx, RTSP, MQTT, pipelines, manager, ground station, search | `make pymav-up`; ground station `make up` |
 | `test-live-disruptive` | also starts and stops the real cameras with the pipeline manager | same, and nothing streaming |
 | `test-customize` | cameras file, own video, pipelines file, scripts, detection log, device matrix | live part: the stack |
 | `test-customize-heavy` | also captions (VLM models) | VLM models, GPU/NPU where asked |
 | `test-e2e` | runs `e2e/validate_e2e_uav_app.sh` and reports each of its checks | Docker, Internet, models; **starts and stops both stacks** |
-| `test-release` | everything above except e2e | as above |
+| `test-release` | every tier except e2e and package | as above |
 
 Tests that need GPU, NPU, a camera, Docker, Internet, heavy models or permission to stop cameras skip themselves
 and say why (`UAV_TESTS_HEAVY=1`, `UAV_TESTS_DISRUPTIVE=1`, `UAV_TEST_CAMERA_DEVICE=/dev/...`). Nothing is skipped
@@ -42,6 +45,22 @@ silently: the skip reason is in the report.
 
 Where the stack is looked up for live tests: `HOST_IP` / `UAV_GS_URL` in the environment, then the `.env` files,
 then Docker's port map. A different checkout than this one is tested with `UAV_SUITE_ROOT=/path/to/federal-and-aerospace-ai-suite`.
+
+## CI: pull requests
+
+`.github/workflows/uav-tests.yaml` runs when a PR touches `uav-*`, the top-level `Makefile` or the workflow:
+
+| Job | Runs |
+| --- | --- |
+| `pr-suite` | `make test-pr` (stable, offline tests plus the ZIP package tests) |
+| `e2e` | builds the ZIP, unzips it, then `e2e/validate_e2e_uav_app.sh` against the unzipped tree: `make init`, build, deploy, run a pipeline, and check that the stream is ready on the ground-station dashboard (`E2E_DASHBOARD_STREAM=require`) |
+| `gate` | always runs; fails unless the two jobs above passed (passes when no UAV file changed) |
+
+Mark **`UAV tests / gate`** as a required status check for `main` (Settings > Branches). Do not require
+`pr-suite` or `e2e` directly: they are skipped when a PR touches no UAV file, and a skipped required check blocks the merge.
+
+Script knobs for CI: `E2E_APP_ROOT` (tree to test, e.g. the unzipped ZIP), `E2E_SKIP_CAMERA_MANAGER=1`,
+`E2E_DASHBOARD_STREAM=require|try|skip`, `DET_DEVICE_CHOICE`, `CAPTIONING_CHOICE`, `GROUND_STATION_CHOICE`.
 
 ## Report
 
@@ -68,6 +87,7 @@ the DL Streamer Pipeline Server image. `--no-report` turns it off, `--report-dir
 | `live/` | running stacks | Does the deployed application work, and reject bad input? |
 | `customize/` | guides, extra | Do the documented customizations produce working requests and results? |
 | `e2e/` | the validation script | Does a fresh deployment pass `validate_e2e_uav_app.sh`? |
+| `package/` | ZIP of the guides | Does `uav-mission-apps.zip` unzip to `uav-vision-analytics` + `uav-ground-station`, without `tests/`, secrets or build output, and does `make init` work there? Is the release URL reachable? |
 | `lib/` | helpers | repo paths, loaders, fake servers, stack client, report plugin |
 
 Test files have unique names (no `__init__.py`), so a failing id points at one file.

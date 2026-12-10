@@ -77,7 +77,9 @@ GENERIC_ENV = {"PATH", "HOME", "USER", "LD_LIBRARY_PATH", "DISPLAY", "SHELL", "P
                "PYTHONPATH", "VIRTUAL_ENV", "XDG_RUNTIME_DIR", "DOCKER_HOST", "COMPOSE_PROJECT_NAME", "COMPOSE_FILE",
                "GST_PLUGIN_PATH", "GST_DEBUG", "HF_TOKEN", "HF_ENDPOINT", "HF_HUB_OFFLINE", "REQUESTS_CA_BUNDLE",
                "SSL_CERT_FILE", "CURL_CA_BUNDLE", "OPENVINO_LOG_LEVEL", "ACCEPT_LICENSE", "INSTANCE_ID", "DEVICE",
-               "CAMERAS", "FC_IP", "VENV", "SHA", "TAG", "VERSION", "LIBVA_DRIVER_NAME", "ZE_ENABLE_ALT_DRIVERS"}
+               "CAMERAS", "FC_IP", "VENV", "SHA", "TAG", "VERSION", "LIBVA_DRIVER_NAME", "ZE_ENABLE_ALT_DRIVERS",
+               # read by the download_models.sh that `make vlm-model` fetches from the LVC app, not by this repository
+               "MODEL_DOWNLOAD_EPHEMERAL_SCRIPT_URL"}
 
 
 @lru_cache(maxsize=1)

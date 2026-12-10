@@ -15,7 +15,7 @@ sys.path.insert(0, str(HERE))
 
 from lib import repo, report, stack  # noqa: E402
 
-TIERS = ("static", "docs", "skills", "unit", "live", "customize", "e2e")
+TIERS = ("static", "docs", "skills", "unit", "package", "live", "customize", "e2e")
 COMPONENT_DIRS = ("va", "gs")
 
 
