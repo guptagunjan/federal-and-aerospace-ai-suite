@@ -43,7 +43,7 @@ needs to change.
 | Start/stop/check a pipeline (manager or REST API), list available pipelines | `docs/user-guide/how-to-customize/pipeline-management/manage-pipelines.md` |
 | Change an element's property, add/change a parameter, pipeline naming, add a pipeline | `docs/user-guide/how-to-customize/pipeline-management/modify-pipelines.md` |
 | Which pipeline a camera selects, camera file schema | `docs/user-guide/how-to-customize/camera-management/configure-cameras.md` |
-| Inspect what a running pipeline detected | `docs/user-guide/how-to-guides/view-detection-logs.md` |
+| Inspect what a running pipeline detected | `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-guides/view-detection-logs.md` |
 
 Read the live copy in the target repo for exact REST paths, `curl` syntax,
 and the pipeline JSON shape — these are generated from the actual shipped
@@ -69,10 +69,10 @@ payload.
 | Context | Rule | Why |
 | --- | --- | --- |
 | Starting a pipeline | pipeline `name` exists in the mounted `config.json` (list first if unsure) | a typo'd name 404s |
-| Stopping/checking a pipeline | use the `instance_id` string (32-char hex) from the POST response, never the pipeline `name` | `DELETE /pipelines/{instance_id}`, not `/pipelines/{name}/{id}` |
+| Stopping/checking a pipeline | use the `instance_id` (a UUID) from the POST reply `{"instance_id": "…"}`, never the pipeline `name` | `DELETE /pipelines/{instance_id}`, not `/pipelines/{name}/{id}` |
 | Editing an element property | keep the element's device in step with the pipeline's name (`uav_object_detection_gpu` keeps `device=GPU` throughout) | a mismatched device silently fails or runs on the wrong hardware |
 | Adding a parameter | give it a `type`, a `default`, and a `pattern`/`minimum`/`maximum` restricting caller input | an unconstrained parameter lets a start request inject arbitrary pipeline behaviour |
-| Captioning-branch edits | device stays `cpu`/`gpu` only, frame-rate throttle (`videorate ... framerate=1/5`) stays unless the user explicitly wants a different cadence | `gvagenai` has no NPU plugin; removing the throttle overloads the VLM |
+| Captioning-branch edits | device stays `cpu`/`gpu` only, frame-rate throttle (the caption branch's `videorate framerate=1/5`) stays unless the user explicitly wants a different cadence | `gvagenai` has no NPU plugin; removing the throttle overloads the VLM |
 
 ## Execution Guardrails
 
@@ -83,7 +83,7 @@ payload.
   stack is healthy, a shell-level `http_proxy`/`https_proxy` is routing
   local/LAN traffic through a corporate proxy. Bypass it per call:
   `curl -k -s --noproxy '*' "https://${HOST_IP}/pipelines/status"`. See
-  `docs/user-guide/how-to-guides/troubleshooting.md#pipelines`.
+  `uav-vision-analytics/docs/user-guide/uav-vision-analytics/troubleshooting.md#pipelines`.
 - `GET /pipelines/status` retains every instance's history (`COMPLETED`,
   `ERROR`, `ABORTED`) until the container restarts — it never shrinks back
   down on its own. Any script that counts/stops pipelines must filter on
@@ -94,8 +94,8 @@ payload.
   combination that's actually a `configs/cameras-*.yaml` concern — check
   with `uav-manage-cameras`'s scope first; only touch `config-*.json` when
   an element's *behaviour* must change for everyone using that pipeline.
-- Anything in the GStreamer string that is not a `{parameters[x]}`
-  placeholder is fixed and can only be changed by editing the file — do not
+- Anything in the GStreamer string that is not a property a parameter's `element`
+  (name + property) points at is fixed and can only be changed by editing the file — do not
   try to override it from a start request.
 - Validate a hand-edited GStreamer string with `gst-launch-1.0` (placeholders
   replaced with real values) before saving it — a bad string only fails at
@@ -121,7 +121,7 @@ payload.
   For non-interactive use, start the manager with
   `docker exec -d -e HOST_IP="$HOST_IP" uav-va-dlstreamer-pipeline-server python3
   /home/pipeline-server/scripts/pipeline_manager.py --start-now` instead (no
-  vehicle arming required — see `references/CAMERAS.md`), and confirm with
+  vehicle arming required — see `../uav-vision-analytics/references/CAMERAS.md`), and confirm with
   `make cameras-status`, not by trusting the launch command's own exit code.
 - Report exact REST calls and file edits made; never run
   `make pymav-down`/`make uavsdk-down` without the user's confirmation, since

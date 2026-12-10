@@ -224,13 +224,13 @@ INSTANCE_ID=$(curl -k -s -X POST \
   https://<HOST_IP>/pipelines/user_defined_pipelines/uav_object_detection_cpu \
   -H "Content-Type: application/json" \
   -d '{
-    "destination": {"frame": {"type": "rtsp", "path": "uav-nadir-camera", "encoding": "h264"}},
     "parameters": {
+      "rtsp_location": "rtsp://mediamtx:8555/uav-nadir-camera",
       "rtsp_url": "rtsp://host.docker.internal:8554/uav-1/nadir",
       "detection_instance_id": "instcpu_yolo11s",
-      "overlay_label": "nadir-CPU"
+      "overlay_label": ["nadir-CPU"]
     }
-  }' | tr -d '"')
+  }' | python3 -c "import sys,json; print(json.load(sys.stdin)['instance_id'])")
 echo "Instance ID: $INSTANCE_ID"
 
 # Verify it reached RUNNING state (not ERROR)
@@ -401,7 +401,7 @@ Each output frame carries these overlaid fields in the upper-left corner:
 | --- | --- | --- | --- | --- |
 | `80` | HTTP | `nginx` → `301` redirect to HTTPS (no application traffic) | Yes | All modes |
 | `443` | HTTPS | `nginx` → proxies to `dlstreamer-pipeline-server:8081` (REST API); self-signed cert, use `curl -k` | Yes | All modes |
-| `8555` | RTSP | `nginx` → raw TCP passthrough to `dlstreamer-pipeline-server:8555` | Yes | All modes |
+| `8555` | RTSP | `nginx` → raw TCP passthrough to `mediamtx:8555` (the RTSP server the pipelines push their stream to) | Yes | All modes |
 | `8081` | HTTP | DL Streamer REST API | No (internal only) | All modes |
 
 ---

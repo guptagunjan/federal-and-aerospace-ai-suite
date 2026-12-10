@@ -189,13 +189,11 @@ INSTANCE_ID=$(curl -k -s -X POST \
   https://<HOST_IP>/pipelines/user_defined_pipelines/uav_object_detection_gpu \
   -H "Content-Type: application/json" \
   -d '{
-    "destination": {
-      "frame": {"type": "rtsp", "path": "uav-my-camera", "encoding": "h264"}
-    },
     "parameters": {
-      "video": "uav_sample_bottom.avi"
+      "video": "/home/pipeline-server/resources/videos/uav_sample_bottom.avi",
+      "rtsp_location": "rtsp://mediamtx:8555/uav-my-camera"
     }
-  }' | tr -d '"')
+  }' | python3 -c "import sys,json; print(json.load(sys.stdin)['instance_id'])")
 echo "Instance ID: $INSTANCE_ID"
 
 # Verify it reached RUNNING state (not ERROR)
@@ -203,14 +201,16 @@ curl -k -s https://<HOST_IP>/pipelines/${INSTANCE_ID}/status | python3 -m json.t
 ```
 
 > [!TIP]
-> **Useful request values**: `destination.frame.path` is the stream name
-> (`rtsp://<HOST_IP>:8555/<path>`); `destination.frame.overlay: false` hides
-> the boxes and the telemetry text; `parameters.video`, `detection_model`,
+> **Useful request values**: `parameters.rtsp_location` sets the stream
+> (`rtsp://mediamtx:8555/<path>` is pushed to the `mediamtx` sidecar and seen
+> as `rtsp://<HOST_IP>:8555/<path>`); `gop_size`, `overlay_displ_cfg` and
+> `overlay` tune the stream; `video`, `detection_model`,
 > `captioner_model_path`, `captioner_prompt`, and `mqtt_topic` (captioning
 > pipelines only) override the pipeline's defaults — everything in
 > `parameters` is optional. To keep a per-frame detection log, add
-> `"metadata": {"type": "file", "path": "/home/pipeline-server/resources/results.jsonl", "format":
-> "json-lines"}` to `destination`. The full parameter list per pipeline, and
+> `"destination": {"metadata": {"type": "file", "path":
+> "/home/pipeline-server/resources/results.jsonl", "format": "json-lines"}}`.
+> The full parameter list per pipeline, and
 > how to list every available pipeline name, is in
 > [Manage Pipelines — REST API](../how-to-customize/pipeline-management/manage-pipelines.md#rest-api).
 
@@ -338,7 +338,7 @@ only on the internal `app_network`.
 | --- | --- | --- | --- | --- |
 | `80` | HTTP | `nginx` → `301` redirect to HTTPS (no application traffic) | Yes | All modes |
 | `443` | HTTPS | `nginx` → proxies to `dlstreamer-pipeline-server:8081` (REST API) and `metrics-manager:9090` (metrics); self-signed cert, use `curl -k` | Yes | All modes |
-| `8555` | RTSP | `nginx` → raw TCP passthrough to `dlstreamer-pipeline-server:8555` | Yes | All modes |
+| `8555` | RTSP | `nginx` → raw TCP passthrough to `mediamtx:8555` (the RTSP server the pipelines push their stream to) | Yes | All modes |
 | `8081` | HTTP | DL Streamer REST API | No (internal only) | All modes |
 | `1883` | MQTT | `nginx` → raw TCP passthrough to `broker:1883` (scene captions `uav/caption/<camera>`) | Yes | Pymavlink modes |
 | `14551` | UDP | `mavlink-router` MAVLink endpoint for a remote QGroundControl (see [QGroundControl](../how-to-guides/qgroundcontrol.md)) | Yes | Pymavlink modes |

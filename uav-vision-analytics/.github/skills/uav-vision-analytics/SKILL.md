@@ -59,10 +59,9 @@ scripts/mavlink_pipeline_manager.py  — re-reads the file on every ARM, starts 
 DL Streamer Pipeline Server  (config-{pymavlink,uavsdk}.json: 9 fixed pipelines; pymavlink adds 2 live-camera ones)
   ├── gvadetect (OpenVINO YOLO11s, CPU/GPU/NPU)
   ├── gvapython (telemetry overlay — altitude, speed, heading, GPS)
-  ├── [captioning branch, tee split]
-  │     └── gvagenai (VLM, CPU/GPU) → gvametaconvert → gvapython MQTTPublisher → MQTT uav/caption/<camera>
+  ├── [captioning pipelines] gvagenai on a throttled tee branch (VLM, CPU/GPU, 1 frame / 5 s) → gvametapublish → MQTT uav/caption/<camera>
   ├── gvametaconvert → gvametapublish → MQTT
-  └── appsink → RTSP :8555 (path uav-<camera>)
+  └── gvawatermark → vah264enc (VA-API, gop_size) → rtspclientsink → mediamtx :8555 (path uav-<camera>)
          │
          ▼
   nginx reverse proxy (TLS, self-signed) :443/:80 → REST+UI; :8555 → RTSP passthrough
@@ -266,7 +265,7 @@ docker-compose, or scripts is a syntax error (or, for `cameras-*.yaml`, a
 4. `make check-cameras` reports the camera file as valid and prints the expected
    pipeline/stream-path/detection+captioning table with no unavailable-pipeline warnings.
 5. `make pymav-up` (or `make uavsdk-up`) → all containers `running`, including `nginx`.
-6. A GET on `https://localhost/pipelines` (client accepting the self-signed certificate)
+6. A GET on `https://<HOST_IP>/pipelines` (client accepting the self-signed certificate)
    returns the registered pipeline definitions.
 7. Pipeline manager starts with `make start-rtsp` (run in an interactive terminal —
    it uses `docker exec -it` and silently does nothing from a non-interactive

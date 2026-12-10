@@ -17,8 +17,7 @@ REST path and MQTT topic suffix are derived from the `name` field.
 - Status:       `GET  /pipelines/{instance_id}/status`
 - Delete:       `/pipelines/{instance_id}` (HTTP DELETE)
 
-The POST response body is the `instance_id` (a quoted 32-character hex string, not an integer) — save it
-(strip the quotes with `tr -d '"'`) for DELETE calls.
+The POST reply is `{"instance_id": "<uuid>"}`: save the UUID (not an integer) for DELETE calls.
 
 The **pipeline matrix** below is fixed and pre-generated into
 `config-pymavlink.json` / `config-uavsdk.json` / `config-pymavlink-realsense.json` —
@@ -101,33 +100,29 @@ rtspsrc location={{RTSP_INPUT_URL}} latency=100
 ! rtph264depay ! h264parse ! decodebin3
 ```
 
-### Captioning branch (any source, `_<vlm>` pipeline variants)
+### Captioning (any source, `_<vlm>` pipeline variants)
 
-A `tee` right after `decodebin3` splits the stream into the unchanged detection
-branch and a captioning branch sampled at 1 frame / 5 s — see
-`references/CAPTIONING.md` for the full element breakdown, parameters and
-model requirements. Never hand-build this branch when `camera_config.py`
-already derives the correct `_<vlm>` pipeline name for a captioning-enabled
-camera.
+The video is split with a `tee`: one branch is throttled by `videorate` to one frame every 5 s, goes through `gvagenai`
+and is published to MQTT by the pipeline's own `gvametapublish`; the other branch is detection, overlay and the RTSP
+push. See `references/CAPTIONING.md` for the element breakdown, parameters and model requirements.
+Never hand-build this part when `camera_config.py` already derives the correct `_<vlm>` pipeline name for a
+captioning-enabled camera.
 
 ```
-... ! decodebin3 ! tee name=split allow-not-linked=true
-  split. ! queue ! gvadetect ... ! gvapython (telemetry overlay) ! gvametaconvert
-         ! gvametapublish ! gvafpscounter ! appsink name=appsink sync=false
-  split. ! queue leaky=downstream max-size-buffers=2
-         ! videorate drop-only=true ! video/x-raw,framerate=1/5
-         ! videoscale ! videoconvert ! video/x-raw,format=BGRA,width=[1,{parameters[frame_width]}],height=[1,{parameters[frame_height]}]
-         ! gvagenai name=captioner model-instance-id={parameters[captioner_instance_id]}
-                     model-path={parameters[captioner_model_path]} device=CPU|GPU
-                     prompt="{parameters[captioner_prompt]}" chunk-size=1
-                     generation-config="max_new_tokens={parameters[captioner_max_new_tokens]},num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1"
-                     frame-rate=0 metrics=true
-         ! gvametaconvert add-empty-results=true name=caption_metaconvert
-         ! gvapython class=MQTTPublisher function=process
-                      module=/home/pipeline-server/gvapython/mqtt_publisher/mqtt_publisher.py
-                      name=mqtt_publisher kwarg={"topic":"{parameters[mqtt_topic]}"}
-         ! fakesink sync=false async=false
+... ! decodebin3 ! identity sync=true ! tee name=split allow-not-linked=true
+split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert
+       ! video/x-raw,format=BGRA,width=[1,896],height=[1,448]
+       ! gvagenai name=captioner model-instance-id=instvlm_cpu model-path=.../ov_models/<cpu|gpu>/InternVL2-1B device=CPU|GPU
+                  prompt="..." chunk-size=1 generation-config="max_new_tokens=50,num_beams=1,do_sample=false,..." frame-rate=0 metrics=true
+       ! gvametaconvert add-empty-results=true ! gvametapublish name=mqtt_publisher method=mqtt address=broker:1883 ! fakesink sync=false
+split. ! queue ! gvadetect name=detection ... ! queue ! gvametaconvert name=metaconvert
+       ! gvametapublish name=destination method=file ! queue ! gvapython name=overlay ... ! gvafpscounter ! gvawatermark name=watermark displ-cfg=thickness=6
+       ! videoconvert ! vah264enc name=encoder bitrate=10000 rate-control=cbr ... (key-int-max comes from gop_size)
+       ! h264parse ! rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/<path>
 ```
+
+Every pipeline ends in its own encoder and `rtspclientsink` (no `appsink`): the image's built-in RTSP chain
+(`destination.frame`) cannot set the bitrate or the keyframe interval. The caption topic is the `mqtt_topic` parameter.
 
 ---
 
@@ -188,16 +183,13 @@ INSTANCE_ID=$(curl -k -s -X POST \
   -H "Content-Type: application/json" \
   -d '{
     "destination": {
-      "metadata": {"type": "file", "path": "/tmp/results.jsonl", "format": "json-lines"},
-      "frame":    {"type": "rtsp", "path": "{{RTSP_PATH}}"}
+      "metadata": {"type": "file", "path": "/home/pipeline-server/resources/results.jsonl", "format": "json-lines"}
     },
     "parameters": {
-      "detection-properties": {
-        "model": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
-        "device": "CPU"
-      }
+      "detection_model": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
+      "rtsp_location": "rtsp://mediamtx:8555/{{RTSP_PATH}}"
     }
-  }' | tr -d '"')
+  }' | python3 -c "import sys,json; print(json.load(sys.stdin)['instance_id'])")
 echo "Instance ID: $INSTANCE_ID"
 ```
 

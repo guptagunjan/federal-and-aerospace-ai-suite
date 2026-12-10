@@ -12,43 +12,34 @@ in `config.json`.
 
 ## How a Captioning Pipeline Is Built
 
-A captioned pipeline `tee`s the decoded stream right after the source so
-detection and captioning run independently and at different rates:
+A captioned pipeline splits the video with a `tee`: a leaky branch throttled to one frame in five seconds feeds `gvagenai` and
+the pipeline's own MQTT publisher, the other branch is detection + overlay + the RTSP push, so a slow VLM never slows the stream:
 
 ```
-source ! decodebin3 ! tee name=split
-  split. ! queue ! gvadetect ... ! gvapython (telemetry overlay)
-         ! gvametaconvert ! gvametapublish ! gvafpscounter ! appsink   (unchanged detection branch)
-  split. ! queue leaky=downstream max-size-buffers=2
-         ! videorate drop-only=true ! video/x-raw,framerate=1/5        (1 frame every 5 s)
-         ! videoscale ! videoconvert ! video/x-raw,format=BGRA,width=[1,W],height=[1,H]
-         ! gvagenai name=captioner model-instance-id=... model-path=... device=CPU|GPU
-                    prompt="..." chunk-size=1
-                    generation-config="max_new_tokens=...,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1"
-                    frame-rate=0 metrics=true
-         ! gvametaconvert add-empty-results=true name=caption_metaconvert
-         ! gvapython class=MQTTPublisher function=process
-                      module=/home/pipeline-server/gvapython/mqtt_publisher/mqtt_publisher.py
-                      name=mqtt_publisher kwarg={"topic":"<mqtt_topic>"}
-         ! fakesink sync=false async=false
+source ! decodebin3 ! identity sync=true ! tee name=split allow-not-linked=true
+split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert
+       ! video/x-raw,format=BGRA,width=[1,896],height=[1,448]
+       ! gvagenai name=captioner model-instance-id=... model-path=... device=CPU|GPU prompt="..." chunk-size=1
+                  generation-config="max_new_tokens=...,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1"
+                  frame-rate=0 metrics=true
+       ! gvametaconvert add-empty-results=true ! gvametapublish name=mqtt_publisher method=mqtt address=broker:1883 ! fakesink sync=false
+split. ! queue ! gvadetect ... ! queue ! gvametaconvert ! gvametapublish name=destination method=file
+       ! queue ! gvapython (telemetry overlay) ! gvafpscounter ! gvawatermark name=watermark ! videoconvert ! vah264enc name=encoder ... ! h264parse
+       ! rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/<path>
 ```
 
-Key points when reading/writing this branch:
+Key points when reading/writing this pipeline:
 
-- **`frame-rate=1/5`** via `videorate drop-only=true` throttles the VLM branch to one frame
-  every 5 seconds — the VLM is far slower than the detector, and this is also the cadence used
-  in `captioner_model_path`/completion-criteria checks (expect a new caption roughly every 5 s).
-- **`chunk-size=1`** and `generation-config` are fixed by the shipped pipelines; only
-  `max_new_tokens` and `prompt` are exposed as per-camera parameters.
-- **`gvapython ... class=MQTTPublisher`** (module shipped inside the DL Streamer Pipeline
-  Server image at `/home/pipeline-server/gvapython/mqtt_publisher/mqtt_publisher.py` — this
-  skill does **not** generate that file) publishes the caption text to the MQTT topic given in
-  `kwarg={"topic": ...}`. Topic default: `uav/caption/<camera id>`.
-- The detection branch is otherwise identical to the non-captioning pipeline (same
-  `gvadetect`/telemetry-overlay/`gvametaconvert`/RTSP-sink chain) — captioning never changes
-  how detection or the RTSP stream work.
-- `device=CPU|GPU` only — `gvagenai` (OpenVINO GenAI `VLMPipeline`) has no NPU plugin. Never
-  generate `device=NPU` for the captioning branch.
+- **`videorate ... framerate=1/5`** makes the VLM look at one frame every 5 seconds: it is far slower than the detector, and this
+  is also the cadence to expect for new captions (about one every 5 s). `gvagenai` itself runs with `frame-rate=0` (every frame it gets).
+- **`chunk-size=1`** is fixed; `max_new_tokens` (inside `generation-config`) and `prompt` are the per-camera values.
+- **MQTT** is published by the pipeline (`gvametapublish name=mqtt_publisher method=mqtt`); the topic is the `mqtt_topic` parameter and the
+  message is flat, as with DLSPS 1.0: `{"result": "<caption>", "metrics": {...}, "timestamp": ...}`.
+  Do not add a `destination.metadata` of type `mqtt`: it adds a second sink that publishes every frame's detections.
+- DLSPS 2.0 inserts every parameter value as written: the prompt is sent with literal quotes
+  (`"\"Describe what you see.\""`) and the whole `generation-config` string is sent, not only the token count.
+- `device=CPU|GPU` only: `gvagenai` (OpenVINO GenAI `VLMPipeline`) has no NPU plugin. Never generate `device=NPU`
+  for the captioning element.
 
 ## Pipeline Parameters (captioning-enabled pipelines)
 
@@ -56,15 +47,15 @@ Key points when reading/writing this branch:
 | --- | --- | --- | --- |
 | `captioner_model_path` | `^/home/pipeline-server/resources/ov_models/[A-Za-z0-9_./-]+$` | `.../ov_models/<cpu\|gpu>/InternVL2-1B` | OpenVINO IR VLM folder (see Model Format below) |
 | `captioner_instance_id` | `^[a-z0-9_]+$` | `instvlm_cpu` / `instvlm_gpu` | Shared model instance across cameras using the same model+device |
-| `captioner_prompt` | `^[A-Za-z0-9 ,.?'-]+$` | `Describe what you see in the scene.` | Letters, digits, spaces, `, . ? ' -` only — anything else is rejected by both the pipeline schema and `camera_config.py` |
-| `captioner_max_new_tokens` | integer, `1`–`4096` | `50` | Caps caption length and generation time; must finish within the ~5 s frame interval or captions fall behind |
-| `frame_width` / `frame_height` | integer ≥ 0 | `896` / `448` | Upper bound the VLM branch scales frames to before `gvagenai` |
-| `mqtt_topic` | `^uav/caption/[A-Za-z0-9_-]+$` | `uav/caption/<camera>` | MQTT topic the caption text is published to |
+| `captioner_prompt` | `^"[A-Za-z0-9 ,.?'-]+"$` (sent quoted) | `"Describe what you see in the scene."` | Letters, digits, spaces, `, . ? ' -` only; `camera_config.py` enforces it, DLSPS 2.0 does not check values |
+| `captioner_generation_config` | `max_new_tokens=<1-4096>,num_beams=...` | `max_new_tokens=50,...` | Caps caption length and generation time; must finish within the ~5 s frame interval or captions fall behind |
 
-These map 1:1 to a camera's `captioning.model` / `captioning.device` /
-`captioning.prompt` / `captioning.max_new_tokens` in `cameras-*.yaml` —
-`camera_config.py build_plan()` fills them in; never assemble this REST
-payload by hand when a camera file exists.
+
+| `mqtt_topic` | `^[A-Za-z0-9_/-]+$` (the camera file allows `^uav/caption/[A-Za-z0-9_-]{1,48}$`) | `uav/caption/<camera>` | MQTT topic of the captions |
+
+These map 1:1 to a camera's `captioning.model` / `captioning.device` / `captioning.prompt` /
+`captioning.max_new_tokens` in `cameras-*.yaml`: `camera_config.py build_plan()` fills them in; never assemble this
+REST payload by hand when a camera file exists.
 
 ## Model Format and Location
 

@@ -34,8 +34,11 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 SCHEMA_VERSION = 1
-# Frames between H.264 keyframes of the RTSP output: VSS and the ground station relay wait for one when they open a stream.
-H264_GOP_SIZE = 15
+# frames between H.264 keyframes: VSS and the relay wait for one when they open a stream
+H264_GOP_SIZE = int(os.getenv("H264_GOP_SIZE", "15"))
+# the RTSP server the pipelines push to (mediamtx sidecar)
+RTSP_PUSH_HOST = os.getenv("RTSP_HOST", "mediamtx")
+RTSP_PUSH_PORT = os.getenv("RTSP_PORT", "8555")
 RESOURCES_DIR = os.getenv("PIPELINE_RESOURCES_DIR", "/home/pipeline-server/resources")
 DEFAULT_FILE = os.getenv("CAMERAS_CONFIG", "/home/pipeline-server/configs/cameras-pymavlink.yaml")
 PIPELINES_FILE = os.getenv("PIPELINES_CONFIG", "/home/pipeline-server/config.json")
@@ -256,28 +259,38 @@ def build_plan(config: CamerasConfig, *, resources_dir: str = RESOURCES_DIR, che
         model_path = f"{resources_dir}/models/{det.model}"
         label = f"{camera.id.replace('_', '-')}-{det.device.upper()}" + (f"-{cap.device.upper()}-Caption" if cap.enabled else "")
         rtsp_url = camera.rtsp.replace("{uav_id}", uav_id()) if camera.rtsp else None
+        # DLSPS 2.0 parameters replace one whole element property (see "element" in config-*.json)
         parameters = {
             **({"rtsp_url": rtsp_url} if rtsp_url else {}),
-            **({"device": camera.device, "camera_width": camera.width or 1280, "camera_height": camera.height or 720,
-                                          "camera_fps": camera.fps or 30}
-               if camera.device else {} if rtsp_url else {"video": camera.video}),
+            **({"device": camera.device,
+                "camera_caps": f"video/x-raw,width={camera.width or 1280},height={camera.height or 720},framerate={camera.fps or 30}/1"}
+               if camera.device else {} if rtsp_url else
+               {"video": f"{resources_dir}/videos/{camera.video}"}),
             "detection_model": model_path,
             # cameras sharing device and model path share one loaded model; a different model (even with the same file name) gets its own instance
             "detection_instance_id": re.sub(r"[^a-z0-9_]", "_", f"inst{det.device}_{os.path.splitext(os.path.basename(det.model))[0]}_{hashlib.sha256(os.path.normpath(det.model).encode()).hexdigest()[:8]}".lower()),
-            "overlay_label": label,
+            "overlay_label": [label],
+            "rtsp_location": f"rtsp://{RTSP_PUSH_HOST}:{RTSP_PUSH_PORT}/{stream_path(camera)}",
+            "gop_size": H264_GOP_SIZE,
+            "overlay_displ_cfg": f"thickness={thickness}",
+            "detection_log_path": "/dev/null",
+            **({} if camera.overlay else {"overlay": '{"overlay":false}'}),
         }
         topic = None
         if cap.enabled:
             topic = camera.mqtt_topic or f"uav/caption/{camera.id}"
             vlm_path = f"{resources_dir}/ov_models/{cap.device}/{cap.model}"
-            parameters.update({"captioner_model_path": vlm_path, "captioner_prompt": cap.prompt,
-                               "captioner_max_new_tokens": cap.max_new_tokens, "mqtt_topic": topic,
-                               # cameras with the same device, model and token limit share one loaded VLM (the limit is a per-instance setting)
-                               "captioner_instance_id": re.sub(r"[^a-z0-9_]", "_", f"instvlm_{cap.device}_{cap.model}_t{cap.max_new_tokens}".lower())})
-        frame = {"type": "rtsp", "path": stream_path(camera), "encoding": "h264", "encode-gop-size": H264_GOP_SIZE,
-                 "overlay-properties": {"thickness": thickness}}
-        if not camera.overlay:
-            frame["overlay"] = False
+            parameters.update({
+                "captioner_model_path": vlm_path,
+                # quoted: a raw gst-launch token
+                "captioner_prompt": f'"{cap.prompt}"',
+                "captioner_generation_config": (
+                    f"max_new_tokens={cap.max_new_tokens},num_beams=1,do_sample=false,"
+                    "temperature=0.1,repetition_penalty=1.1"
+                ),
+                "mqtt_topic": topic,
+                # cameras with the same device, model and token limit share one VLM instance
+                "captioner_instance_id": re.sub(r"[^a-z0-9_]", "_", f"instvlm_{cap.device}_{cap.model}_t{cap.max_new_tokens}".lower())})
         if pipelines is not None and pipeline_name(camera) not in pipelines:
             problems.append(f"cameras[{camera.id}]: pipeline {pipeline_name(camera)} is not in the pipeline server's config.json"
                             + (" (copy it from configs/config-pymavlink-realsense.json)" if camera.device else ""))
@@ -297,7 +310,7 @@ def build_plan(config: CamerasConfig, *, resources_dir: str = RESOURCES_DIR, che
         source = camera.device or rtsp_url or camera.video
         summary = f"{source}: {det.device.upper()} {os.path.basename(det.model)}" + (f" + {cap.device.upper()} {cap.model}" if cap.enabled else " (no captions)")
         plans.append(CameraPlan(camera.id, pipeline_name(camera), stream_path(camera), topic, rtsp_url, camera.overlay, summary,
-                                {"destination": {"frame": frame}, "parameters": parameters}))
+                                {"parameters": parameters}))
     if problems:
         raise ConfigError("\n".join(problems))
     return plans

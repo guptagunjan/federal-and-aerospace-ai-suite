@@ -1,16 +1,35 @@
 services:
 
+  # RTSP server the pipelines push to (DLSPS 2.0 has no embedded one); nginx :8555 passes through to it
+  mediamtx:
+    image: bluenviron/mediamtx:1.21.2
+    container_name: uav-va-mediamtx
+    environment:
+      - MTX_RTSPADDRESS=:8555
+      - MTX_API=no
+      - MTX_METRICS=no
+      - MTX_RTMP=no
+      - MTX_HLS=no
+      - MTX_WEBRTC=no
+      - MTX_SRT=no
+    networks:
+      - app_network
+    restart: unless-stopped
+
   dlstreamer-pipeline-server:
     image: ${DLSTREAMER_PIPELINE_SERVER_IMAGE}
     container_name: uav-va-dlstreamer-pipeline-server
+    # Host proxy settings reach the container through Docker: Paho (MQTT) ignores no_proxy, so they are unset;
+    # an empty no_proxy entry crashes GLib (validator exit -11), so the list is fixed.
+    entrypoint: ["env", "-u", "http_proxy", "-u", "https_proxy", "-u", "HTTP_PROXY", "-u", "HTTPS_PROXY", "./run.sh"]
+    depends_on:
+      - mediamtx
     environment:
-      - http_proxy=${http_proxy}
-      - https_proxy=${https_proxy}
-      # The image rejects a no_proxy that starts with a comma, so the host's value is prefixed only when set.
-      - no_proxy=${no_proxy:+${no_proxy},}${HOST_IP:-127.0.0.1},host.docker.internal
-      - NO_PROXY=${no_proxy:+${no_proxy},}${HOST_IP:-127.0.0.1},host.docker.internal
-      - ENABLE_WEBRTC=true
+      - no_proxy=localhost,127.0.0.1,mediamtx,broker,host.docker.internal,${HOST_IP:-127.0.0.1}
+      - NO_PROXY=localhost,127.0.0.1,mediamtx,broker,host.docker.internal,${HOST_IP:-127.0.0.1}
       - ENABLE_RTSP=true
+      # where the manager points rtsp_location
+      - RTSP_HOST=mediamtx
       - RTSP_PORT=8555
       - WEBRTC_SIGNALING_SERVER=http://${HOST_IP}:8889
       - APPEND_PIPELINE_NAME_TO_PUBLISHER_TOPIC=true
@@ -101,6 +120,7 @@ services:
     depends_on:
       - dlstreamer-pipeline-server
       - metrics-manager
+      - mediamtx
 
 networks:
   app_network:

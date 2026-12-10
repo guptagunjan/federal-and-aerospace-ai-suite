@@ -19,7 +19,7 @@ record of what the app detected, independent of the RTSP video stream.
 
 ## How it's configured
 
-Add this to the start request's `destination`:
+Add this to the start request's `destination` (or set the `detection_log_path` parameter to the same path instead; use one of the two, GStreamer refuses a second `file-path`):
 
 ```json
 "destination": {
@@ -27,8 +27,7 @@ Add this to the start request's `destination`:
     "type": "file",
     "path": "/home/pipeline-server/resources/results.jsonl",
     "format": "json-lines"
-  },
-  "frame": {"type": "rtsp", "path": "uav-my-camera", "encoding": "h264"}
+  }
 }
 ```
 
@@ -58,14 +57,13 @@ and confidence scores.
 docker exec uav-va-dlstreamer-pipeline-server sh -c 'tail -n 1 /home/pipeline-server/resources/results.jsonl | jq .'
 
 # Show only frames where at least one object was detected
-docker exec uav-va-dlstreamer-pipeline-server sh -c "tail -n 200 /home/pipeline-server/resources/results.jsonl | jq -c 'select(any(.objects[]; .detection.confidence > 0)) | {ts: .timestamp, objects: [.objects[] | select(.detection.confidence > 0) | .detection.label]}'"
+docker exec uav-va-dlstreamer-pipeline-server sh -c "tail -n 200 /home/pipeline-server/resources/results.jsonl | jq -c 'select(.objects) | {ts: .timestamp, objects: [.objects[].detection.label]}'"
 ```
 
 > [!NOTE]
-> `objects` also lists the telemetry text lines drawn on the frame (`Name`,
-> `Frame`, `ALT`, ...) with confidence `0`; the filter above skips them. `jq`
-> runs inside the container, which already has it available. To run it
-> from the host instead, see
+> The log is written before the telemetry text is drawn, so `objects` holds only
+> detections, whether or not `overlay` is on. `jq` runs inside the container,
+> which already has it available. To run it from the host instead, see
 > [Troubleshooting — jq: command not found](../troubleshooting.md#jq-command-not-found).
 
 ### 3. Copy the log out for offline analysis

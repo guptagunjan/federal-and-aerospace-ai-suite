@@ -1,672 +1,1308 @@
 {
-    "config": {
-        "pipelines": [
-            {
-                "name": "uav_camera_cpu",
-                "source": "gstreamer",
-                "queue_maxsize": 50,
-                "pipeline": "v4l2src device={parameters[device]} ! video/x-raw,width={parameters[camera_width]},height={parameters[camera_height]},framerate={parameters[camera_fps]}/1 ! videoconvert ! video/x-raw,format=NV12 ! queue ! gvadetect device=CPU name=detection model-instance-id={parameters[detection_instance_id]} model={parameters[detection_model]} inference-region=full-frame inference-interval=1 batch-size=1 nireq=2 ie-config=\"CPU_THROUGHPUT_STREAMS=2\" threshold=0.4 ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame arg=[\"{parameters[overlay_label]}\"] ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file file-path=/dev/null ! queue ! gvafpscounter ! appsink name=appsink",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "detection_model": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/models/[A-Za-z0-9_./-]+\\.xml$",
-                            "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml"
-                        },
-                        "detection_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instcpu0"
-                        },
-                        "overlay_label": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9_-]{1,48}$",
-                            "default": "PyMAVLink-Camera-CPU"
-                        },
-                        "device": {
-                            "type": "string",
-                            "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
-                            "default": "/dev/video0"
-                        },
-                        "camera_width": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 7680,
-                            "default": 1280
-                        },
-                        "camera_height": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 4320,
-                            "default": 720
-                        },
-                        "camera_fps": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 120,
-                            "default": 30
-                        }
-                    }
-                },
-                "auto_start": false
+  "config": {
+    "pipelines": [
+      {
+        "name": "uav_camera_cpu",
+        "source": "gstreamer",
+        "queue_maxsize": 50,
+        "pipeline": "v4l2src name=source device=/dev/video0 ! capsfilter name=camera_caps caps=video/x-raw,width=1280,height=720,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! queue ! gvadetect device=CPU name=detection model-instance-id=instcpu0 model=/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml inference-region=full-frame inference-interval=1 batch-size=1 nireq=2 ie-config=\"CPU_THROUGHPUT_STREAMS=2\" threshold=0.4 ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file ! queue ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame name=overlay ! gvafpscounter ! gvawatermark name=watermark displ-cfg=thickness=6 ! videoconvert ! vah264enc name=encoder bitrate=10000 rate-control=cbr ! video/x-h264,profile=constrained-baseline ! h264parse ! rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/uav-camera-cpu",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "detection_model": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/models/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.xml$",
+              "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
+              "element": {
+                "name": "detection",
+                "property": "model"
+              }
             },
-            {
-                "name": "uav_camera_cpu_cpu",
-                "source": "gstreamer",
-                "queue_maxsize": 50,
-                "pipeline": "v4l2src device={parameters[device]} ! video/x-raw,width={parameters[camera_width]},height={parameters[camera_height]},framerate={parameters[camera_fps]}/1 ! videoconvert ! video/x-raw,format=NV12 ! tee name=split allow-not-linked=true split. ! queue ! gvadetect device=CPU name=detection model-instance-id={parameters[detection_instance_id]} model={parameters[detection_model]} inference-region=full-frame inference-interval=1 batch-size=1 nireq=2 ie-config=\"CPU_THROUGHPUT_STREAMS=2\" threshold=0.4 ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame arg=[\"{parameters[overlay_label]}\"] ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file file-path=/dev/null ! queue ! gvafpscounter ! appsink name=appsink sync=false split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert ! video/x-raw,format=BGRA,width=[1,{parameters[frame_width]}],height=[1,{parameters[frame_height]}] ! gvagenai name=captioner model-instance-id={parameters[captioner_instance_id]} model-path={parameters[captioner_model_path]} device=CPU prompt=\"{parameters[captioner_prompt]}\" chunk-size=1 generation-config=\"max_new_tokens={parameters[captioner_max_new_tokens]},num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1\" frame-rate=0 metrics=true ! gvametaconvert add-empty-results=true name=caption_metaconvert ! gvapython class=MQTTPublisher function=process module=/home/pipeline-server/gvapython/mqtt_publisher/mqtt_publisher.py name=mqtt_publisher kwarg={% raw %}{{\"topic\":\"{% endraw %}{parameters[mqtt_topic]}{% raw %}\"}}{% endraw %} ! fakesink sync=false async=false",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "detection_model": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/models/[A-Za-z0-9_./-]+\\.xml$",
-                            "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml"
-                        },
-                        "detection_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instcpu0"
-                        },
-                        "captioner_model_path": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/ov_models/[A-Za-z0-9_./-]+$",
-                            "default": "/home/pipeline-server/resources/ov_models/cpu/InternVL2-1B"
-                        },
-                        "captioner_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instvlm_cpu"
-                        },
-                        "captioner_prompt": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9 ,.?'-]+$",
-                            "default": "Describe what you see in the scene."
-                        },
-                        "captioner_max_new_tokens": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 4096,
-                            "default": 50
-                        },
-                        "frame_width": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "default": 896
-                        },
-                        "frame_height": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "default": 448
-                        },
-                        "overlay_label": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9_-]{1,48}$",
-                            "default": "PyMAVLink-Camera-CPU-CPU-Caption"
-                        },
-                        "mqtt_topic": {
-                            "type": "string",
-                            "pattern": "^uav/caption/[A-Za-z0-9_-]+$",
-                            "default": "uav/caption/cpu"
-                        },
-                        "device": {
-                            "type": "string",
-                            "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
-                            "default": "/dev/video0"
-                        },
-                        "camera_width": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 7680,
-                            "default": 1280
-                        },
-                        "camera_height": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 4320,
-                            "default": 720
-                        },
-                        "camera_fps": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 120,
-                            "default": 30
-                        }
-                    }
-                },
-                "auto_start": false
+            "detection_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instcpu0",
+              "element": {
+                "name": "detection",
+                "property": "model-instance-id"
+              }
             },
-            {
-                "name": "uav_camera_cpu_gpu",
-                "source": "gstreamer",
-                "queue_maxsize": 50,
-                "pipeline": "v4l2src device={parameters[device]} ! video/x-raw,width={parameters[camera_width]},height={parameters[camera_height]},framerate={parameters[camera_fps]}/1 ! videoconvert ! video/x-raw,format=NV12 ! tee name=split allow-not-linked=true split. ! queue ! gvadetect device=CPU name=detection model-instance-id={parameters[detection_instance_id]} model={parameters[detection_model]} inference-region=full-frame inference-interval=1 batch-size=1 nireq=2 ie-config=\"CPU_THROUGHPUT_STREAMS=2\" threshold=0.4 ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame arg=[\"{parameters[overlay_label]}\"] ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file file-path=/dev/null ! queue ! gvafpscounter ! appsink name=appsink sync=false split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert ! video/x-raw,format=BGRA,width=[1,{parameters[frame_width]}],height=[1,{parameters[frame_height]}] ! gvagenai name=captioner model-instance-id={parameters[captioner_instance_id]} model-path={parameters[captioner_model_path]} device=GPU prompt=\"{parameters[captioner_prompt]}\" chunk-size=1 generation-config=\"max_new_tokens={parameters[captioner_max_new_tokens]},num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1\" frame-rate=0 metrics=true ! gvametaconvert add-empty-results=true name=caption_metaconvert ! gvapython class=MQTTPublisher function=process module=/home/pipeline-server/gvapython/mqtt_publisher/mqtt_publisher.py name=mqtt_publisher kwarg={% raw %}{{\"topic\":\"{% endraw %}{parameters[mqtt_topic]}{% raw %}\"}}{% endraw %} ! fakesink sync=false async=false",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "detection_model": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/models/[A-Za-z0-9_./-]+\\.xml$",
-                            "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml"
-                        },
-                        "detection_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instcpu0"
-                        },
-                        "captioner_model_path": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/ov_models/[A-Za-z0-9_./-]+$",
-                            "default": "/home/pipeline-server/resources/ov_models/gpu/InternVL2-1B"
-                        },
-                        "captioner_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instvlm_gpu"
-                        },
-                        "captioner_prompt": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9 ,.?'-]+$",
-                            "default": "Describe what you see in the scene."
-                        },
-                        "captioner_max_new_tokens": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 4096,
-                            "default": 50
-                        },
-                        "frame_width": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "default": 896
-                        },
-                        "frame_height": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "default": 448
-                        },
-                        "overlay_label": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9_-]{1,48}$",
-                            "default": "PyMAVLink-Camera-CPU-GPU-Caption"
-                        },
-                        "mqtt_topic": {
-                            "type": "string",
-                            "pattern": "^uav/caption/[A-Za-z0-9_-]+$",
-                            "default": "uav/caption/cpu"
-                        },
-                        "device": {
-                            "type": "string",
-                            "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
-                            "default": "/dev/video0"
-                        },
-                        "camera_width": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 7680,
-                            "default": 1280
-                        },
-                        "camera_height": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 4320,
-                            "default": 720
-                        },
-                        "camera_fps": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 120,
-                            "default": 30
-                        }
-                    }
-                },
-                "auto_start": false
+            "overlay_label": {
+              "type": "array",
+              "default": [
+                "PyMAVLink-Camera-CPU"
+              ],
+              "element": {
+                "name": "overlay",
+                "property": "arg",
+                "format": "json"
+              },
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,48}$"
+              }
             },
-            {
-                "name": "uav_camera_gpu",
-                "source": "gstreamer",
-                "queue_maxsize": 50,
-                "pipeline": "v4l2src device={parameters[device]} ! video/x-raw,width={parameters[camera_width]},height={parameters[camera_height]},framerate={parameters[camera_fps]}/1 ! videoconvert ! video/x-raw,format=NV12 ! queue ! gvadetect device=GPU name=detection model-instance-id={parameters[detection_instance_id]} model={parameters[detection_model]} inference-region=full-frame inference-interval=1 batch-size=1 nireq=1 ie-config=\"GPU_THROUGHPUT_STREAMS=1\" threshold=0.4 ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame arg=[\"{parameters[overlay_label]}\"] ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file file-path=/dev/null ! queue ! gvafpscounter ! appsink name=appsink",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "detection_model": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/models/[A-Za-z0-9_./-]+\\.xml$",
-                            "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml"
-                        },
-                        "detection_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instgpu0"
-                        },
-                        "overlay_label": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9_-]{1,48}$",
-                            "default": "PyMAVLink-Camera-GPU"
-                        },
-                        "device": {
-                            "type": "string",
-                            "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
-                            "default": "/dev/video0"
-                        },
-                        "camera_width": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 7680,
-                            "default": 1280
-                        },
-                        "camera_height": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 4320,
-                            "default": 720
-                        },
-                        "camera_fps": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 120,
-                            "default": 30
-                        }
-                    }
-                },
-                "auto_start": false
+            "device": {
+              "type": "string",
+              "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
+              "default": "/dev/video0",
+              "element": {
+                "name": "source",
+                "property": "device"
+              }
             },
-            {
-                "name": "uav_camera_gpu_cpu",
-                "source": "gstreamer",
-                "queue_maxsize": 50,
-                "pipeline": "v4l2src device={parameters[device]} ! video/x-raw,width={parameters[camera_width]},height={parameters[camera_height]},framerate={parameters[camera_fps]}/1 ! videoconvert ! video/x-raw,format=NV12 ! tee name=split allow-not-linked=true split. ! queue ! gvadetect device=GPU name=detection model-instance-id={parameters[detection_instance_id]} model={parameters[detection_model]} inference-region=full-frame inference-interval=1 batch-size=1 nireq=1 ie-config=\"GPU_THROUGHPUT_STREAMS=1\" threshold=0.4 ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame arg=[\"{parameters[overlay_label]}\"] ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file file-path=/dev/null ! queue ! gvafpscounter ! appsink name=appsink sync=false split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert ! video/x-raw,format=BGRA,width=[1,{parameters[frame_width]}],height=[1,{parameters[frame_height]}] ! gvagenai name=captioner model-instance-id={parameters[captioner_instance_id]} model-path={parameters[captioner_model_path]} device=CPU prompt=\"{parameters[captioner_prompt]}\" chunk-size=1 generation-config=\"max_new_tokens={parameters[captioner_max_new_tokens]},num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1\" frame-rate=0 metrics=true ! gvametaconvert add-empty-results=true name=caption_metaconvert ! gvapython class=MQTTPublisher function=process module=/home/pipeline-server/gvapython/mqtt_publisher/mqtt_publisher.py name=mqtt_publisher kwarg={% raw %}{{\"topic\":\"{% endraw %}{parameters[mqtt_topic]}{% raw %}\"}}{% endraw %} ! fakesink sync=false async=false",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "detection_model": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/models/[A-Za-z0-9_./-]+\\.xml$",
-                            "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml"
-                        },
-                        "detection_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instgpu0"
-                        },
-                        "captioner_model_path": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/ov_models/[A-Za-z0-9_./-]+$",
-                            "default": "/home/pipeline-server/resources/ov_models/cpu/InternVL2-1B"
-                        },
-                        "captioner_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instvlm_cpu"
-                        },
-                        "captioner_prompt": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9 ,.?'-]+$",
-                            "default": "Describe what you see in the scene."
-                        },
-                        "captioner_max_new_tokens": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 4096,
-                            "default": 50
-                        },
-                        "frame_width": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "default": 896
-                        },
-                        "frame_height": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "default": 448
-                        },
-                        "overlay_label": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9_-]{1,48}$",
-                            "default": "PyMAVLink-Camera-GPU-CPU-Caption"
-                        },
-                        "mqtt_topic": {
-                            "type": "string",
-                            "pattern": "^uav/caption/[A-Za-z0-9_-]+$",
-                            "default": "uav/caption/gpu"
-                        },
-                        "device": {
-                            "type": "string",
-                            "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
-                            "default": "/dev/video0"
-                        },
-                        "camera_width": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 7680,
-                            "default": 1280
-                        },
-                        "camera_height": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 4320,
-                            "default": 720
-                        },
-                        "camera_fps": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 120,
-                            "default": 30
-                        }
-                    }
-                },
-                "auto_start": false
+            "camera_caps": {
+              "type": "string",
+              "pattern": "^video/x-raw,width=[0-9]{2,4},height=[0-9]{2,4},framerate=[0-9]{1,3}/1$",
+              "default": "video/x-raw,width=1280,height=720,framerate=30/1",
+              "element": {
+                "name": "camera_caps",
+                "property": "caps"
+              }
             },
-            {
-                "name": "uav_camera_gpu_gpu",
-                "source": "gstreamer",
-                "queue_maxsize": 50,
-                "pipeline": "v4l2src device={parameters[device]} ! video/x-raw,width={parameters[camera_width]},height={parameters[camera_height]},framerate={parameters[camera_fps]}/1 ! videoconvert ! video/x-raw,format=NV12 ! tee name=split allow-not-linked=true split. ! queue ! gvadetect device=GPU name=detection model-instance-id={parameters[detection_instance_id]} model={parameters[detection_model]} inference-region=full-frame inference-interval=1 batch-size=1 nireq=1 ie-config=\"GPU_THROUGHPUT_STREAMS=1\" threshold=0.4 ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame arg=[\"{parameters[overlay_label]}\"] ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file file-path=/dev/null ! queue ! gvafpscounter ! appsink name=appsink sync=false split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert ! video/x-raw,format=BGRA,width=[1,{parameters[frame_width]}],height=[1,{parameters[frame_height]}] ! gvagenai name=captioner model-instance-id={parameters[captioner_instance_id]} model-path={parameters[captioner_model_path]} device=GPU prompt=\"{parameters[captioner_prompt]}\" chunk-size=1 generation-config=\"max_new_tokens={parameters[captioner_max_new_tokens]},num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1\" frame-rate=0 metrics=true ! gvametaconvert add-empty-results=true name=caption_metaconvert ! gvapython class=MQTTPublisher function=process module=/home/pipeline-server/gvapython/mqtt_publisher/mqtt_publisher.py name=mqtt_publisher kwarg={% raw %}{{\"topic\":\"{% endraw %}{parameters[mqtt_topic]}{% raw %}\"}}{% endraw %} ! fakesink sync=false async=false",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "detection_model": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/models/[A-Za-z0-9_./-]+\\.xml$",
-                            "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml"
-                        },
-                        "detection_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instgpu0"
-                        },
-                        "captioner_model_path": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/ov_models/[A-Za-z0-9_./-]+$",
-                            "default": "/home/pipeline-server/resources/ov_models/gpu/InternVL2-1B"
-                        },
-                        "captioner_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instvlm_gpu"
-                        },
-                        "captioner_prompt": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9 ,.?'-]+$",
-                            "default": "Describe what you see in the scene."
-                        },
-                        "captioner_max_new_tokens": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 4096,
-                            "default": 50
-                        },
-                        "frame_width": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "default": 896
-                        },
-                        "frame_height": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "default": 448
-                        },
-                        "overlay_label": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9_-]{1,48}$",
-                            "default": "PyMAVLink-Camera-GPU-GPU-Caption"
-                        },
-                        "mqtt_topic": {
-                            "type": "string",
-                            "pattern": "^uav/caption/[A-Za-z0-9_-]+$",
-                            "default": "uav/caption/gpu"
-                        },
-                        "device": {
-                            "type": "string",
-                            "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
-                            "default": "/dev/video0"
-                        },
-                        "camera_width": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 7680,
-                            "default": 1280
-                        },
-                        "camera_height": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 4320,
-                            "default": 720
-                        },
-                        "camera_fps": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 120,
-                            "default": 30
-                        }
-                    }
-                },
-                "auto_start": false
+            "rtsp_location": {
+              "type": "string",
+              "pattern": "^rtsp://[A-Za-z0-9_.-]{1,128}(:[0-9]{1,5})?/[A-Za-z0-9_-]{1,48}$",
+              "default": "rtsp://mediamtx:8555/uav-camera-cpu",
+              "element": {
+                "name": "rtsp_sink",
+                "property": "location"
+              },
+              "description": "Where the annotated stream is pushed (the mediamtx sidecar); the last part is the stream path."
             },
-            {
-                "name": "uav_camera_npu",
-                "source": "gstreamer",
-                "queue_maxsize": 50,
-                "pipeline": "v4l2src device={parameters[device]} ! video/x-raw,width={parameters[camera_width]},height={parameters[camera_height]},framerate={parameters[camera_fps]}/1 ! videoconvert ! video/x-raw,format=NV12 ! queue ! gvadetect device=NPU name=detection model-instance-id={parameters[detection_instance_id]} model={parameters[detection_model]} inference-region=full-frame inference-interval=1 batch-size=1 nireq=4 threshold=0.4 ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame arg=[\"{parameters[overlay_label]}\"] ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file file-path=/dev/null ! queue ! gvafpscounter ! appsink name=appsink",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "detection_model": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/models/[A-Za-z0-9_./-]+\\.xml$",
-                            "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml"
-                        },
-                        "detection_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instnpu0"
-                        },
-                        "overlay_label": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9_-]{1,48}$",
-                            "default": "PyMAVLink-Camera-NPU"
-                        },
-                        "device": {
-                            "type": "string",
-                            "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
-                            "default": "/dev/video0"
-                        },
-                        "camera_width": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 7680,
-                            "default": 1280
-                        },
-                        "camera_height": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 4320,
-                            "default": 720
-                        },
-                        "camera_fps": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 120,
-                            "default": 30
-                        }
-                    }
-                },
-                "auto_start": false
+            "gop_size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300,
+              "default": 15,
+              "element": {
+                "name": "encoder",
+                "property": "key-int-max"
+              },
+              "description": "Frames between H.264 keyframes of the RTSP stream."
             },
-            {
-                "name": "uav_camera_npu_cpu",
-                "source": "gstreamer",
-                "queue_maxsize": 50,
-                "pipeline": "v4l2src device={parameters[device]} ! video/x-raw,width={parameters[camera_width]},height={parameters[camera_height]},framerate={parameters[camera_fps]}/1 ! videoconvert ! video/x-raw,format=NV12 ! tee name=split allow-not-linked=true split. ! queue ! gvadetect device=NPU name=detection model-instance-id={parameters[detection_instance_id]} model={parameters[detection_model]} inference-region=full-frame inference-interval=1 batch-size=1 nireq=4 threshold=0.4 ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame arg=[\"{parameters[overlay_label]}\"] ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file file-path=/dev/null ! queue ! gvafpscounter ! appsink name=appsink sync=false split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert ! video/x-raw,format=BGRA,width=[1,{parameters[frame_width]}],height=[1,{parameters[frame_height]}] ! gvagenai name=captioner model-instance-id={parameters[captioner_instance_id]} model-path={parameters[captioner_model_path]} device=CPU prompt=\"{parameters[captioner_prompt]}\" chunk-size=1 generation-config=\"max_new_tokens={parameters[captioner_max_new_tokens]},num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1\" frame-rate=0 metrics=true ! gvametaconvert add-empty-results=true name=caption_metaconvert ! gvapython class=MQTTPublisher function=process module=/home/pipeline-server/gvapython/mqtt_publisher/mqtt_publisher.py name=mqtt_publisher kwarg={% raw %}{{\"topic\":\"{% endraw %}{parameters[mqtt_topic]}{% raw %}\"}}{% endraw %} ! fakesink sync=false async=false",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "detection_model": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/models/[A-Za-z0-9_./-]+\\.xml$",
-                            "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml"
-                        },
-                        "detection_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instnpu0"
-                        },
-                        "captioner_model_path": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/ov_models/[A-Za-z0-9_./-]+$",
-                            "default": "/home/pipeline-server/resources/ov_models/cpu/InternVL2-1B"
-                        },
-                        "captioner_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instvlm_cpu"
-                        },
-                        "captioner_prompt": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9 ,.?'-]+$",
-                            "default": "Describe what you see in the scene."
-                        },
-                        "captioner_max_new_tokens": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 4096,
-                            "default": 50
-                        },
-                        "frame_width": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "default": 896
-                        },
-                        "frame_height": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "default": 448
-                        },
-                        "overlay_label": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9_-]{1,48}$",
-                            "default": "PyMAVLink-Camera-NPU-CPU-Caption"
-                        },
-                        "mqtt_topic": {
-                            "type": "string",
-                            "pattern": "^uav/caption/[A-Za-z0-9_-]+$",
-                            "default": "uav/caption/npu"
-                        },
-                        "device": {
-                            "type": "string",
-                            "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
-                            "default": "/dev/video0"
-                        },
-                        "camera_width": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 7680,
-                            "default": 1280
-                        },
-                        "camera_height": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 4320,
-                            "default": 720
-                        },
-                        "camera_fps": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 120,
-                            "default": 30
-                        }
-                    }
-                },
-                "auto_start": false
+            "overlay_displ_cfg": {
+              "type": "string",
+              "pattern": "^[a-z-]+=[A-Za-z0-9_:.-]+(,[a-z-]+=[A-Za-z0-9_:.-]+)*$",
+              "default": "thickness=6",
+              "element": {
+                "name": "watermark",
+                "property": "displ-cfg"
+              },
+              "description": "gvawatermark displ-cfg: detection box thickness (1-10) and the like."
             },
-            {
-                "name": "uav_camera_npu_gpu",
-                "source": "gstreamer",
-                "queue_maxsize": 50,
-                "pipeline": "v4l2src device={parameters[device]} ! video/x-raw,width={parameters[camera_width]},height={parameters[camera_height]},framerate={parameters[camera_fps]}/1 ! videoconvert ! video/x-raw,format=NV12 ! tee name=split allow-not-linked=true split. ! queue ! gvadetect device=NPU name=detection model-instance-id={parameters[detection_instance_id]} model={parameters[detection_model]} inference-region=full-frame inference-interval=1 batch-size=1 nireq=4 threshold=0.4 ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame arg=[\"{parameters[overlay_label]}\"] ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file file-path=/dev/null ! queue ! gvafpscounter ! appsink name=appsink sync=false split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert ! video/x-raw,format=BGRA,width=[1,{parameters[frame_width]}],height=[1,{parameters[frame_height]}] ! gvagenai name=captioner model-instance-id={parameters[captioner_instance_id]} model-path={parameters[captioner_model_path]} device=GPU prompt=\"{parameters[captioner_prompt]}\" chunk-size=1 generation-config=\"max_new_tokens={parameters[captioner_max_new_tokens]},num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1\" frame-rate=0 metrics=true ! gvametaconvert add-empty-results=true name=caption_metaconvert ! gvapython class=MQTTPublisher function=process module=/home/pipeline-server/gvapython/mqtt_publisher/mqtt_publisher.py name=mqtt_publisher kwarg={% raw %}{{\"topic\":\"{% endraw %}{parameters[mqtt_topic]}{% raw %}\"}}{% endraw %} ! fakesink sync=false async=false",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "detection_model": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/models/[A-Za-z0-9_./-]+\\.xml$",
-                            "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml"
-                        },
-                        "detection_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instnpu0"
-                        },
-                        "captioner_model_path": {
-                            "type": "string",
-                            "pattern": "^/home/pipeline-server/resources/ov_models/[A-Za-z0-9_./-]+$",
-                            "default": "/home/pipeline-server/resources/ov_models/gpu/InternVL2-1B"
-                        },
-                        "captioner_instance_id": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9_]+$",
-                            "default": "instvlm_gpu"
-                        },
-                        "captioner_prompt": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9 ,.?'-]+$",
-                            "default": "Describe what you see in the scene."
-                        },
-                        "captioner_max_new_tokens": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 4096,
-                            "default": 50
-                        },
-                        "frame_width": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "default": 896
-                        },
-                        "frame_height": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "default": 448
-                        },
-                        "overlay_label": {
-                            "type": "string",
-                            "pattern": "^[A-Za-z0-9_-]{1,48}$",
-                            "default": "PyMAVLink-Camera-NPU-GPU-Caption"
-                        },
-                        "mqtt_topic": {
-                            "type": "string",
-                            "pattern": "^uav/caption/[A-Za-z0-9_-]+$",
-                            "default": "uav/caption/npu"
-                        },
-                        "device": {
-                            "type": "string",
-                            "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
-                            "default": "/dev/video0"
-                        },
-                        "camera_width": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 7680,
-                            "default": 1280
-                        },
-                        "camera_height": {
-                            "type": "integer",
-                            "minimum": 16,
-                            "maximum": 4320,
-                            "default": 720
-                        },
-                        "camera_fps": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 120,
-                            "default": 30
-                        }
-                    }
-                },
-                "auto_start": false
+            "detection_log_path": {
+              "type": "string",
+              "pattern": "^(/dev/null|/home/pipeline-server/resources/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.jsonl)$",
+              "default": "/dev/null",
+              "element": {
+                "name": "destination",
+                "property": "file-path"
+              },
+              "description": "Where the per-frame detection results go (json-lines). /dev/null = nowhere. Not set together with destination.metadata (GStreamer refuses a second file-path)."
+            },
+            "overlay": {
+              "type": "string",
+              "pattern": "^\\{\"overlay\":(true|false)\\}$",
+              "default": "{\"overlay\":true}",
+              "element": {
+                "name": "overlay",
+                "property": "kwarg"
+              },
+              "description": "false hides the detection boxes and the telemetry text (the detection log is not affected)."
             }
-        ]
-    }
+          }
+        },
+        "auto_start": false
+      },
+      {
+        "name": "uav_camera_cpu_cpu",
+        "source": "gstreamer",
+        "queue_maxsize": 50,
+        "pipeline": "v4l2src name=source device=/dev/video0 ! capsfilter name=camera_caps caps=video/x-raw,width=1280,height=720,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! tee name=split allow-not-linked=true split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert ! video/x-raw,format=BGRA,width=[1,896],height=[1,448] ! gvagenai name=captioner model-instance-id=instvlm_cpu model-path=/home/pipeline-server/resources/ov_models/cpu/InternVL2-1B device=CPU prompt=\"Describe what you see in the scene.\" chunk-size=1 generation-config=\"max_new_tokens=50,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1\" frame-rate=0 metrics=true ! gvametaconvert add-empty-results=true name=caption_metaconvert ! gvametapublish name=mqtt_publisher method=mqtt address=broker:1883 max-connect-attempts=5 ! fakesink sync=false split. ! queue ! gvadetect device=CPU name=detection model-instance-id=instcpu0 model=/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml inference-region=full-frame inference-interval=1 batch-size=1 nireq=2 ie-config=\"CPU_THROUGHPUT_STREAMS=2\" threshold=0.4 ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file ! queue ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame name=overlay ! gvafpscounter ! gvawatermark name=watermark displ-cfg=thickness=6 ! videoconvert ! vah264enc name=encoder bitrate=10000 rate-control=cbr ! video/x-h264,profile=constrained-baseline ! h264parse ! rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/uav-camera-cpu-cpu",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "detection_model": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/models/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.xml$",
+              "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
+              "element": {
+                "name": "detection",
+                "property": "model"
+              }
+            },
+            "detection_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instcpu0",
+              "element": {
+                "name": "detection",
+                "property": "model-instance-id"
+              }
+            },
+            "captioner_model_path": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/ov_models/(?!.*\\.\\.)[A-Za-z0-9_./-]+$",
+              "default": "/home/pipeline-server/resources/ov_models/cpu/InternVL2-1B",
+              "element": {
+                "name": "captioner",
+                "property": "model-path"
+              }
+            },
+            "captioner_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instvlm_cpu",
+              "element": {
+                "name": "captioner",
+                "property": "model-instance-id"
+              }
+            },
+            "captioner_prompt": {
+              "type": "string",
+              "pattern": "^\\\"[A-Za-z0-9 ,.?'-]+\\\"$",
+              "default": "\"Describe what you see in the scene.\"",
+              "element": {
+                "name": "captioner",
+                "property": "prompt"
+              },
+              "description": "Sent pre-quoted (e.g. '\"text\"') by scripts/camera_config.py -- DLSPS 2.0 injects it as a single raw gst-launch property token, so embedded spaces need literal quotes."
+            },
+            "overlay_label": {
+              "type": "array",
+              "default": [
+                "PyMAVLink-Camera-CPU-CPU-Caption"
+              ],
+              "element": {
+                "name": "overlay",
+                "property": "arg",
+                "format": "json"
+              },
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,48}$"
+              }
+            },
+            "mqtt_topic": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_/-]+$",
+              "default": "uav/caption/cpu",
+              "element": {
+                "name": "mqtt_publisher",
+                "property": "topic"
+              }
+            },
+            "device": {
+              "type": "string",
+              "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
+              "default": "/dev/video0",
+              "element": {
+                "name": "source",
+                "property": "device"
+              }
+            },
+            "captioner_generation_config": {
+              "type": "string",
+              "pattern": "^max_new_tokens=[0-9]+,num_beams=[0-9]+,do_sample=(true|false),temperature=[0-9.]+,repetition_penalty=[0-9.]+$",
+              "default": "max_new_tokens=50,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1",
+              "element": {
+                "name": "captioner",
+                "property": "generation-config"
+              }
+            },
+            "camera_caps": {
+              "type": "string",
+              "pattern": "^video/x-raw,width=[0-9]{2,4},height=[0-9]{2,4},framerate=[0-9]{1,3}/1$",
+              "default": "video/x-raw,width=1280,height=720,framerate=30/1",
+              "element": {
+                "name": "camera_caps",
+                "property": "caps"
+              }
+            },
+            "rtsp_location": {
+              "type": "string",
+              "pattern": "^rtsp://[A-Za-z0-9_.-]{1,128}(:[0-9]{1,5})?/[A-Za-z0-9_-]{1,48}$",
+              "default": "rtsp://mediamtx:8555/uav-camera-cpu-cpu",
+              "element": {
+                "name": "rtsp_sink",
+                "property": "location"
+              },
+              "description": "Where the annotated stream is pushed (the mediamtx sidecar); the last part is the stream path."
+            },
+            "gop_size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300,
+              "default": 15,
+              "element": {
+                "name": "encoder",
+                "property": "key-int-max"
+              },
+              "description": "Frames between H.264 keyframes of the RTSP stream."
+            },
+            "overlay_displ_cfg": {
+              "type": "string",
+              "pattern": "^[a-z-]+=[A-Za-z0-9_:.-]+(,[a-z-]+=[A-Za-z0-9_:.-]+)*$",
+              "default": "thickness=6",
+              "element": {
+                "name": "watermark",
+                "property": "displ-cfg"
+              },
+              "description": "gvawatermark displ-cfg: detection box thickness (1-10) and the like."
+            },
+            "detection_log_path": {
+              "type": "string",
+              "pattern": "^(/dev/null|/home/pipeline-server/resources/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.jsonl)$",
+              "default": "/dev/null",
+              "element": {
+                "name": "destination",
+                "property": "file-path"
+              },
+              "description": "Where the per-frame detection results go (json-lines). /dev/null = nowhere. Not set together with destination.metadata (GStreamer refuses a second file-path)."
+            },
+            "overlay": {
+              "type": "string",
+              "pattern": "^\\{\"overlay\":(true|false)\\}$",
+              "default": "{\"overlay\":true}",
+              "element": {
+                "name": "overlay",
+                "property": "kwarg"
+              },
+              "description": "false hides the detection boxes and the telemetry text (the detection log is not affected)."
+            }
+          }
+        },
+        "auto_start": false
+      },
+      {
+        "name": "uav_camera_cpu_gpu",
+        "source": "gstreamer",
+        "queue_maxsize": 50,
+        "pipeline": "v4l2src name=source device=/dev/video0 ! capsfilter name=camera_caps caps=video/x-raw,width=1280,height=720,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! tee name=split allow-not-linked=true split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert ! video/x-raw,format=BGRA,width=[1,896],height=[1,448] ! gvagenai name=captioner model-instance-id=instvlm_gpu model-path=/home/pipeline-server/resources/ov_models/gpu/InternVL2-1B device=GPU prompt=\"Describe what you see in the scene.\" chunk-size=1 generation-config=\"max_new_tokens=50,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1\" frame-rate=0 metrics=true ! gvametaconvert add-empty-results=true name=caption_metaconvert ! gvametapublish name=mqtt_publisher method=mqtt address=broker:1883 max-connect-attempts=5 ! fakesink sync=false split. ! queue ! gvadetect device=CPU name=detection model-instance-id=instcpu0 model=/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml inference-region=full-frame inference-interval=1 batch-size=1 nireq=2 ie-config=\"CPU_THROUGHPUT_STREAMS=2\" threshold=0.4 ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file ! queue ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame name=overlay ! gvafpscounter ! gvawatermark name=watermark displ-cfg=thickness=6 ! videoconvert ! vah264enc name=encoder bitrate=10000 rate-control=cbr ! video/x-h264,profile=constrained-baseline ! h264parse ! rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/uav-camera-cpu-gpu",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "detection_model": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/models/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.xml$",
+              "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
+              "element": {
+                "name": "detection",
+                "property": "model"
+              }
+            },
+            "detection_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instcpu0",
+              "element": {
+                "name": "detection",
+                "property": "model-instance-id"
+              }
+            },
+            "captioner_model_path": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/ov_models/(?!.*\\.\\.)[A-Za-z0-9_./-]+$",
+              "default": "/home/pipeline-server/resources/ov_models/gpu/InternVL2-1B",
+              "element": {
+                "name": "captioner",
+                "property": "model-path"
+              }
+            },
+            "captioner_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instvlm_gpu",
+              "element": {
+                "name": "captioner",
+                "property": "model-instance-id"
+              }
+            },
+            "captioner_prompt": {
+              "type": "string",
+              "pattern": "^\\\"[A-Za-z0-9 ,.?'-]+\\\"$",
+              "default": "\"Describe what you see in the scene.\"",
+              "element": {
+                "name": "captioner",
+                "property": "prompt"
+              },
+              "description": "Sent pre-quoted (e.g. '\"text\"') by scripts/camera_config.py -- DLSPS 2.0 injects it as a single raw gst-launch property token, so embedded spaces need literal quotes."
+            },
+            "overlay_label": {
+              "type": "array",
+              "default": [
+                "PyMAVLink-Camera-CPU-GPU-Caption"
+              ],
+              "element": {
+                "name": "overlay",
+                "property": "arg",
+                "format": "json"
+              },
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,48}$"
+              }
+            },
+            "mqtt_topic": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_/-]+$",
+              "default": "uav/caption/cpu",
+              "element": {
+                "name": "mqtt_publisher",
+                "property": "topic"
+              }
+            },
+            "device": {
+              "type": "string",
+              "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
+              "default": "/dev/video0",
+              "element": {
+                "name": "source",
+                "property": "device"
+              }
+            },
+            "captioner_generation_config": {
+              "type": "string",
+              "pattern": "^max_new_tokens=[0-9]+,num_beams=[0-9]+,do_sample=(true|false),temperature=[0-9.]+,repetition_penalty=[0-9.]+$",
+              "default": "max_new_tokens=50,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1",
+              "element": {
+                "name": "captioner",
+                "property": "generation-config"
+              }
+            },
+            "camera_caps": {
+              "type": "string",
+              "pattern": "^video/x-raw,width=[0-9]{2,4},height=[0-9]{2,4},framerate=[0-9]{1,3}/1$",
+              "default": "video/x-raw,width=1280,height=720,framerate=30/1",
+              "element": {
+                "name": "camera_caps",
+                "property": "caps"
+              }
+            },
+            "rtsp_location": {
+              "type": "string",
+              "pattern": "^rtsp://[A-Za-z0-9_.-]{1,128}(:[0-9]{1,5})?/[A-Za-z0-9_-]{1,48}$",
+              "default": "rtsp://mediamtx:8555/uav-camera-cpu-gpu",
+              "element": {
+                "name": "rtsp_sink",
+                "property": "location"
+              },
+              "description": "Where the annotated stream is pushed (the mediamtx sidecar); the last part is the stream path."
+            },
+            "gop_size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300,
+              "default": 15,
+              "element": {
+                "name": "encoder",
+                "property": "key-int-max"
+              },
+              "description": "Frames between H.264 keyframes of the RTSP stream."
+            },
+            "overlay_displ_cfg": {
+              "type": "string",
+              "pattern": "^[a-z-]+=[A-Za-z0-9_:.-]+(,[a-z-]+=[A-Za-z0-9_:.-]+)*$",
+              "default": "thickness=6",
+              "element": {
+                "name": "watermark",
+                "property": "displ-cfg"
+              },
+              "description": "gvawatermark displ-cfg: detection box thickness (1-10) and the like."
+            },
+            "detection_log_path": {
+              "type": "string",
+              "pattern": "^(/dev/null|/home/pipeline-server/resources/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.jsonl)$",
+              "default": "/dev/null",
+              "element": {
+                "name": "destination",
+                "property": "file-path"
+              },
+              "description": "Where the per-frame detection results go (json-lines). /dev/null = nowhere. Not set together with destination.metadata (GStreamer refuses a second file-path)."
+            },
+            "overlay": {
+              "type": "string",
+              "pattern": "^\\{\"overlay\":(true|false)\\}$",
+              "default": "{\"overlay\":true}",
+              "element": {
+                "name": "overlay",
+                "property": "kwarg"
+              },
+              "description": "false hides the detection boxes and the telemetry text (the detection log is not affected)."
+            }
+          }
+        },
+        "auto_start": false
+      },
+      {
+        "name": "uav_camera_gpu",
+        "source": "gstreamer",
+        "queue_maxsize": 50,
+        "pipeline": "v4l2src name=source device=/dev/video0 ! capsfilter name=camera_caps caps=video/x-raw,width=1280,height=720,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! queue ! gvadetect device=GPU name=detection model-instance-id=instgpu0 model=/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml inference-region=full-frame inference-interval=1 batch-size=1 nireq=1 ie-config=\"GPU_THROUGHPUT_STREAMS=1\" threshold=0.4 ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file ! queue ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame name=overlay ! gvafpscounter ! gvawatermark name=watermark displ-cfg=thickness=6 ! videoconvert ! vah264enc name=encoder bitrate=10000 rate-control=cbr ! video/x-h264,profile=constrained-baseline ! h264parse ! rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/uav-camera-gpu",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "detection_model": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/models/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.xml$",
+              "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
+              "element": {
+                "name": "detection",
+                "property": "model"
+              }
+            },
+            "detection_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instgpu0",
+              "element": {
+                "name": "detection",
+                "property": "model-instance-id"
+              }
+            },
+            "overlay_label": {
+              "type": "array",
+              "default": [
+                "PyMAVLink-Camera-GPU"
+              ],
+              "element": {
+                "name": "overlay",
+                "property": "arg",
+                "format": "json"
+              },
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,48}$"
+              }
+            },
+            "device": {
+              "type": "string",
+              "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
+              "default": "/dev/video0",
+              "element": {
+                "name": "source",
+                "property": "device"
+              }
+            },
+            "camera_caps": {
+              "type": "string",
+              "pattern": "^video/x-raw,width=[0-9]{2,4},height=[0-9]{2,4},framerate=[0-9]{1,3}/1$",
+              "default": "video/x-raw,width=1280,height=720,framerate=30/1",
+              "element": {
+                "name": "camera_caps",
+                "property": "caps"
+              }
+            },
+            "rtsp_location": {
+              "type": "string",
+              "pattern": "^rtsp://[A-Za-z0-9_.-]{1,128}(:[0-9]{1,5})?/[A-Za-z0-9_-]{1,48}$",
+              "default": "rtsp://mediamtx:8555/uav-camera-gpu",
+              "element": {
+                "name": "rtsp_sink",
+                "property": "location"
+              },
+              "description": "Where the annotated stream is pushed (the mediamtx sidecar); the last part is the stream path."
+            },
+            "gop_size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300,
+              "default": 15,
+              "element": {
+                "name": "encoder",
+                "property": "key-int-max"
+              },
+              "description": "Frames between H.264 keyframes of the RTSP stream."
+            },
+            "overlay_displ_cfg": {
+              "type": "string",
+              "pattern": "^[a-z-]+=[A-Za-z0-9_:.-]+(,[a-z-]+=[A-Za-z0-9_:.-]+)*$",
+              "default": "thickness=6",
+              "element": {
+                "name": "watermark",
+                "property": "displ-cfg"
+              },
+              "description": "gvawatermark displ-cfg: detection box thickness (1-10) and the like."
+            },
+            "detection_log_path": {
+              "type": "string",
+              "pattern": "^(/dev/null|/home/pipeline-server/resources/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.jsonl)$",
+              "default": "/dev/null",
+              "element": {
+                "name": "destination",
+                "property": "file-path"
+              },
+              "description": "Where the per-frame detection results go (json-lines). /dev/null = nowhere. Not set together with destination.metadata (GStreamer refuses a second file-path)."
+            },
+            "overlay": {
+              "type": "string",
+              "pattern": "^\\{\"overlay\":(true|false)\\}$",
+              "default": "{\"overlay\":true}",
+              "element": {
+                "name": "overlay",
+                "property": "kwarg"
+              },
+              "description": "false hides the detection boxes and the telemetry text (the detection log is not affected)."
+            }
+          }
+        },
+        "auto_start": false
+      },
+      {
+        "name": "uav_camera_gpu_cpu",
+        "source": "gstreamer",
+        "queue_maxsize": 50,
+        "pipeline": "v4l2src name=source device=/dev/video0 ! capsfilter name=camera_caps caps=video/x-raw,width=1280,height=720,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! tee name=split allow-not-linked=true split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert ! video/x-raw,format=BGRA,width=[1,896],height=[1,448] ! gvagenai name=captioner model-instance-id=instvlm_cpu model-path=/home/pipeline-server/resources/ov_models/cpu/InternVL2-1B device=CPU prompt=\"Describe what you see in the scene.\" chunk-size=1 generation-config=\"max_new_tokens=50,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1\" frame-rate=0 metrics=true ! gvametaconvert add-empty-results=true name=caption_metaconvert ! gvametapublish name=mqtt_publisher method=mqtt address=broker:1883 max-connect-attempts=5 ! fakesink sync=false split. ! queue ! gvadetect device=GPU name=detection model-instance-id=instgpu0 model=/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml inference-region=full-frame inference-interval=1 batch-size=1 nireq=1 ie-config=\"GPU_THROUGHPUT_STREAMS=1\" threshold=0.4 ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file ! queue ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame name=overlay ! gvafpscounter ! gvawatermark name=watermark displ-cfg=thickness=6 ! videoconvert ! vah264enc name=encoder bitrate=10000 rate-control=cbr ! video/x-h264,profile=constrained-baseline ! h264parse ! rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/uav-camera-gpu-cpu",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "detection_model": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/models/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.xml$",
+              "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
+              "element": {
+                "name": "detection",
+                "property": "model"
+              }
+            },
+            "detection_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instgpu0",
+              "element": {
+                "name": "detection",
+                "property": "model-instance-id"
+              }
+            },
+            "captioner_model_path": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/ov_models/(?!.*\\.\\.)[A-Za-z0-9_./-]+$",
+              "default": "/home/pipeline-server/resources/ov_models/cpu/InternVL2-1B",
+              "element": {
+                "name": "captioner",
+                "property": "model-path"
+              }
+            },
+            "captioner_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instvlm_cpu",
+              "element": {
+                "name": "captioner",
+                "property": "model-instance-id"
+              }
+            },
+            "captioner_prompt": {
+              "type": "string",
+              "pattern": "^\\\"[A-Za-z0-9 ,.?'-]+\\\"$",
+              "default": "\"Describe what you see in the scene.\"",
+              "element": {
+                "name": "captioner",
+                "property": "prompt"
+              },
+              "description": "Sent pre-quoted (e.g. '\"text\"') by scripts/camera_config.py -- DLSPS 2.0 injects it as a single raw gst-launch property token, so embedded spaces need literal quotes."
+            },
+            "overlay_label": {
+              "type": "array",
+              "default": [
+                "PyMAVLink-Camera-GPU-CPU-Caption"
+              ],
+              "element": {
+                "name": "overlay",
+                "property": "arg",
+                "format": "json"
+              },
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,48}$"
+              }
+            },
+            "mqtt_topic": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_/-]+$",
+              "default": "uav/caption/gpu",
+              "element": {
+                "name": "mqtt_publisher",
+                "property": "topic"
+              }
+            },
+            "device": {
+              "type": "string",
+              "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
+              "default": "/dev/video0",
+              "element": {
+                "name": "source",
+                "property": "device"
+              }
+            },
+            "captioner_generation_config": {
+              "type": "string",
+              "pattern": "^max_new_tokens=[0-9]+,num_beams=[0-9]+,do_sample=(true|false),temperature=[0-9.]+,repetition_penalty=[0-9.]+$",
+              "default": "max_new_tokens=50,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1",
+              "element": {
+                "name": "captioner",
+                "property": "generation-config"
+              }
+            },
+            "camera_caps": {
+              "type": "string",
+              "pattern": "^video/x-raw,width=[0-9]{2,4},height=[0-9]{2,4},framerate=[0-9]{1,3}/1$",
+              "default": "video/x-raw,width=1280,height=720,framerate=30/1",
+              "element": {
+                "name": "camera_caps",
+                "property": "caps"
+              }
+            },
+            "rtsp_location": {
+              "type": "string",
+              "pattern": "^rtsp://[A-Za-z0-9_.-]{1,128}(:[0-9]{1,5})?/[A-Za-z0-9_-]{1,48}$",
+              "default": "rtsp://mediamtx:8555/uav-camera-gpu-cpu",
+              "element": {
+                "name": "rtsp_sink",
+                "property": "location"
+              },
+              "description": "Where the annotated stream is pushed (the mediamtx sidecar); the last part is the stream path."
+            },
+            "gop_size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300,
+              "default": 15,
+              "element": {
+                "name": "encoder",
+                "property": "key-int-max"
+              },
+              "description": "Frames between H.264 keyframes of the RTSP stream."
+            },
+            "overlay_displ_cfg": {
+              "type": "string",
+              "pattern": "^[a-z-]+=[A-Za-z0-9_:.-]+(,[a-z-]+=[A-Za-z0-9_:.-]+)*$",
+              "default": "thickness=6",
+              "element": {
+                "name": "watermark",
+                "property": "displ-cfg"
+              },
+              "description": "gvawatermark displ-cfg: detection box thickness (1-10) and the like."
+            },
+            "detection_log_path": {
+              "type": "string",
+              "pattern": "^(/dev/null|/home/pipeline-server/resources/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.jsonl)$",
+              "default": "/dev/null",
+              "element": {
+                "name": "destination",
+                "property": "file-path"
+              },
+              "description": "Where the per-frame detection results go (json-lines). /dev/null = nowhere. Not set together with destination.metadata (GStreamer refuses a second file-path)."
+            },
+            "overlay": {
+              "type": "string",
+              "pattern": "^\\{\"overlay\":(true|false)\\}$",
+              "default": "{\"overlay\":true}",
+              "element": {
+                "name": "overlay",
+                "property": "kwarg"
+              },
+              "description": "false hides the detection boxes and the telemetry text (the detection log is not affected)."
+            }
+          }
+        },
+        "auto_start": false
+      },
+      {
+        "name": "uav_camera_gpu_gpu",
+        "source": "gstreamer",
+        "queue_maxsize": 50,
+        "pipeline": "v4l2src name=source device=/dev/video0 ! capsfilter name=camera_caps caps=video/x-raw,width=1280,height=720,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! tee name=split allow-not-linked=true split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert ! video/x-raw,format=BGRA,width=[1,896],height=[1,448] ! gvagenai name=captioner model-instance-id=instvlm_gpu model-path=/home/pipeline-server/resources/ov_models/gpu/InternVL2-1B device=GPU prompt=\"Describe what you see in the scene.\" chunk-size=1 generation-config=\"max_new_tokens=50,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1\" frame-rate=0 metrics=true ! gvametaconvert add-empty-results=true name=caption_metaconvert ! gvametapublish name=mqtt_publisher method=mqtt address=broker:1883 max-connect-attempts=5 ! fakesink sync=false split. ! queue ! gvadetect device=GPU name=detection model-instance-id=instgpu0 model=/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml inference-region=full-frame inference-interval=1 batch-size=1 nireq=1 ie-config=\"GPU_THROUGHPUT_STREAMS=1\" threshold=0.4 ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file ! queue ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame name=overlay ! gvafpscounter ! gvawatermark name=watermark displ-cfg=thickness=6 ! videoconvert ! vah264enc name=encoder bitrate=10000 rate-control=cbr ! video/x-h264,profile=constrained-baseline ! h264parse ! rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/uav-camera-gpu-gpu",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "detection_model": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/models/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.xml$",
+              "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
+              "element": {
+                "name": "detection",
+                "property": "model"
+              }
+            },
+            "detection_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instgpu0",
+              "element": {
+                "name": "detection",
+                "property": "model-instance-id"
+              }
+            },
+            "captioner_model_path": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/ov_models/(?!.*\\.\\.)[A-Za-z0-9_./-]+$",
+              "default": "/home/pipeline-server/resources/ov_models/gpu/InternVL2-1B",
+              "element": {
+                "name": "captioner",
+                "property": "model-path"
+              }
+            },
+            "captioner_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instvlm_gpu",
+              "element": {
+                "name": "captioner",
+                "property": "model-instance-id"
+              }
+            },
+            "captioner_prompt": {
+              "type": "string",
+              "pattern": "^\\\"[A-Za-z0-9 ,.?'-]+\\\"$",
+              "default": "\"Describe what you see in the scene.\"",
+              "element": {
+                "name": "captioner",
+                "property": "prompt"
+              },
+              "description": "Sent pre-quoted (e.g. '\"text\"') by scripts/camera_config.py -- DLSPS 2.0 injects it as a single raw gst-launch property token, so embedded spaces need literal quotes."
+            },
+            "overlay_label": {
+              "type": "array",
+              "default": [
+                "PyMAVLink-Camera-GPU-GPU-Caption"
+              ],
+              "element": {
+                "name": "overlay",
+                "property": "arg",
+                "format": "json"
+              },
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,48}$"
+              }
+            },
+            "mqtt_topic": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_/-]+$",
+              "default": "uav/caption/gpu",
+              "element": {
+                "name": "mqtt_publisher",
+                "property": "topic"
+              }
+            },
+            "device": {
+              "type": "string",
+              "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
+              "default": "/dev/video0",
+              "element": {
+                "name": "source",
+                "property": "device"
+              }
+            },
+            "captioner_generation_config": {
+              "type": "string",
+              "pattern": "^max_new_tokens=[0-9]+,num_beams=[0-9]+,do_sample=(true|false),temperature=[0-9.]+,repetition_penalty=[0-9.]+$",
+              "default": "max_new_tokens=50,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1",
+              "element": {
+                "name": "captioner",
+                "property": "generation-config"
+              }
+            },
+            "camera_caps": {
+              "type": "string",
+              "pattern": "^video/x-raw,width=[0-9]{2,4},height=[0-9]{2,4},framerate=[0-9]{1,3}/1$",
+              "default": "video/x-raw,width=1280,height=720,framerate=30/1",
+              "element": {
+                "name": "camera_caps",
+                "property": "caps"
+              }
+            },
+            "rtsp_location": {
+              "type": "string",
+              "pattern": "^rtsp://[A-Za-z0-9_.-]{1,128}(:[0-9]{1,5})?/[A-Za-z0-9_-]{1,48}$",
+              "default": "rtsp://mediamtx:8555/uav-camera-gpu-gpu",
+              "element": {
+                "name": "rtsp_sink",
+                "property": "location"
+              },
+              "description": "Where the annotated stream is pushed (the mediamtx sidecar); the last part is the stream path."
+            },
+            "gop_size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300,
+              "default": 15,
+              "element": {
+                "name": "encoder",
+                "property": "key-int-max"
+              },
+              "description": "Frames between H.264 keyframes of the RTSP stream."
+            },
+            "overlay_displ_cfg": {
+              "type": "string",
+              "pattern": "^[a-z-]+=[A-Za-z0-9_:.-]+(,[a-z-]+=[A-Za-z0-9_:.-]+)*$",
+              "default": "thickness=6",
+              "element": {
+                "name": "watermark",
+                "property": "displ-cfg"
+              },
+              "description": "gvawatermark displ-cfg: detection box thickness (1-10) and the like."
+            },
+            "detection_log_path": {
+              "type": "string",
+              "pattern": "^(/dev/null|/home/pipeline-server/resources/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.jsonl)$",
+              "default": "/dev/null",
+              "element": {
+                "name": "destination",
+                "property": "file-path"
+              },
+              "description": "Where the per-frame detection results go (json-lines). /dev/null = nowhere. Not set together with destination.metadata (GStreamer refuses a second file-path)."
+            },
+            "overlay": {
+              "type": "string",
+              "pattern": "^\\{\"overlay\":(true|false)\\}$",
+              "default": "{\"overlay\":true}",
+              "element": {
+                "name": "overlay",
+                "property": "kwarg"
+              },
+              "description": "false hides the detection boxes and the telemetry text (the detection log is not affected)."
+            }
+          }
+        },
+        "auto_start": false
+      },
+      {
+        "name": "uav_camera_npu",
+        "source": "gstreamer",
+        "queue_maxsize": 50,
+        "pipeline": "v4l2src name=source device=/dev/video0 ! capsfilter name=camera_caps caps=video/x-raw,width=1280,height=720,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! queue ! gvadetect device=NPU name=detection model-instance-id=instnpu0 model=/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml inference-region=full-frame inference-interval=1 batch-size=1 nireq=4 threshold=0.4 ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file ! queue ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame name=overlay ! gvafpscounter ! gvawatermark name=watermark displ-cfg=thickness=6 ! videoconvert ! vah264enc name=encoder bitrate=10000 rate-control=cbr ! video/x-h264,profile=constrained-baseline ! h264parse ! rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/uav-camera-npu",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "detection_model": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/models/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.xml$",
+              "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
+              "element": {
+                "name": "detection",
+                "property": "model"
+              }
+            },
+            "detection_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instnpu0",
+              "element": {
+                "name": "detection",
+                "property": "model-instance-id"
+              }
+            },
+            "overlay_label": {
+              "type": "array",
+              "default": [
+                "PyMAVLink-Camera-NPU"
+              ],
+              "element": {
+                "name": "overlay",
+                "property": "arg",
+                "format": "json"
+              },
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,48}$"
+              }
+            },
+            "device": {
+              "type": "string",
+              "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
+              "default": "/dev/video0",
+              "element": {
+                "name": "source",
+                "property": "device"
+              }
+            },
+            "camera_caps": {
+              "type": "string",
+              "pattern": "^video/x-raw,width=[0-9]{2,4},height=[0-9]{2,4},framerate=[0-9]{1,3}/1$",
+              "default": "video/x-raw,width=1280,height=720,framerate=30/1",
+              "element": {
+                "name": "camera_caps",
+                "property": "caps"
+              }
+            },
+            "rtsp_location": {
+              "type": "string",
+              "pattern": "^rtsp://[A-Za-z0-9_.-]{1,128}(:[0-9]{1,5})?/[A-Za-z0-9_-]{1,48}$",
+              "default": "rtsp://mediamtx:8555/uav-camera-npu",
+              "element": {
+                "name": "rtsp_sink",
+                "property": "location"
+              },
+              "description": "Where the annotated stream is pushed (the mediamtx sidecar); the last part is the stream path."
+            },
+            "gop_size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300,
+              "default": 15,
+              "element": {
+                "name": "encoder",
+                "property": "key-int-max"
+              },
+              "description": "Frames between H.264 keyframes of the RTSP stream."
+            },
+            "overlay_displ_cfg": {
+              "type": "string",
+              "pattern": "^[a-z-]+=[A-Za-z0-9_:.-]+(,[a-z-]+=[A-Za-z0-9_:.-]+)*$",
+              "default": "thickness=6",
+              "element": {
+                "name": "watermark",
+                "property": "displ-cfg"
+              },
+              "description": "gvawatermark displ-cfg: detection box thickness (1-10) and the like."
+            },
+            "detection_log_path": {
+              "type": "string",
+              "pattern": "^(/dev/null|/home/pipeline-server/resources/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.jsonl)$",
+              "default": "/dev/null",
+              "element": {
+                "name": "destination",
+                "property": "file-path"
+              },
+              "description": "Where the per-frame detection results go (json-lines). /dev/null = nowhere. Not set together with destination.metadata (GStreamer refuses a second file-path)."
+            },
+            "overlay": {
+              "type": "string",
+              "pattern": "^\\{\"overlay\":(true|false)\\}$",
+              "default": "{\"overlay\":true}",
+              "element": {
+                "name": "overlay",
+                "property": "kwarg"
+              },
+              "description": "false hides the detection boxes and the telemetry text (the detection log is not affected)."
+            }
+          }
+        },
+        "auto_start": false
+      },
+      {
+        "name": "uav_camera_npu_cpu",
+        "source": "gstreamer",
+        "queue_maxsize": 50,
+        "pipeline": "v4l2src name=source device=/dev/video0 ! capsfilter name=camera_caps caps=video/x-raw,width=1280,height=720,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! tee name=split allow-not-linked=true split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert ! video/x-raw,format=BGRA,width=[1,896],height=[1,448] ! gvagenai name=captioner model-instance-id=instvlm_cpu model-path=/home/pipeline-server/resources/ov_models/cpu/InternVL2-1B device=CPU prompt=\"Describe what you see in the scene.\" chunk-size=1 generation-config=\"max_new_tokens=50,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1\" frame-rate=0 metrics=true ! gvametaconvert add-empty-results=true name=caption_metaconvert ! gvametapublish name=mqtt_publisher method=mqtt address=broker:1883 max-connect-attempts=5 ! fakesink sync=false split. ! queue ! gvadetect device=NPU name=detection model-instance-id=instnpu0 model=/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml inference-region=full-frame inference-interval=1 batch-size=1 nireq=4 threshold=0.4 ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file ! queue ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame name=overlay ! gvafpscounter ! gvawatermark name=watermark displ-cfg=thickness=6 ! videoconvert ! vah264enc name=encoder bitrate=10000 rate-control=cbr ! video/x-h264,profile=constrained-baseline ! h264parse ! rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/uav-camera-npu-cpu",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "detection_model": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/models/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.xml$",
+              "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
+              "element": {
+                "name": "detection",
+                "property": "model"
+              }
+            },
+            "detection_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instnpu0",
+              "element": {
+                "name": "detection",
+                "property": "model-instance-id"
+              }
+            },
+            "captioner_model_path": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/ov_models/(?!.*\\.\\.)[A-Za-z0-9_./-]+$",
+              "default": "/home/pipeline-server/resources/ov_models/cpu/InternVL2-1B",
+              "element": {
+                "name": "captioner",
+                "property": "model-path"
+              }
+            },
+            "captioner_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instvlm_cpu",
+              "element": {
+                "name": "captioner",
+                "property": "model-instance-id"
+              }
+            },
+            "captioner_prompt": {
+              "type": "string",
+              "pattern": "^\\\"[A-Za-z0-9 ,.?'-]+\\\"$",
+              "default": "\"Describe what you see in the scene.\"",
+              "element": {
+                "name": "captioner",
+                "property": "prompt"
+              },
+              "description": "Sent pre-quoted (e.g. '\"text\"') by scripts/camera_config.py -- DLSPS 2.0 injects it as a single raw gst-launch property token, so embedded spaces need literal quotes."
+            },
+            "overlay_label": {
+              "type": "array",
+              "default": [
+                "PyMAVLink-Camera-NPU-CPU-Caption"
+              ],
+              "element": {
+                "name": "overlay",
+                "property": "arg",
+                "format": "json"
+              },
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,48}$"
+              }
+            },
+            "mqtt_topic": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_/-]+$",
+              "default": "uav/caption/npu",
+              "element": {
+                "name": "mqtt_publisher",
+                "property": "topic"
+              }
+            },
+            "device": {
+              "type": "string",
+              "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
+              "default": "/dev/video0",
+              "element": {
+                "name": "source",
+                "property": "device"
+              }
+            },
+            "captioner_generation_config": {
+              "type": "string",
+              "pattern": "^max_new_tokens=[0-9]+,num_beams=[0-9]+,do_sample=(true|false),temperature=[0-9.]+,repetition_penalty=[0-9.]+$",
+              "default": "max_new_tokens=50,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1",
+              "element": {
+                "name": "captioner",
+                "property": "generation-config"
+              }
+            },
+            "camera_caps": {
+              "type": "string",
+              "pattern": "^video/x-raw,width=[0-9]{2,4},height=[0-9]{2,4},framerate=[0-9]{1,3}/1$",
+              "default": "video/x-raw,width=1280,height=720,framerate=30/1",
+              "element": {
+                "name": "camera_caps",
+                "property": "caps"
+              }
+            },
+            "rtsp_location": {
+              "type": "string",
+              "pattern": "^rtsp://[A-Za-z0-9_.-]{1,128}(:[0-9]{1,5})?/[A-Za-z0-9_-]{1,48}$",
+              "default": "rtsp://mediamtx:8555/uav-camera-npu-cpu",
+              "element": {
+                "name": "rtsp_sink",
+                "property": "location"
+              },
+              "description": "Where the annotated stream is pushed (the mediamtx sidecar); the last part is the stream path."
+            },
+            "gop_size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300,
+              "default": 15,
+              "element": {
+                "name": "encoder",
+                "property": "key-int-max"
+              },
+              "description": "Frames between H.264 keyframes of the RTSP stream."
+            },
+            "overlay_displ_cfg": {
+              "type": "string",
+              "pattern": "^[a-z-]+=[A-Za-z0-9_:.-]+(,[a-z-]+=[A-Za-z0-9_:.-]+)*$",
+              "default": "thickness=6",
+              "element": {
+                "name": "watermark",
+                "property": "displ-cfg"
+              },
+              "description": "gvawatermark displ-cfg: detection box thickness (1-10) and the like."
+            },
+            "detection_log_path": {
+              "type": "string",
+              "pattern": "^(/dev/null|/home/pipeline-server/resources/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.jsonl)$",
+              "default": "/dev/null",
+              "element": {
+                "name": "destination",
+                "property": "file-path"
+              },
+              "description": "Where the per-frame detection results go (json-lines). /dev/null = nowhere. Not set together with destination.metadata (GStreamer refuses a second file-path)."
+            },
+            "overlay": {
+              "type": "string",
+              "pattern": "^\\{\"overlay\":(true|false)\\}$",
+              "default": "{\"overlay\":true}",
+              "element": {
+                "name": "overlay",
+                "property": "kwarg"
+              },
+              "description": "false hides the detection boxes and the telemetry text (the detection log is not affected)."
+            }
+          }
+        },
+        "auto_start": false
+      },
+      {
+        "name": "uav_camera_npu_gpu",
+        "source": "gstreamer",
+        "queue_maxsize": 50,
+        "pipeline": "v4l2src name=source device=/dev/video0 ! capsfilter name=camera_caps caps=video/x-raw,width=1280,height=720,framerate=30/1 ! videoconvert ! video/x-raw,format=NV12 ! tee name=split allow-not-linked=true split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert ! video/x-raw,format=BGRA,width=[1,896],height=[1,448] ! gvagenai name=captioner model-instance-id=instvlm_gpu model-path=/home/pipeline-server/resources/ov_models/gpu/InternVL2-1B device=GPU prompt=\"Describe what you see in the scene.\" chunk-size=1 generation-config=\"max_new_tokens=50,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1\" frame-rate=0 metrics=true ! gvametaconvert add-empty-results=true name=caption_metaconvert ! gvametapublish name=mqtt_publisher method=mqtt address=broker:1883 max-connect-attempts=5 ! fakesink sync=false split. ! queue ! gvadetect device=NPU name=detection model-instance-id=instnpu0 model=/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml inference-region=full-frame inference-interval=1 batch-size=1 nireq=4 threshold=0.4 ! queue ! gvametaconvert add-empty-results=true name=metaconvert ! gvametapublish name=destination method=file ! queue ! gvapython module=/home/pipeline-server/gvapython/telemetry-overlay-pymavlink.py class=DrawDynamicText function=process_frame name=overlay ! gvafpscounter ! gvawatermark name=watermark displ-cfg=thickness=6 ! videoconvert ! vah264enc name=encoder bitrate=10000 rate-control=cbr ! video/x-h264,profile=constrained-baseline ! h264parse ! rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/uav-camera-npu-gpu",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "detection_model": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/models/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.xml$",
+              "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
+              "element": {
+                "name": "detection",
+                "property": "model"
+              }
+            },
+            "detection_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instnpu0",
+              "element": {
+                "name": "detection",
+                "property": "model-instance-id"
+              }
+            },
+            "captioner_model_path": {
+              "type": "string",
+              "pattern": "^/home/pipeline-server/resources/ov_models/(?!.*\\.\\.)[A-Za-z0-9_./-]+$",
+              "default": "/home/pipeline-server/resources/ov_models/gpu/InternVL2-1B",
+              "element": {
+                "name": "captioner",
+                "property": "model-path"
+              }
+            },
+            "captioner_instance_id": {
+              "type": "string",
+              "pattern": "^[a-z0-9_]+$",
+              "default": "instvlm_gpu",
+              "element": {
+                "name": "captioner",
+                "property": "model-instance-id"
+              }
+            },
+            "captioner_prompt": {
+              "type": "string",
+              "pattern": "^\\\"[A-Za-z0-9 ,.?'-]+\\\"$",
+              "default": "\"Describe what you see in the scene.\"",
+              "element": {
+                "name": "captioner",
+                "property": "prompt"
+              },
+              "description": "Sent pre-quoted (e.g. '\"text\"') by scripts/camera_config.py -- DLSPS 2.0 injects it as a single raw gst-launch property token, so embedded spaces need literal quotes."
+            },
+            "overlay_label": {
+              "type": "array",
+              "default": [
+                "PyMAVLink-Camera-NPU-GPU-Caption"
+              ],
+              "element": {
+                "name": "overlay",
+                "property": "arg",
+                "format": "json"
+              },
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_-]{1,48}$"
+              }
+            },
+            "mqtt_topic": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_/-]+$",
+              "default": "uav/caption/npu",
+              "element": {
+                "name": "mqtt_publisher",
+                "property": "topic"
+              }
+            },
+            "device": {
+              "type": "string",
+              "pattern": "^/dev/(video[0-9]{1,3}|v4l/by-(id|path)/[A-Za-z0-9_.:+-]{1,128})$",
+              "default": "/dev/video0",
+              "element": {
+                "name": "source",
+                "property": "device"
+              }
+            },
+            "captioner_generation_config": {
+              "type": "string",
+              "pattern": "^max_new_tokens=[0-9]+,num_beams=[0-9]+,do_sample=(true|false),temperature=[0-9.]+,repetition_penalty=[0-9.]+$",
+              "default": "max_new_tokens=50,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1",
+              "element": {
+                "name": "captioner",
+                "property": "generation-config"
+              }
+            },
+            "camera_caps": {
+              "type": "string",
+              "pattern": "^video/x-raw,width=[0-9]{2,4},height=[0-9]{2,4},framerate=[0-9]{1,3}/1$",
+              "default": "video/x-raw,width=1280,height=720,framerate=30/1",
+              "element": {
+                "name": "camera_caps",
+                "property": "caps"
+              }
+            },
+            "rtsp_location": {
+              "type": "string",
+              "pattern": "^rtsp://[A-Za-z0-9_.-]{1,128}(:[0-9]{1,5})?/[A-Za-z0-9_-]{1,48}$",
+              "default": "rtsp://mediamtx:8555/uav-camera-npu-gpu",
+              "element": {
+                "name": "rtsp_sink",
+                "property": "location"
+              },
+              "description": "Where the annotated stream is pushed (the mediamtx sidecar); the last part is the stream path."
+            },
+            "gop_size": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300,
+              "default": 15,
+              "element": {
+                "name": "encoder",
+                "property": "key-int-max"
+              },
+              "description": "Frames between H.264 keyframes of the RTSP stream."
+            },
+            "overlay_displ_cfg": {
+              "type": "string",
+              "pattern": "^[a-z-]+=[A-Za-z0-9_:.-]+(,[a-z-]+=[A-Za-z0-9_:.-]+)*$",
+              "default": "thickness=6",
+              "element": {
+                "name": "watermark",
+                "property": "displ-cfg"
+              },
+              "description": "gvawatermark displ-cfg: detection box thickness (1-10) and the like."
+            },
+            "detection_log_path": {
+              "type": "string",
+              "pattern": "^(/dev/null|/home/pipeline-server/resources/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.jsonl)$",
+              "default": "/dev/null",
+              "element": {
+                "name": "destination",
+                "property": "file-path"
+              },
+              "description": "Where the per-frame detection results go (json-lines). /dev/null = nowhere. Not set together with destination.metadata (GStreamer refuses a second file-path)."
+            },
+            "overlay": {
+              "type": "string",
+              "pattern": "^\\{\"overlay\":(true|false)\\}$",
+              "default": "{\"overlay\":true}",
+              "element": {
+                "name": "overlay",
+                "property": "kwarg"
+              },
+              "description": "false hides the detection boxes and the telemetry text (the detection log is not affected)."
+            }
+          }
+        },
+        "auto_start": false
+      }
+    ]
+  }
 }

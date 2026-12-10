@@ -1,0 +1,220 @@
+DLSPS 2.0 Migration - Issues, Fixes and Current State
+________________________________________
+Scope: uav-vision-analytics and uav-ground-station, migrated from the DLSPS 1.0 image to
+intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24-2.0-rc3 (the newest 2.0 tag; metrics-manager and VSS on 2026.3.0-rc2).
+Everything below was verified against the running stack (live RTSP capture, live MQTT capture, REST status, ground station
+API, VSS search), not only by reading code.
+
+Principle: keep the DLSPS 1.0 behaviour and the way it is customised, use what the
+2.0 image offers (named-element parameters, destination.metadata file, gvametapublish)
+and add as little as possible of our own. No DLSPS file is patched or replaced.
+________________________________________
+1. Current overall state (verified live)
+- Stack (pymavlink): nginx, mediamtx, mosquitto, PX4 SITL, mavlink-router, metrics-manager, DL Streamer Pipeline Server,
+  ground station (backend + mediamtx + VSS). The UAV SDK stack is config- and compose-validated; it has not been run live
+  (needs the SDK stack) - open item 7.
+- Three cameras (front, bottom: NPU detection + GPU captions; back: NPU detection) reach RUNNING and stay RUNNING.
+- RTSP rtsp://<HOST_IP>:8555/uav-<camera>: 1920x1080 H.264 30 fps, about 10 Mbit/s
+  constant (hardware vah264enc), a keyframe every 15 frames, boxes and telemetry
+  text burned in, sharp, 0 decode errors (the push is TCP).
+- GOP size (gop_size 8 or 40 gives a keyframe every 8 or 40 frames), box thickness
+  and the overlay switch are honoured per request.
+- Captions on uav/caption/<camera>: flat {"result": "...", "metrics": {...}, "timestamp": ...} message (like DLSPS 1.0), one
+  per caption, max_new_tokens from the camera file (70 in the shipped file).
+- Ground station: dashboard camera cards, relay, Flight Summary (camera filter, window length, PDF download) and VSS
+  (status, live sync, search, thumbnail, video playback) work.
+- Tests: offline 1091 passed; live 144 passed + 2 xfail (DLSPS findings, 5.3);
+  customize (incl. heavy: every detection x captioning device combination) 186
+  passed; e2e flow (cameras, captions, VSS search) in tests/e2e.
+________________________________________
+2. What the 2.0 image does differently and how the app handles it
+2.1 No embedded RTSP server
+Issue: 2.0 pushes the stream with rtspclientsink to an external server; it cannot serve viewers.
+Fix: a mediamtx sidecar (MTX_RTSPADDRESS=:8555, all other listeners off); nginx port 8555 is passed through to mediamtx;
+the pipelines push to rtsp://mediamtx:8555/<path>.
+
+2.2 No "{parameters[x]}" templating of the pipeline string
+Issue: 1.0 substituted request parameters anywhere in the gst-launch string. 2.0
+only appends property=value to one named element ("element": {"name": ...,
+"property": ...}, optional "format": "json"), without validating the value.
+Fix: every parameter is a named-element property, with the 1.0 names wherever
+possible. Values are what is sent: video / detection_model / captioner_model_path
+are full container paths, captioner_prompt carries literal quotes,
+captioner_generation_config holds the token limit, overlay_label is a list (JSON
+gvapython arg), camera_caps is one caps string. New parameters, all needed:
+rtsp_location (stream path), gop_size (encoder key-int-max), overlay_displ_cfg
+(box thickness), overlay (on/off switch, 2.5), detection_log_path (2.8),
+mqtt_topic. The camera file (cameras-pymavlink.yaml) is unchanged for the user.
+Defaults in config-*.json only apply when a parameter is not sent.
+
+2.3 Start reply is {"instance_id": "<uuid>"}
+Issue: 1.0 returned a bare quoted id string; the old parser took the whole JSON text and polled a non-existing status URL.
+Fix: mavlink_pipeline_manager.py parses instance_id (falls back to the 1.0 form); the benchmark script and the tests too.
+
+2.4 The pipeline name is at the top of the instance
+Fix: the ground station and the manager read name/version from the top of GET /pipelines/{id} when request.pipeline is absent.
+
+2.5 RTSP output: own encoder chain, hardware encode over TCP, overlay switch
+Issue: the image's RTSP destination (config/compat.py, replaces "appsink
+name=appsink") never configures its encoder (openh264enc: 128 kbit/s, GOP 90) and
+ignores destination.frame encode-gop-size / overlay for RTSP.
+Fix (shipped): every pipeline ends in its own chain, no appsink, so the image adds
+nothing:
+  gvawatermark name=watermark displ-cfg=thickness=6 ! videoconvert !
+  vah264enc name=encoder bitrate=10000 rate-control=cbr !
+  video/x-h264,profile=constrained-baseline ! h264parse !
+  rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/<path>
+- vah264enc (iGPU) instead of openh264enc: software encoding of three 1080p30
+  streams starved the CPU (per-stream fps collapsed). Measured with the same
+  3-camera yaml: parity with 1.0 (about 43 fps in total) and CPU 205% instead of
+  424-450% for openh264. Trade-off: caption gap about 13 s instead of 10.5 s for two
+  cameras sharing one VLM.
+- protocols=tcp: UDP push lost packets and corrupted macroblocks (blur and
+  artifacts); with TCP the decode error count is 0.
+- bitrate 10 Mbit/s: the 1.0 stream was 11 Mbit/s at GOP 90 / 30; the stock 2.0
+  encoder gave 0.13 Mbit/s.
+- key-int-max is not baked (GObject keeps the first value when a property is set
+  twice); gop_size sets it per request, the manager sends 15, otherwise the encoder
+  picks about 2 s.
+- overlay: false (camera file) is implemented in gvapython (telemetry-overlay-*.py
+  gets a "overlay" kwarg through the parameter overlay={"overlay":false}): the script
+  removes the analytics meta and the regions before gvawatermark, so neither boxes
+  nor text are drawn. gvametapublish sits before the script, so the detection log
+  keeps every detection. Verified visually and by a live test.
+Wrong turns (removed): a bind-mounted copy of compat.py; an openh264enc chain with
+a 4 Mbit/s cap.
+
+2.6 Captions: native MQTT branch, flat message, no flood
+Wrong turns (removed): a static mqttsinkpy element and the destination.metadata
+{"type": "mqtt"} destination (publishes every frame, about 10 messages/s of 5 KB
+per camera, caption nested in metadata).
+Fix (shipped): the 1.0 shape - a tee with a leaky branch (videorate drop-only to 1
+frame / 5 s, videoscale, videoconvert, inline caps BGRA width<=896 height<=448,
+gvagenai, gvametaconvert, gvametapublish name=mqtt_publisher method=mqtt
+address=broker:1883, fakesink) and the detection / RTSP branch. Topic = parameter
+mqtt_topic; message {"result", "metrics", "timestamp"}, one per caption. The
+removed parameter captioner_caps (the caps are inline now; nothing the user
+tuned) and encoder_bitrate (baked, 10 Mbit/s) are the only 1.0-era parameters
+dropped. Prompt, tokens, model path, instance id and topic are parameters.
+
+2.7 gvapython "arg" is JSON in 2.0
+Fix: "format": "json" in the overlay_label parameter; no baked arg= default in the pipeline (a baked default and the request
+value would both reach GStreamer and the pipeline aborts with "not a valid JSON value").
+
+2.8 Detection log: gvametapublish file-path set twice - FIXED
+Issue: a baked file-path=/dev/null plus a destination.metadata of type file adds a
+second file-path; GStreamer keeps the first, so the log file stays empty.
+Fix: no file-path in the pipeline; the parameter detection_log_path (default
+/dev/null, sent by camera_config.py) or a destination.metadata file as in 1.0
+(measured 680 KB in 12 s) - not both. Log rows: timestamp, resolution, and objects
+(detections only; the telemetry text is drawn after the log, so it is not in the
+log, and overlay on/off does not change it).
+
+2.9 Proxy: SIGSEGV of the validator (exit code -11) and MQTT that never arrives - FIXED, compose only
+Root cause: Docker copies the host proxy settings (~/.docker/config.json) into every container; the image itself has none.
+  a) GLib (rtspclientsink) crashes with SIGSEGV on an empty no_proxy entry (the host's value ends with a comma), so every
+     pipeline goes to ERROR.
+  b) The MQTT client of gvametapublish (Paho) sends every connection through http_proxy whatever no_proxy says: 0 of 8
+     messages arrived with proxy set (correct no_proxy list included), 7 of 8 with the proxy variables unset; empty
+     proxy values also fail. A pipeline then ends with "Failed to connect to MQTT after maximum configured attempts".
+Wrong turn (removed): scripts/dlsps_entrypoint.sh (a new file mounted over the entrypoint).
+Fix (shipped, no new file): in both compose files the service sets a fixed clean no_proxy / NO_PROXY
+(localhost,127.0.0.1,mediamtx,broker,host.docker.internal,<HOST_IP>) and starts the image's own run.sh under
+env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY. The container never needs a proxy: it only talks to
+mediamtx, the broker and local files.
+
+2.10 Camera width / height / fps of a live camera - FIXED (was lost in the previous rewrite)
+Issue: the rewritten configs had no camera_caps parameter, so cameras.yaml width/height/fps were sent but ignored.
+Fix: the live camera pipelines have a named capsfilter camera_caps (default 1280x720@30) and the parameter camera_caps.
+
+2.11 Schema patterns
+The patterns of video, captioner_prompt and overlay_label items described the 1.0 values; they now describe what is sent
+(full path, quoted prompt). The model path patterns and the detection_log_path pattern refuse "..". DLSPS 2.0 does not
+enforce them (see 5.3): camera_config.py is the validation.
+________________________________________
+3. Ground station
+3.1 Flight Summary said "No captions were received from uav-front-camera, uav-bottom-camera in the last 15 minute(s)"
+Root causes, in order:
+  a) The running uav-gs-backend image (built 10:39) was older than the source fix (13:11, caption_log.py reads the flat
+     "result" of the pipeline's message). The old code looked for metadata.result and dropped every caption silently.
+     Fix: rebuild and recreate the backend (docker compose ... build viz-backend; up -d --no-build viz-backend). A single-
+     source edit is not picked up by a restart: the GS image has no source mount.
+  b) By design the caption history is an in-memory buffer per (UAV host, camera), kept warm only while the host has a
+     session registered in the dashboard (keep-warm loop, 5 s) and dropped after CAPTION_LOG_IDLE_TTL_SECONDS (120 s) without
+     one. After a backend restart, or with no browser session, the report is empty until captions arrive; also, if the
+     pipelines were stopped (for example the manager process was killed) there is nothing to report.
+Verified after the fix: with the cameras running and the host registered, the summary fills for both cameras (10/8, 14/12,
+18/16 captions over 2 minutes), camera filtering (one camera, other camera, camera without captioning -> the "No captions"
+text for that camera only), window length (1 and 15 minutes) and the PDF download (HTTP 200, %PDF) work.
+3.2 Camera discovery: the ground station finds a camera by the end of the rtsp_location parameter (destination.frame.path
+for a 1.0 host), the topic by mqtt_topic, the token limit by captioner_generation_config.
+3.3 VSS verified: /api/search/status reachable and enabled; live sync running for the three cameras with growing embedding
+counts; a natural-language search for a camera returns results with score, thumbnail (image/jpeg) and video (206,
+video/mp4). No VSS code change was needed; it depends on the keyframe interval (15) and the RTSP path through nginx.
+________________________________________
+4. Files
+Removed: scripts/compat_rtsp_bitrate_patch.py, scripts/dlsps_entrypoint.sh, both
+bind mounts, the mqttsinkpy / destination.metadata mqtt design.
+New (all needed): the mediamtx sidecar service; configs/mavlink-router/Dockerfile
+(the compose builds mavlink-router from it, "make pymav-up" builds the image if it
+is missing, so the stack no longer needs the SDK repository); this document; tests.
+Changed: configs/config-*.json, scripts/camera_config.py,
+scripts/mavlink_pipeline_manager.py, both compose files, nginx and mosquitto
+configs, gvapython/telemetry-overlay-*.py (overlay switch),
+benchmark/calc_stream_density.sh, ground station (main.py, caption_log.py,
+vss_summary.py), guides, skills.
+________________________________________
+5. Open items and known limits
+5.1 (closed) overlay: false works, see 2.5.
+5.2 Detection runs: the first start after a server restart can end with "validation subprocess timed out" (30 s, model
+    compile on the NPU/GPU); the manager retries and the second attempt works.
+5.3 DLSPS 2.0 does not validate parameter values (schema ignored) and inserts them as text: a REST caller can set any
+    property or add an element (video="x.avi ! identity"). Two live tests record this finding and fail on purpose
+    (test_the_server_refuses_parameter_values_that_break_the_schema, test_a_parameter_cannot_add_an_element_to_the_pipeline).
+    The REST API is reachable through nginx (HTTPS): keep it on a trusted network. camera_config.py validates the camera file.
+5.4 The DLSPS container logs an OpenTelemetry export error every 10 s (ENABLE_OPEN_TELEMETRY=true, no otel-collector in the
+    stack; same configuration as 1.0). Harmless; set ENABLE_OPEN_TELEMETRY=false to silence it.
+5.5 Flight Summary only covers captions received while a session for the host was registered (3.1 b). A wider window than
+    the collected time is not announced in the report. A background poller independent of sessions would remove it.
+5.6 NPU / GPU / CPU: an NPU camera is skipped by the manager when NPU_DEVICE is /dev/null (the compose default). The GPU is
+    not optional: the compose files map /dev/dri (GPU_DEVICE, GPU_RENDER_DEVICE), a host without it cannot start the stack
+    at all, so a manager-side GPU skip would never run. The CPU is always there.
+5.7 The UAV SDK stack (docker-compose-uavsdk.yml, config-uavsdk.json) got the same changes and the same offline tests; it
+    still needs a live run with the SDK.
+________________________________________
+6. Performance and latency, DLSPS 1.0 vs 2.0 (same hardware, same camera set)
+- Captioning cameras: 1.0 about 14.5 fps, GOP 90, about 11 Mbit/s; 2.0 30 fps, GOP 15,
+  about 10 Mbit/s (keyframe wait for a viewer / VSS: 3 s -> 0.5 s).
+- CPU of the server: 194% (1.0) vs 205% (2.0).
+- Caption gap (two cameras, one shared VLM): about 10 s (1.0) vs about 13 s (2.0).
+- Heavy yaml per stream (fps): 1.0 (30, 1.8, 11.8) vs 2.0 (30, 1, 12): parity. A fully
+  saturated host starves the GPU+GPU camera in both versions.
+- Detection log: rows keep flowing at the pipeline rate (nothing was lost by
+  removing appsink: gvametapublish does not need it).
+
+7. Issues to raise with the DLSPS team (not worked around in this repo's DLSPS code)
+- RTSP destination: no way to set encoder bitrate / GOP (openh264enc defaults,
+  128 kbit/s, GOP 90) and destination.frame overlay / encode-gop-size are ignored.
+- RTSP destination: no external RTSP server and no TCP transport option for the
+  push (UDP loses packets at 1080p30).
+- Parameter values are inserted into the pipeline unvalidated (schema pattern,
+  enum and type are ignored): arbitrary property / element injection.
+- A property set twice keeps the first value silently (file-path, key-int-max):
+  a pipeline default cannot be overridden by a request parameter.
+- An empty no_proxy entry crashes GLib (SIGSEGV) and Paho ignores no_proxy: the
+  image should not inherit the host proxy for local traffic.
+- gvawatermark has no switch to hide ROI drawing (show-roi / hide-roi no effect).
+
+8. How it was tested
+- Offline (no Docker, about 1090 tests): layout, compose, pipeline contract,
+  topology (self-contained mavlink-router, proxy entrypoint), docs (links, snippets,
+  make targets; the guide locations are resolved, so moving a doc does not break
+  the tests), skills, unit (camera parser and fuzz, manager, overlay, ground station
+  with fakes).
+- Live: REST contract, request shapes, detection log (both ways), GOP / bitrate /
+  decode errors measured on the pushed stream, overlay on/off, stream takeover,
+  MQTT through nginx, server environment, RTSP through nginx.
+- Customize: every guide against the running stack (devices, own video, detection
+  model, caption prompt and length); heavy tier: every detection x captioning
+  device combination.
+- E2E (tests/e2e): cameras start, streams, captions, ground station, VSS search.

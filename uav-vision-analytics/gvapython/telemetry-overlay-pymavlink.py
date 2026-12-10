@@ -1,5 +1,9 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
 import threading
 from pymavlink import mavutil
+from gi.repository import GObject
 from gstgva import VideoFrame
 
 lock = threading.Lock()
@@ -75,13 +79,24 @@ class MavlinkReceiver(threading.Thread):
 
 class DrawDynamicText:
 
-    def __init__(self,  name="PyMAVLink Telemetry Overlay"):
+    def __init__(self, name="PyMAVLink Telemetry Overlay", overlay=True):
         self.frame_number = 0
         self.receiver = MavlinkReceiver()
         self.receiver.start()
         self.name = name
+        self.overlay = overlay
 
     def process_frame(self, frame: VideoFrame):
+
+        if not self.overlay:
+            # runs after the detection log; gvawatermark draws from the analytics meta, which gstgva cannot remove
+            buffer = frame._VideoFrame__buffer
+            meta = buffer.get_meta(GObject.type_from_name("GstAnalyticsRelationMetaAPI"))
+            if meta is not None:
+                buffer.remove_meta(meta)
+            for region in list(frame.regions()):
+                frame.remove_region(region)
+            return True
 
         self.frame_number += 1
 

@@ -21,7 +21,8 @@ Streamer Pipeline Server. The key differentiator is correct wiring of:
 - UAVSDK MQTT-triggered lifecycle with `ffprobe` RTSP pre-flight check
 - OpenVINO device variants (CPU/GPU/NPU) with correct GStreamer elements
 - `ultralytics==8.4.67` pin (CumSum detection head issue on GPU/NPU)
-- VLM captioning branch (`tee` → `videorate 1/5` → `gvagenai` CPU/GPU only → MQTT `uav/caption/<camera>`)
+- VLM captioning branch (`videorate framerate=1/5` branch, CPU/GPU only
+  → MQTT `uav/caption/<camera>`)
   without ever placing it on NPU or skipping the detection branch
 - `nginx` reverse proxy with self-signed TLS as the only service publishing ports to the
   host — `dlstreamer-pipeline-server` and `broker` are never exposed directly
@@ -64,7 +65,7 @@ Without the skill, a baseline agent commonly:
 - Points the `mavlink-router` build context at a sibling repository, so the generated
   stack fails `docker compose up` on any machine without that sibling checked out
 - Puts the VLM captioning branch on NPU (`gvagenai` has no NPU plugin) or samples it at
-  full frame rate instead of throttling with `videorate drop-only=true framerate=1/5`
+  full frame rate instead of throttling with the `videorate framerate=1/5` of the caption branch
 
 ## How to Re-run Evals
 
@@ -73,7 +74,7 @@ Without the skill, a baseline agent commonly:
 pip install pytest requests paho-mqtt
 
 # Run against a live stack
-DLSPS_REST_URL=https://localhost HOST_IP=<host-ip> pytest -q tests/
+DLSPS_REST_URL=https://<host-ip> HOST_IP=<host-ip> pytest -q tests/
 
 # Full multi-CLI eval (uses evals/evals.json)
 python3 run_multi_cli_eval.py \

@@ -21,13 +21,13 @@ cameras:
     enabled: true                    # false skips this camera without deleting its settings
     video: uav_sample_front.avi      # file name in resources/videos (see scripts/convert_video.sh to prepare your own)
                                      # or, instead of video, a live camera: device: /dev/v4l/by-id/<name> (see the end of this file)
-    overlay: true                    # false hides the detection boxes AND the telemetry text on the stream
+    overlay: false                    # false hides the detection boxes AND the telemetry text on the stream
     detection:
-      device: npu                    # cpu | gpu | npu
+      device: cpu                    # cpu | gpu | npu
       model: yolo11s/yolo11s_openvino_model/yolo11s.xml   # path below resources/models
     captioning:
       enabled: true                  # false = detection only
-      device: gpu                    # cpu | gpu
+      device: cpu                    # cpu | gpu
       model: InternVL2-1B            # folder name in resources/ov_models/<device>/
       prompt: This is the video from the drone simulation environment. Treat it as a real drone footage and Describe what you see in the scene.      # letters, digits, spaces and , . ? ' - only
       max_new_tokens: 70
@@ -37,7 +37,7 @@ cameras:
     video: uav_sample_bottom.avi
     overlay: true
     detection:
-      device: npu
+      device: gpu
       model: yolo11s/yolo11s_openvino_model/yolo11s.xml
     captioning:
       enabled: true

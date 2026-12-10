@@ -24,6 +24,7 @@ import argparse
 import json
 import os
 import queue
+import re
 import signal
 import subprocess
 import sys
@@ -170,7 +171,14 @@ def _start_one(plan) -> bool:
         if resp.status_code != 200:
             log("[pipeline]   (the pipeline server's own log has the reason; a bad request is not retried)")
             return False
-        instance_id = resp.text.strip().strip('"')
+        # 2.0 answers {"instance_id": ...}, 1.0 a bare quoted id
+        try:
+            instance_id = resp.json()["instance_id"]
+        except (ValueError, KeyError, TypeError):
+            instance_id = resp.text.strip().strip('"')
+        if not isinstance(instance_id, str) or not re.fullmatch(r"[A-Za-z0-9-]{8,64}", instance_id):
+            log(f"[pipeline] Unexpected reply for camera '{plan.camera_id}' (no instance id): {resp.text.strip()[:120]!r}")
+            return False
         running_instances[plan.camera_id] = instance_id
         # One pipeline at a time: starting several VLM pipelines at once made their GPU model
         # loads collide and crashed the pipeline server.
@@ -207,7 +215,7 @@ def start_cameras(plans: list) -> None:
     running_instances.clear()
     npu_device = os.getenv("NPU_DEVICE", "/dev/null")
     for plan in plans:
-        if plan.pipeline.startswith("uav_object_detection_npu") and npu_device == "/dev/null":
+        if re.match(r"uav_(object_detection|camera)_npu", plan.pipeline) and npu_device == "/dev/null":
             log(f"[pipeline] Skipping camera '{plan.camera_id}': NPU_DEVICE not available.")
             continue
         if plan.source_url and not rtsp_available(plan.source_url):
@@ -286,13 +294,14 @@ def show_status(path: str) -> int:
             continue
         try:
             info = requests.get(PIPELINE_INFO_URL.format(instance_id=inst["id"]), timeout=10).json()
-            frame = ((info.get("request") or {}).get("destination") or {}).get("frame") or {}
-            if isinstance(frame, dict) and frame.get("path"):
-                # request.pipeline.name is always the generic group "user_defined_pipelines"; the pipeline that
-                # was started is request.pipeline.version
-                pipeline = (info.get("request") or {}).get("pipeline") or {}
-                by_path[frame["path"]] = (inst, pipeline.get("version") or pipeline.get("name"),
-                                          (info.get("request") or {}).get("parameters") or {}, frame)
+            request = info.get("request") or {}
+            params = request.get("parameters") or {}
+            # stream path: end of rtsp_location (1.0: destination.frame.path)
+            path = str(params.get("rtsp_location") or "").rsplit("/", 1)[-1] or ((request.get("destination") or {}).get("frame") or {}).get("path")
+            if path:
+                # 2.0 names the pipeline at the top of the instance, 1.0 inside the request
+                pipeline = request.get("pipeline") or {"name": info.get("name"), "version": info.get("version")}
+                by_path[path] = (inst, pipeline.get("version") or pipeline.get("name"), params)
         except (requests.RequestException, ValueError):
             continue
     rows = [("camera", "asked for (file)", "running", "state", "fps", "matches")]
@@ -301,11 +310,8 @@ def show_status(path: str) -> int:
         if not found:
             rows.append((plan.camera_id, plan.pipeline, "-", "not running", "-", "-"))
             continue
-        inst, name, params, frame = found
-        wanted_frame = plan.request["destination"]["frame"]
-        same = (name == plan.pipeline
-                and all(params.get(k) == v for k, v in plan.request["parameters"].items())
-                and (frame.get("overlay", True) is not False) == (wanted_frame.get("overlay", True) is not False))
+        inst, name, params = found
+        same = name == plan.pipeline and all(params.get(k) == v for k, v in plan.request["parameters"].items())
         rows.append((plan.camera_id, plan.pipeline, name or "?", inst.get("state", "?"),
                      f"{inst.get('avg_fps') or 0:.1f}", "yes" if same else "NO: restart to apply the file"))
     widths = [max(len(str(r[i])) for r in rows) for i in range(len(rows[0]))]

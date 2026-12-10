@@ -89,23 +89,24 @@ only) and `uav_object_detection_<det>_<vlm>` (detection + captions), with
 
 ### Start a pipeline
 
-`POST /pipelines/user_defined_pipelines/<name>`. The body sets the RTSP
-output path and any of the pipeline's `parameters`; everything omitted
-takes the pipeline's defaults. The response is the **instance ID**.
+`POST /pipelines/user_defined_pipelines/<name>`. The body sets any of the
+pipeline's `parameters`; everything omitted takes the pipeline's defaults.
+The pipeline pushes its own RTSP stream and publishes its own captions, so
+the request needs no `destination`. The response is
+`{"instance_id": "<uuid>"}`.
 
 ```bash
 INSTANCE_ID=$(curl -k -s -X POST \
   https://<HOST_IP>/pipelines/user_defined_pipelines/uav_object_detection_gpu \
   -H 'Content-Type: application/json' \
   -d '{
-    "destination": {
-      "frame": {"type": "rtsp", "path": "uav-my-camera", "encoding": "h264"}
-    },
     "parameters": {
-      "video": "uav_sample_bottom.avi",
-      "overlay_label": "my-camera-GPU"
+      "video": "/home/pipeline-server/resources/videos/uav_sample_bottom.avi",
+      "overlay_label": ["my-camera-GPU"],
+      "rtsp_location": "rtsp://mediamtx:8555/uav-my-camera",
+      "gop_size": 15
     }
-  }' | tr -d '"')
+  }' | python3 -c "import sys,json; print(json.load(sys.stdin)['instance_id'])")
 echo "Instance ID: $INSTANCE_ID"
 ```
 
@@ -113,13 +114,16 @@ Useful request fields:
 
 | Field | Purpose |
 | --- | --- |
-| `destination.frame.path` | Stream name: `rtsp://<HOST_IP>:8555/<path>`. Keep `"encoding": "h264"` (the ground station's relay needs H.264). |
-| `destination.frame.overlay: false` | Hide the detection boxes and telemetry text. |
-| `destination.metadata` | Add `{"type": "file", "path": "/home/pipeline-server/resources/results.jsonl", "format": "json-lines"}` to keep a per-frame detection log (see [Read and Filter Detection Logs](../../how-to-guides/view-detection-logs.md)). |
-| `parameters.video` | Standalone mode: file name in `resources/videos`. |
+| `parameters.rtsp_location` | Where the stream is pushed: `rtsp://mediamtx:8555/<path>` (the `mediamtx` sidecar); the stream is then `rtsp://<HOST_IP>:8555/<path>`. The ground station finds the camera by this path. |
+| `parameters.gop_size` | Frames between H.264 keyframes of the RTSP stream (the camera manager sends 15; without it the encoder picks its own, about 2 s; the ground station relay and VSS wait for a keyframe when they open a stream). The bitrate (10 Mbit/s) is set in the pipeline's `vah264enc`. |
+| `parameters.overlay_displ_cfg` | `gvawatermark` `displ-cfg`, e.g. `thickness=6` for the detection box line width (1-10). |
+| `parameters.overlay` | `{"overlay":false}` hides the detection boxes and the telemetry text on the stream; the detection log keeps the detections. |
+| `parameters.mqtt_topic` | Captioning pipelines: the topic the captions are published to (`uav/caption/<name>`), as a flat `{"result": "...", "metrics": {...}}` message. |
+| `parameters.detection_log_path` | A per-frame detection log (`json-lines`): `/home/pipeline-server/resources/<name>.jsonl`; default `/dev/null`. A `destination.metadata` of type `file` works as well (see [Read and Filter Detection Logs](../../how-to-guides/view-detection-logs.md)); do not send both. |
+| `parameters.video` | Standalone mode: the full container path, `/home/pipeline-server/resources/videos/<name>`; DLSPS 2.0 replaces the whole `location` property. |
 | `parameters.rtsp_url` | SDK mode: the camera's RTSP source. |
 | `parameters.detection_model` | Container path of the OpenVINO™ IR model (see [Modify the Detection Model](../model-and-video-management/modify-model.md)). |
-| `parameters.captioner_model_path`, `captioner_prompt`, `captioner_max_new_tokens`, `mqtt_topic` | Captioning pipelines only (see [Change the Captioning Model](../model-and-video-management/vlm-model.md)). |
+| `parameters.captioner_model_path`, `captioner_prompt` (with literal quotes around the text), `captioner_generation_config` (`max_new_tokens=<n>,num_beams=1,...`) | Captioning pipelines only (see [Change the Captioning Model](../model-and-video-management/vlm-model.md)). |
 | `parameters.captioner_instance_id` | Captioning pipelines only. Streams with the same id share one loaded VLM (one copy in memory, requests served in turn). The camera manager sets it from the VLM device, model, and `max_new_tokens`, because the token limit belongs to the shared instance (the first stream's value wins); the prompt stays per stream. Use a different id only to give a stream its own VLM copy. |
 
 The full schema per pipeline is in the config file; see

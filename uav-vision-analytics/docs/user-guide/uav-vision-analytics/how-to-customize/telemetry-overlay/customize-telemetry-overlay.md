@@ -25,6 +25,10 @@ modify an existing one, or remove one safely.
   script changes (`gvapython` scripts are volume-mounted, not baked into the
   image, but the pipeline must be restarted to reload them).
 
+To see which MAVLink messages and fields exist before you add one, run `scripts/mavlink_listener.py` (for example
+`python3 scripts/mavlink_listener.py --filter GLOBAL_POSITION_INT`) while the stack is up: it prints every message
+type with its fields and values.
+
 ## How the overlay script works
 
 Both scripts share the same shape:

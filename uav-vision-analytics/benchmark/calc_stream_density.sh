@@ -1,4 +1,6 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
 # ==============================================================================
 # UAV Vision Analytics - Stream Density Benchmark
 #
@@ -186,7 +188,9 @@ api()        { curl -k -s --connect-timeout 5 --max-time 30 "$@"; }
 get_status() { api "${BASE_URL}/pipelines/status"; }
 
 if [ "${LIST_ONLY:-false}" == "true" ]; then
-    api "${BASE_URL}/pipelines" | jq -r '.[].version' | sort
+    listing=$(api "${BASE_URL}/pipelines") && names=$(jq -r '.[].version' <<< "$listing" 2>/dev/null | sort)
+    if [ -z "$names" ]; then echo "[ERROR] No pipeline list from ${BASE_URL}: is the stack running? (--url / HOST_IP)"; exit 1; fi
+    echo "$names"
     exit 0
 fi
 
@@ -619,28 +623,29 @@ stop_all_pipelines() {
     sleep 2   # let the devices release their resources
 }
 
+# DLSPS 2.0 request shape: every value sets one property of a named element of the pipeline (config-*.json), so the
+# video is the full path, the prompt is quoted, the generation-config is the whole string and the overlay label is a list.
+# The pipeline pushes its own RTSP stream (rtsp_location, to the mediamtx sidecar) and publishes captions to mqtt_topic.
 build_payload() {
     local x=$1 video=$2
     jq -n -c \
-        --arg video "$video" \
+        --arg video "/home/pipeline-server/resources/videos/${video}" \
         --arg label "bench-${LABEL_TAG}-${x}" \
         --arg det_model "${MODELS_DIR}/${DET_MODEL}" \
         --arg inst "$DET_INSTANCE_ID" \
-        --arg path "uav-bench-${RUN_TAG}-${x}" \
-        --arg thickness "$BBOX_THICKNESS" \
+        --arg location "rtsp://${RTSP_HOST:-mediamtx}:${RTSP_PORT:-8555}/uav-bench-${RUN_TAG}-${x}" \
+        --arg displ "thickness=${BBOX_THICKNESS}" \
         --argjson cap "$CAPTION_ENABLED" \
         --arg vlm "$VLM_PATH" \
         --arg vlm_inst "$VLM_INSTANCE_ID" \
-        --arg prompt "$CAP_PROMPT" \
-        --argjson tokens "$CAP_TOKENS" \
+        --arg prompt "\"${CAP_PROMPT}\"" \
+        --arg gen "max_new_tokens=${CAP_TOKENS},num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1" \
         --arg topic "uav/caption/bench_${x}" '
         {
-          destination: { frame: { type: "rtsp", path: $path, encoding: "h264",
-                                  "overlay-properties": { thickness: $thickness } } },
-          parameters: ({ video: $video, detection_model: $det_model,
-                         detection_instance_id: $inst, overlay_label: $label }
+          parameters: ({ video: $video, detection_model: $det_model, detection_instance_id: $inst,
+                         overlay_label: [$label], rtsp_location: $location, overlay_displ_cfg: $displ }
                        + (if $cap then { captioner_model_path: $vlm, captioner_instance_id: $vlm_inst, captioner_prompt: $prompt,
-                                         captioner_max_new_tokens: $tokens, mqtt_topic: $topic }
+                                         captioner_generation_config: $gen, mqtt_topic: $topic }
                           else {} end))
         }'
 }
@@ -658,7 +663,8 @@ launch_streams() {
             echo "[ERROR] Stream #$x was rejected (HTTP $code): $body"
             return 1
         fi
-        id=$(tr -d '"[:space:]' <<< "$body")
+        id=$(jq -r 'if type == "object" then .instance_id else . end' <<< "$body" 2>/dev/null)
+        if [ -z "$id" ] || [ "$id" == "null" ]; then echo "[ERROR] Stream #$x: the reply has no instance id: $body"; return 1; fi
         LAUNCHED_IDS+=("$id")
         sleep 0.2
     done

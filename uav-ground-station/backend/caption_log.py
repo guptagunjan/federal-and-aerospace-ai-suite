@@ -102,15 +102,14 @@ class _Subscriber:
             return
         text = None
         if isinstance(payload, dict):
-            # Real gvagenai/mqtt_publisher payloads look like:
-            #   {"metadata": {"result": "<caption text>"}, "metrics": {...}}
+            # 1.0 payload: {"metadata": {"result": ...}, "metrics": ...}; 2.0 (gvametapublish): {"result": ..., "metrics": ...}
             # Older/synthetic test payloads used flatter shapes; keep those as
             # fallbacks so this stays compatible with both.
             metadata = payload.get("metadata")
             if isinstance(metadata, dict):
                 text = metadata.get("result") or metadata.get("caption") or metadata.get("text")
             if not text:
-                text = payload.get("caption") or payload.get("text") or payload.get("message")
+                text = payload.get("result") or payload.get("caption") or payload.get("text") or payload.get("message")
         if not text:
             logger.debug("caption-log: dropped message on %s with no recognizable caption text: %s",
                          self.topic, str(payload)[:200])

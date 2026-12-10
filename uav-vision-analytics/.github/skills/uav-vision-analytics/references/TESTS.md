@@ -28,7 +28,7 @@ import requests
 
 # nginx terminates TLS with a self-signed cert —
 # every request() call below passes verify=False accordingly.
-REST_BASE = os.getenv("DLSPS_REST_URL", "https://localhost")
+REST_BASE = os.getenv("DLSPS_REST_URL", "https://" + os.environ["HOST_IP"])
 RTSP_HOST = os.getenv("HOST_IP", "127.0.0.1")
 RTSP_PORT = int(os.getenv("RTSP_PORT", "8555"))
 
@@ -62,7 +62,7 @@ import socket
 import pytest
 import requests
 
-REST_BASE = os.getenv("DLSPS_REST_URL", "https://localhost")
+REST_BASE = os.getenv("DLSPS_REST_URL", "https://" + os.environ["HOST_IP"])
 HOST_IP = os.getenv("HOST_IP", "127.0.0.1")
 
 
@@ -110,7 +110,7 @@ def test_pipelines_registered(rest_base):
 def test_pipeline_start_stop(rest_base):
     payload = {
         "destination": {
-            "metadata": {"type": "file", "path": "/tmp/test-results.jsonl", "format": "json-lines"},
+            "metadata": {"type": "file", "path": "/home/pipeline-server/resources/test-results.jsonl", "format": "json-lines"},
             "frame": {"type": "rtsp", "path": "test-cpu"}
         },
         "parameters": {
@@ -170,7 +170,7 @@ import time
 def _start_pipeline(rest_base, pipeline_name, rtsp_path):
     payload = {
         "destination": {
-            "metadata": {"type": "file", "path": "/tmp/rtsp-test.jsonl", "format": "json-lines"},
+            "metadata": {"type": "file", "path": "/home/pipeline-server/resources/rtsp-test.jsonl", "format": "json-lines"},
             "frame": {"type": "rtsp", "path": rtsp_path}
         },
         "parameters": {
@@ -266,7 +266,7 @@ pip install pytest requests
 pytest -q tests/
 
 # With custom host
-DLSPS_REST_URL=https://localhost HOST_IP=192.168.1.x pytest -q tests/
+DLSPS_REST_URL=https://<host-ip> HOST_IP=192.168.1.x pytest -q tests/
 
 # Verbose with stdout
 pytest -v -s tests/

@@ -2,6 +2,7 @@ import os
 import threading
 import json
 import paho.mqtt.client as mqtt
+from gi.repository import GObject
 from gstgva import VideoFrame
 
 MQTT_BROKER      = os.environ.get('MQTT_HOST', 'host.docker.internal')
@@ -78,13 +79,24 @@ class MqttReceiver(threading.Thread):
 
 class DrawDynamicText:
 
-    def __init__(self, name="SDK Telemetry Overlay"):
+    def __init__(self, name="SDK Telemetry Overlay", overlay=True):
         self.frame_number = 0
         self.receiver = MqttReceiver()
         self.receiver.start()
         self.name = name
+        self.overlay = overlay
 
     def process_frame(self, frame: VideoFrame):
+
+        if not self.overlay:
+            # runs after the detection log; gvawatermark draws from the analytics meta, which gstgva cannot remove
+            buffer = frame._VideoFrame__buffer
+            meta = buffer.get_meta(GObject.type_from_name("GstAnalyticsRelationMetaAPI"))
+            if meta is not None:
+                buffer.remove_meta(meta)
+            for region in list(frame.regions()):
+                frame.remove_region(region)
+            return True
 
         self.frame_number += 1
 
