@@ -14,7 +14,7 @@ inference runs locally and data does not leave the device.
 
 ![Operator console: live camera with detection boxes, object tracks with evidence images, open alerts, model placement, and resource telemetry with per-service CPU and memory use](../_assets/operator-ui.jpg)
 
-The application is deployed on top of the Edge Node Infrastructure software - an edge
+The application is deployed on top of the Open Edge Platform Infrastructure software - an edge
 computing platform, which enables hardware acceleration capabilities. See
 [Infrastructure Setup](../infrastructure-setup.md) for build and provisioning steps.
 
@@ -63,18 +63,18 @@ an interactive architecture page at `/architecture.html`.
 | Alert Agent | `intel/alert-agent-service` | Rule-mode alert dispatch, no LLM in the alert path |
 | Metrics Manager | `intel/metrics-manager` | Hardware telemetry |
 | Model Download | `intel/model-download` | Prepares the YOLO26s OpenVINO™ IR on the first start |
-| MediaMTX | `bluenviron/mediamtx:1.21.3` | RTSP input, WHIP/WHEP relay |
-| Coturn | `coturn/coturn:4.18.0-alpine` | Loopback-only TURN relay for tunnelled browsers |
-| Mosquitto | `eclipse-mosquitto:2.0.22` | MQTT between the pipeline server and the Backend |
-| NGINX | `nginx:1.30.6-alpine` | TLS reverse proxy on `127.0.0.1:8443` |
-| FFmpeg | `bluenviron/mediamtx:1.21.3-ffmpeg` | Demo camera publishers only |
-| Backend and UI | `handheld/backend:dev` (built locally) | Application logic; calls stock microservice APIs only |
+| MediaMTX | `bluenviron/mediamtx` | RTSP input, WHIP/WHEP relay |
+| Coturn | `coturn/coturn` | Loopback-only TURN relay for tunnelled browsers |
+| Mosquitto | `eclipse-mosquitto` | MQTT between the pipeline server and the Backend |
+| NGINX | `nginx` | TLS reverse proxy on `127.0.0.1:8443` |
+| FFmpeg | `bluenviron/mediamtx` | Demo camera publishers only |
+| Backend and UI | `handheld/backend` (built locally) | Application logic; calls stock microservice APIs only |
 
 Open Edge Platform services use unmodified published container images. Exact image tags are pinned in
-[`compose/handheld-multi-modal.yaml`](https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/blob/main/handheld-multi-modal/compose/handheld-multi-modal.yaml).
+[`compose/handheld-multi-modal.yaml`](https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/blob/release-2026.3.0/handheld-multi-modal/compose/handheld-multi-modal.yaml).
 
 Model sources and licenses are listed in
-[third-party-components.spdx](https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/blob/main/handheld-multi-modal/third-party-components.spdx).
+[third-party-components.spdx](https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/blob/release-2026.3.0/handheld-multi-modal/third-party-components.spdx).
 
 <!--hide_directive
 :::{toctree}

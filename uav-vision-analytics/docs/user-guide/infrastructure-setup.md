@@ -9,7 +9,9 @@ There are 2 ways to prepare the infrastructure needed by the UAV applications:
 
 1. **Edgepack on Ubuntu** — on an existing Ubuntu 24.04 system, install the Edge Pack and
    the applications with the OEP CLI Installer. See
-   [Installation on Ubuntu](./uav-vision-analytics/installation-on-ubuntu.md).
+   [Installation on Ubuntu](./infrastructure/installation-on-ubuntu.md), which also links to the
+   [UAV Vision Analytics](./uav-vision-analytics/installation-on-ubuntu.md) and
+   [UAV Ground Station](./uav-ground-station/installation-on-ubuntu.md) installation guides.
 2. **Customized image** — build a customized Ubuntu ISO with the Image Composer Tool,
    write it to a bootable USB, and install it on the target. See
    [Customized Image](./infrastructure/customized-image.md).
@@ -22,8 +24,9 @@ problems, see the [Troubleshooting guide](./infrastructure/troubleshooting.md).
 :::{toctree}
 :hidden:
 
-System Requirements <./get-started/system-requirements.md>
+Installation on Ubuntu <./infrastructure/installation-on-ubuntu.md>
 Customized Image <./infrastructure/customized-image.md>
+System Requirements <./get-started/system-requirements.md>
 Infrastructure Capabilities <./infrastructure/platform-capabilities.md>
 Troubleshooting <./infrastructure/troubleshooting.md>
 

@@ -28,7 +28,7 @@ This article will show you how to:
 ### Clone the repositories
 
 ```bash
-git clone https://github.com/open-edge-platform/image-composer-tool.git -b 2026.3.0
+git clone https://github.com/open-edge-platform/image-composer-tool.git -b release/ict-2026.3
 ```
 
 Now, you should have the source code available in the `image-composer-tool` directory in your workspace (for example, `/home/user`).
@@ -37,22 +37,12 @@ Now, you should have the source code available in the `image-composer-tool` dire
 export ICT_HOME=$(pwd)/image-composer-tool
 ```
 
-### Build the tool
-
-Produces `./image-composer-tool` in the repo root:
-
-```bash
-cd "$ICT_HOME"
-go build -buildmode=pie -ldflags "-s -w" ./cmd/image-composer-tool
-go build -buildmode=pie -o ./build/live-installer ./cmd/live-installer
-```
-
 ### Install image composition prerequisites
 
 These packages are required before composing any image:
 
 ```bash
-sudo apt install systemd-ukify mmdebstrap
+sudo apt install systemd-ukify golang mmdebstrap
 ```
 
 Follow the instructions at [Image Composition Prerequisites](https://docs.openedgeplatform.intel.com/dev/platform-software/image-composer-tool/get-started/installation.html#image-composition-prerequisites) if you face issues installing packages using apt.
@@ -61,6 +51,16 @@ Follow the instructions at [Image Composition Prerequisites](https://docs.opened
 > `mmdebstrap` version 0.8.x (shipped with Ubuntu OS version 22.04) has known
 > issues. Ensure you have version 1.4.3 or later. On Ubuntu OS version 23.04 or later, the
 > repository version is sufficient.
+
+### Build the tool
+
+Produces `./image-composer-tool` and `live-installer` in the repo root:
+
+```bash
+cd "$ICT_HOME"
+go build -buildmode=pie -ldflags "-s -w" ./cmd/image-composer-tool
+go build -buildmode=pie -o ./build/live-installer ./cmd/live-installer
+```
 
 ### Configure the template
 
@@ -147,7 +147,7 @@ Erase the filesystem signatures on the USB stick and write the ISO. Replace `sdb
 reported by `lsblk` if it is different — the target device is overwritten:
 
 ```bash
-sudo umount /dev/sdb || echo "not mounted"
+sudo umount /dev/sdb* || echo "not mounted"
 sudo wipefs --all /dev/sdb
 sudo dd if="$ICT_HOME/workspace/ubuntu-ubuntu24-x86_64/imagebuild/Default_ISO/fedaero-uncrewed-aerial-vehicle-blueprint-docker-ubuntu-unattended-24.04.iso" of=/dev/sdb bs=16M status=progress oflag=sync
 ```
@@ -155,7 +155,7 @@ sudo dd if="$ICT_HOME/workspace/ubuntu-ubuntu24-x86_64/imagebuild/Default_ISO/fe
 Remove the USB stick, connect it to the target system, open the BIOS settings, and select the USB
 stick under **Boot → Boot options**. Save the changes and reboot; the automatic installation starts.
 
-After the OS is installed, install the applications with `openedge-cli`:
+After the OS is installed, configure connection and/or proxy to access Internet and wait for around ~5 minutes for automatic updates to finish. After that, install the applications with `openedge-cli`:
 
 - [Install UAV Vision Analytics on Ubuntu](../uav-vision-analytics/installation-on-ubuntu.md)
 - [Install UAV Ground Station on Ubuntu](../uav-ground-station/installation-on-ubuntu.md)
