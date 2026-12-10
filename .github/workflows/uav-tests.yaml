@@ -1,0 +1,178 @@
+---
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+#
+# =============================================================================
+# UAV apps: pull request tests
+# =============================================================================
+#
+# Runs when a pull request to main touches the UAV apps (uav-vision-analytics,
+# uav-ground-station, uav-mission-compute-sdk), the top-level Makefile (it builds
+# the package) or this workflow.
+#
+#   pr-suite  Offline tests (no GPU, NPU or camera): static, docs, skills, unit and
+#             package. The package tests build uav-mission-apps.zip, check what is in
+#             it, unzip it and run `make init` in both apps. Takes about a minute.
+#
+#   e2e       The user journey of the guides, on a CPU-only runner: build the ZIP,
+#             unzip it, `make init`, build the detection model, start the vision
+#             analytics stack, run one pipeline and read its RTSP stream, start the
+#             ground station and check the stream is on the dashboard relay.
+#
+#   gate      The one check to mark as REQUIRED in the branch protection of main
+#             (Settings > Branches > Require status checks: "UAV tests / gate").
+#             It passes when the UAV tests were not needed (no UAV file changed) and
+#             fails when a job it depends on failed or was cancelled. A required check
+#             that is skipped by a path filter would otherwise block unrelated PRs.
+#
+# The whole suite (live tests against running stacks, customization guides, the
+# release run) is not run here: see uav-vision-analytics/tests/README.md.
+# =============================================================================
+
+name: "UAV tests"
+run-name: "UAV tests (by @${{ github.actor }} via ${{ github.event_name }})"
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Detect UAV changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      uav: ${{ steps.mode.outputs.uav }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@8edcb1bdb4e267140fa742c62e395cd74f332709
+        with:
+          persist-credentials: false
+
+      - id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36
+        with:
+          filters: |
+            uav:
+              - 'uav-mission-compute-sdk/**'
+              - 'uav-vision-analytics/**'
+              - 'uav-ground-station/**'
+              - 'Makefile'
+              - '.github/workflows/uav-tests.yaml'
+
+      - id: mode
+        env:
+          EVENT: ${{ github.event_name }}
+          FILTERED: ${{ steps.filter.outputs.uav }}
+        run: |
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then echo "uav=true" >> "$GITHUB_OUTPUT"; else echo "uav=${FILTERED:-false}" >> "$GITHUB_OUTPUT"; fi
+
+  pr-suite:
+    name: Offline suite (static, docs, skills, unit, package)
+    needs: changes
+    if: needs.changes.outputs.uav == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@8edcb1bdb4e267140fa742c62e395cd74f332709
+        with:
+          persist-credentials: false
+
+      - name: Run the PR suite
+        run: make -C uav-vision-analytics/tests test-pr
+
+      - name: Upload the test report
+        if: always()
+        uses: actions/upload-artifact@de65e23aa2b7e23d713bb51fbfcb6d502f8667d8
+        with:
+          name: uav-pr-suite-report
+          path: uav-vision-analytics/tests/reports/
+          if-no-files-found: ignore
+
+  e2e:
+    name: End to end (ZIP, make init, pipeline, dashboard stream)
+    needs: changes
+    if: needs.changes.outputs.uav == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@8edcb1bdb4e267140fa742c62e395cd74f332709
+        with:
+          persist-credentials: false
+
+      - name: Build the package the guides tell a user to download
+        run: make uav-mission-apps DIST_DIR="$RUNNER_TEMP/dist"
+
+      - name: Unzip it, as the guides say
+        run: |
+          mkdir -p "$RUNNER_TEMP/user-home"
+          cd "$RUNNER_TEMP/user-home"
+          unzip -q "$RUNNER_TEMP/dist/uav-mission-apps.zip"
+          test -d uav-vision-analytics && test -d uav-ground-station
+
+      - name: Run the end-to-end validation against the unzipped package
+        env:
+          E2E_APP_ROOT: ${{ runner.temp }}/user-home
+          E2E_RESULT_FILE: ${{ runner.temp }}/e2e-results.tsv
+          # CPU only: a hosted runner has no GPU, NPU or camera.
+          DET_DEVICE_CHOICE: cpu
+          CAPTIONING_CHOICE: "off"
+          GROUND_STATION_CHOICE: basic
+          E2E_SKIP_CAMERA_MANAGER: "1"
+          E2E_DASHBOARD_STREAM: require
+        run: bash uav-vision-analytics/tests/e2e/validate_e2e_uav_app.sh
+
+      - name: Collect container logs on failure
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/e2e-logs"
+          docker ps -a > "$RUNNER_TEMP/e2e-logs/docker-ps.txt" || true
+          for c in $(docker ps -a --format '{{.Names}}'); do docker logs "$c" > "$RUNNER_TEMP/e2e-logs/$c.log" 2>&1 || true; done
+
+      - name: Upload the e2e results and logs
+        if: always()
+        uses: actions/upload-artifact@de65e23aa2b7e23d713bb51fbfcb6d502f8667d8
+        with:
+          name: uav-e2e-results
+          path: |
+            ${{ runner.temp }}/e2e-results.tsv
+            ${{ runner.temp }}/e2e-logs/
+          if-no-files-found: ignore
+
+      - name: Tear down
+        if: always()
+        run: |
+          docker ps -aq | xargs -r docker rm -f || true
+
+  gate:
+    name: gate
+    needs: [changes, pr-suite, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require the UAV tests to pass when they were needed
+        env:
+          NEEDED: ${{ needs.changes.outputs.uav }}
+          CHANGES: ${{ needs.changes.result }}
+          SUITE: ${{ needs.pr-suite.result }}
+          E2E: ${{ needs.e2e.result }}
+        run: |
+          echo "changes=$CHANGES uav-needed=$NEEDED pr-suite=$SUITE e2e=$E2E"
+          [[ "$CHANGES" == "success" ]] || { echo "::error::could not detect the changed files"; exit 1; }
+          if [[ "$NEEDED" != "true" ]]; then echo "No UAV file changed: nothing to test."; exit 0; fi
+          [[ "$SUITE" == "success" && "$E2E" == "success" ]] || { echo "::error::UAV tests did not pass"; exit 1; }
