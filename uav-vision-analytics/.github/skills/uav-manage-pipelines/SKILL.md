@@ -43,7 +43,7 @@ needs to change.
 | Start/stop/check a pipeline (manager or REST API), list available pipelines | `docs/user-guide/how-to-customize/pipeline-management/manage-pipelines.md` |
 | Change an element's property, add/change a parameter, pipeline naming, add a pipeline | `docs/user-guide/how-to-customize/pipeline-management/modify-pipelines.md` |
 | Which pipeline a camera selects, camera file schema | `docs/user-guide/how-to-customize/camera-management/configure-cameras.md` |
-| Inspect what a running pipeline detected | `docs/user-guide/how-to-guides/view-detection-logs.md` |
+| Inspect what a running pipeline detected | `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-guides/view-detection-logs.md` |
 
 Read the live copy in the target repo for exact REST paths, `curl` syntax,
 and the pipeline JSON shape — these are generated from the actual shipped
@@ -83,7 +83,7 @@ payload.
   stack is healthy, a shell-level `http_proxy`/`https_proxy` is routing
   local/LAN traffic through a corporate proxy. Bypass it per call:
   `curl -k -s --noproxy '*' "https://${HOST_IP}/pipelines/status"`. See
-  `docs/user-guide/how-to-guides/troubleshooting.md#pipelines`.
+  `uav-vision-analytics/docs/user-guide/uav-vision-analytics/troubleshooting.md#pipelines`.
 - `GET /pipelines/status` retains every instance's history (`COMPLETED`,
   `ERROR`, `ABORTED`) until the container restarts — it never shrinks back
   down on its own. Any script that counts/stops pipelines must filter on
@@ -121,7 +121,7 @@ payload.
   For non-interactive use, start the manager with
   `docker exec -d -e HOST_IP="$HOST_IP" uav-va-dlstreamer-pipeline-server python3
   /home/pipeline-server/scripts/pipeline_manager.py --start-now` instead (no
-  vehicle arming required — see `references/CAMERAS.md`), and confirm with
+  vehicle arming required — see `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-customize/camera-management/configure-cameras.md`), and confirm with
   `make cameras-status`, not by trusting the launch command's own exit code.
 - Report exact REST calls and file edits made; never run
   `make pymav-down`/`make uavsdk-down` without the user's confirmation, since

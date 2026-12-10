@@ -266,7 +266,7 @@ docker-compose, or scripts is a syntax error (or, for `cameras-*.yaml`, a
 4. `make check-cameras` reports the camera file as valid and prints the expected
    pipeline/stream-path/detection+captioning table with no unavailable-pipeline warnings.
 5. `make pymav-up` (or `make uavsdk-up`) → all containers `running`, including `nginx`.
-6. A GET on `https://localhost/pipelines` (client accepting the self-signed certificate)
+6. A GET on `https://<HOST_IP>/pipelines` (client accepting the self-signed certificate)
    returns the registered pipeline definitions.
 7. Pipeline manager starts with `make start-rtsp` (run in an interactive terminal —
    it uses `docker exec -it` and silently does nothing from a non-interactive
