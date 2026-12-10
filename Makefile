@@ -77,9 +77,18 @@ $(DTD_ZIP): $(shell find $(DTD_SRC) -type f 2>/dev/null)
 
 # The test suite of uav-vision-analytics (tests/, with its virtual environment and reports) is for developers and CI:
 # it stays in the repository and is left out of the ZIPs.
-UAV_EXCLUDES := '$(UAVVA_SRC)/tests/*'
+# Device state of a deployed checkout (.env, generated TLS keys, models, venv, caches) is left out as well.
+UAV_EXCLUDES := '$(UAVVA_SRC)/tests/*' \
+	'$(UAVVA_SRC)/.env' '$(UAVGS_SRC)/.env' '$(UAVVA_SRC)/configs/nginx/ssl/*' \
+	'$(UAVVA_SRC)/resources/venv/*' '$(UAVVA_SRC)/resources/models/*' '$(UAVVA_SRC)/resources/ov_models/*' \
+	'$(UAVVA_SRC)/.cache/*' '$(UAVVA_SRC)/benchmark/results/*' '$(UAVVA_SRC)/.model_download_logs/*' \
+	'*/__pycache__/*' '*.pyc'
 
-$(UAV_ZIP): $(shell find $(UAVSDK_SRC) $(UAVVA_SRC) $(UAVGS_SRC) -path '$(UAVVA_SRC)/tests' -prune -o -type f -print 2>/dev/null)
+# The same folders pruned from the dependency scan (a deployed checkout holds a venv and models).
+UAV_PRUNE := \( -path '$(UAVVA_SRC)/tests' -o -path '$(UAVVA_SRC)/resources/venv' -o -path '$(UAVVA_SRC)/resources/models' \
+	-o -path '$(UAVVA_SRC)/resources/ov_models' -o -path '$(UAVVA_SRC)/.cache' -o -name __pycache__ \) -prune
+
+$(UAV_ZIP): $(shell find $(UAVSDK_SRC) $(UAVVA_SRC) $(UAVGS_SRC) $(UAV_PRUNE) -o -type f -print 2>/dev/null)
 	@mkdir -p "$(DIST_DIR)"
 	@rm -f "$@"
 	zip -rq "$@" "$(UAVSDK_SRC)" "$(UAVVA_SRC)" "$(UAVGS_SRC)" -x $(UAV_EXCLUDES)
@@ -92,7 +101,7 @@ $(UAV_ZIP): $(shell find $(UAVSDK_SRC) $(UAVVA_SRC) $(UAVGS_SRC) -path '$(UAVVA_
 SOLUTION_STAGE := $(BUILD_DIR)/federal-and-aerospace-ai-suite
 
 $(SOLUTION_ZIP): \
-		$(shell find $(HANDHELD_SRC) $(DTD_SRC) $(UAVSDK_SRC) $(UAVVA_SRC) $(UAVGS_SRC) docs -path '$(UAVVA_SRC)/tests' -prune -o -type f -print 2>/dev/null) \
+		$(shell find $(HANDHELD_SRC) $(DTD_SRC) $(UAVSDK_SRC) $(UAVVA_SRC) $(UAVGS_SRC) docs $(UAV_PRUNE) -o -type f -print 2>/dev/null) \
 		README.md
 	@echo ">> Staging federal-and-aerospace-ai-suite (full solution)"
 	@rm -rf "$(SOLUTION_STAGE)"
