@@ -36,7 +36,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  # VSS's own MCP server, unchanged. It reads /app/features at start-up, so with
+  # VSS's own MCP server, unchanged; it mirrors docker/compose.mcp.yaml of video-search-and-summarization. It reads /app/features at start-up, so with
   # SUMMARY_FEATURE=FEATURE_OFF (live RTSP cannot be summarized by VSS) it has no summarize tools.
   mcp-server:
     image: ${VSS_REGISTRY:-intel/}vss-mcp-server:${VSS_TAG:-2026.3.0-rc3}

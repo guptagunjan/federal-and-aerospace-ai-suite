@@ -10,11 +10,12 @@ plain language: which cameras are online, where a described object appears, how 
 to keep watching for new ones. It reads through the VSS search that the ground station already runs, and cannot
 control the UAV, change the cameras or run commands.
 
-`make up-hermes` adds VSS's own MCP server and its gateway to the ground station. Hermes and the model are
+A full VSS deployment starts its own MCP server and gateway (`docker/compose.mcp.yaml`); the ground station's
+smaller VSS stack does not, so `make up-hermes` adds the same two services. Hermes and the model are
 installed with the Agent Harness Installer (AHI), following the setup of the
 [Virtual Security Guard](https://github.com/open-edge-platform/metro-ai-suite/tree/main/virtual-security-guard-agent)
-(VSG), which already integrates Hermes with VSS. A skill in `uav-ground-station/hermes-skills` tells the agent
-how to use the tools.
+(VSG), which already integrates Hermes with VSS. A skill in `uav-ground-station/hermes-skills` (a core file plus
+playbook and guardrail references, as in VSG) tells the agent how to use the tools.
 
 The ground station turns VSS summarization off, because VSS cannot summarize live RTSP cameras, so the agent has
 search and camera tools only. What a camera described lives in the dashboard's
@@ -60,13 +61,15 @@ cp -r <path-to>/uav-ground-station/hermes-skills/uav-mission-footage ~/.hermes/s
 hermes config set mcp_servers.vss.tools.exclude '[vss_add_stream, vss_update_stream, vss_remove_stream, vss_index_video]'
 ```
 
-The exclusion keeps the agent from changing the cameras that the ground station registers and reconciles. If a
+The exclusion keeps the agent from changing the cameras that the ground station registers and reconciles. Run
+it after every `mcp register`, which rewrites the entry and drops it. If a
 Hermes gateway runs (`hermes gateway status`), run `hermes gateway restart` after any change to the MCP servers
 or skills: it keeps its own MCP connections and can serve a stale view (`... is not a known tool name`).
 
 ## 4. Check and use
 
 ```bash
+hermes mcp list                  # vss shows "-4 excluded"
 hermes mcp test vss              # lists the search and stream tools, and no summarize tools
 hermes skills list               # lists uav-mission-footage
 hermes chat -Q -s uav-mission-footage -t skills,vss --reasoning none -q "which cameras are online?"
@@ -109,5 +112,6 @@ docker stop agent-harness-install-ovms agent-harness-install-ir     # the AHI co
 | `403 Access Denied` | The request went through the proxy: add the host to `NO_PROXY` and `no_proxy`. |
 | `Internal server error`, or `Provider stream returned an error event` | The model server crashed. If `dmesg` shows `i915 ... context reset due to GPU hang` (and its log `CL_OUT_OF_RESOURCES`), serve on the CPU: set `device: "CPU"` in `~/.agent-harness-install/models/OpenVINO/<model>/graph.pbtxt` and run `docker restart agent-harness-install-ovms`. |
 | `... is not a known tool name`, or no VSS tool | Run `hermes gateway restart`, then `hermes mcp test vss`. |
-| `vss` shows `all` in `hermes mcp list` | Run the `hermes config set ...exclude` command from step 3. |
+| `vss` shows `all` in `hermes mcp list` | Run the `hermes config set ...exclude` command from step 3 again. |
+| `tool_call 'calls' is not valid JSON` | The model malformed the bridge call. Offer the VSS tools directly: `hermes config set tools.tool_search.enabled off` (about 5,000 tokens of tool definitions per call instead of 1,200), then `hermes gateway restart`. |
 | A camera is `reconnecting` in VSS | A fault on the UAV host: [camera stays `reconnecting`](../uav-vision-analytics/troubleshooting.md#a-camera-stays-reconnecting-in-vss-while-its-pipeline-is-running). |
