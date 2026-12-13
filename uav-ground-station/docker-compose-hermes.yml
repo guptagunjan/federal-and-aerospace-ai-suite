@@ -14,20 +14,13 @@
 
 services:
 
-  # VSS's gateway. Its MCP server needs it (/manager and /mcp); docker-compose-vss.yml leaves it out.
-  # config/nginx/nginx.conf is a copy of
-  # edge-ai-libraries/sample-applications/video-search-and-summarization/config/nginx/nginx.conf;
-  # re-copy it, do not edit it. The empty nginx_ui.conf stands in for the VSS UI route, which is not deployed.
+  # VSS's gateway: its MCP server reaches VSS through /manager, and /mcp and /datastore go through it too.
+  # docker-compose-vss.yml leaves it out.
   nginx:
     image: nginx:1.27.5
     container_name: uav-gs-vss-nginx
-    environment:
-      http_proxy: ${http_proxy:-}
-      https_proxy: ${https_proxy:-}
-      no_proxy: ${no_proxy:-},pipeline-manager,minio-service,mcp-server,localhost
     volumes:
       - ./config/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - /dev/null:/etc/nginx/nginx_ui.conf:ro
     ports:
       - "${VIZ_HOST_IP:-127.0.0.1}:${VSS_MCP_GATEWAY_PORT:-12345}:80"
     healthcheck:
@@ -50,7 +43,6 @@ services:
     container_name: uav-gs-vss-mcp
     environment:
       - HOST_IP=${VIZ_HOST_IP:-127.0.0.1}
-      - VSS_IP=${VIZ_HOST_IP:-127.0.0.1}
       - APP_HOST_PORT=${VSS_MCP_GATEWAY_PORT:-12345}
       - MCP_HOST=0.0.0.0
       - MCP_PORT=8000
