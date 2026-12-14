@@ -15,8 +15,9 @@ you checked, what came back and what the operator can do next.
 - Match words such as "front" or "bottom" to the short names, case-insensitively. Several fit and the question is
   general: answer for each (at most 3); otherwise ask which. None fit: say so and list the real cameras.
 - No camera is listed: no UAV camera is registered in VSS; the UAV must be connected in the dashboard.
-- `state` is not `running` (`starting`, `paused`, `reconnecting`, `error`, `stopped`): report it. For
-  `starting` or `reconnecting`, retry once. Footage from that camera may be missing from search results.
+- `state` is not `running` (`starting`, `paused`, `reconnecting`, `error`, `stopped`): report it with the last
+  frame time (`stats.last_frame_ts`). For `starting` or `reconnecting` with no recent frame, retry once. Footage
+  from that camera may be missing from search results.
 
 ## Writing the search
 

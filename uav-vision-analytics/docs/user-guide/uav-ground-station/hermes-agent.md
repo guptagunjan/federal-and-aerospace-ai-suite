@@ -103,6 +103,15 @@ docker stop agent-harness-install-ovms agent-harness-install-ir     # the AHI co
 ./uninstall.sh --harness hermes     # from the AHI directory; --delete-models also deletes the model
 ```
 
+## Sharing a Hermes host with VSG
+
+`~/.hermes/SOUL.md` is one file per Hermes profile. A fresh install has Hermes's generic text, and the VSG
+installer replaces it with the Argus persona. The UAV skill does not use `SOUL.md`; it carries its own rules,
+and `-s uav-mission-footage` loads them. Argus's `SOUL.md` tells the agent to load the VSG skill for any camera
+request, so do not combine the two in one file. Give each app its own profile, an isolated Hermes with its own
+`SOUL.md`, skills, MCP servers and model: `hermes profile create uav --clone-from default`, then edit that
+profile's files, and `hermes profile use` or `hermes profile alias` to select it.
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -110,7 +119,7 @@ docker stop agent-harness-install-ovms agent-harness-install-ir     # the AHI co
 | `hermes: command not found` | `export PATH="$HOME/.local/bin:$PATH"` |
 | `ProviderNotConfiguredError`, or `Unknown model` | Set `model.provider`, `model.base_url` and `model.default` to the served name (step 2). |
 | `403 Access Denied` | The request went through the proxy: add the host to `NO_PROXY` and `no_proxy`. |
-| `Internal server error`, or `Provider stream returned an error event` | The model server crashed. If `dmesg` shows `i915 ... context reset due to GPU hang` (and its log `CL_OUT_OF_RESOURCES`), serve on the CPU: set `device: "CPU"` in `~/.agent-harness-install/models/OpenVINO/<model>/graph.pbtxt` and run `docker restart agent-harness-install-ovms`. |
+| `Internal server error`, or `Provider stream returned an error event` | The model server crashed or timed out. If the router log (`docker logs agent-harness-install-ir`) shows `Connection timed out after 600.0 seconds`, the model is too slow: check `free -h` for full swap, and remove unused models (the model server loads every exported model): `./install.sh models remove <name>`. If `dmesg` shows `i915 ... context reset due to GPU hang` (and the model server log `CL_OUT_OF_RESOURCES`), serve on the CPU: set `device: "CPU"` in `~/.agent-harness-install/models/OpenVINO/<model>/graph.pbtxt` and run `docker restart agent-harness-install-ovms`. |
 | `... is not a known tool name`, or no VSS tool | Run `hermes gateway restart`, then `hermes mcp test vss`. |
 | `vss` shows `all` in `hermes mcp list` | Run the `hermes config set ...exclude` command from step 3 again. |
 | `tool_call 'calls' is not valid JSON` | The model malformed the bridge call. Offer the VSS tools directly: `hermes config set tools.tool_search.enabled off` (about 5,000 tokens of tool definitions per call instead of 1,200), then `hermes gateway restart`. |
