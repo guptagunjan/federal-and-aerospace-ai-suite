@@ -75,10 +75,15 @@ hermes skills list               # lists uav-mission-footage
 hermes chat -Q -s uav-mission-footage -t skills,vss --reasoning none -q "which cameras are online?"
 ```
 
-`-Q` answers and exits; without it, `-q` starts an interactive session with that question. `-t skills,vss`
-offers only the skills and the VSS tools (6 tool definitions instead of 18, about 5,000 instead of 12,000 tokens
-per model call) and removes the shell, file and browser tools; keep `vss` in the list. `--reasoning none` skips
-the model's thinking tokens and shortens answers.
+`-Q` answers and exits; without it, `-q` starts an interactive session with that question. `-s` loads the skill,
+and `-t skills,vss` offers only the skills (the skill reads its reference files through them) and the VSS tools,
+which removes the shell, file and browser tools; keep `vss` in the list. `--reasoning none` skips the model's
+thinking tokens and shortens answers.
+
+How to read an answer: search ranks detected objects by visual similarity and always returns the nearest ones,
+even when nothing matches. The `label` is what the detector saw; details in the question, such as colour or make,
+are not confirmed, so open the linked clip. `score` is relative to the best hit (the best is always 1);
+`raw_score` is the absolute similarity.
 
 Example questions: "Find a white van on the front camera between 14:00 and 15:00" (VSS filters by ingest time),
 "How many people were seen on the front camera in the last 15 minutes?" (sightings, not distinct people), "Keep
@@ -89,10 +94,15 @@ watching for that van".
 | Host | Model |
 |---|---|
 | 64 GB RAM | `OpenVINO/Qwen3.6-35B-A3B-int4-ov`, which the VSG guide recommends: about 3 billion active parameters, reliable at tool calls |
-| 16 to 32 GB RAM | `OpenVINO/Qwen3.5-4B-int4-ov` (about 3.6 GB) to evaluate; it more often malforms tool calls |
+| 16 to 32 GB RAM | `OpenVINO/Qwen3.5-4B-int4-ov` (about 3.6 GB) to evaluate; smaller models more often malform tool calls or skip steps, so check their answers against the linked clips |
 | Any | A remote OpenAI-compatible endpoint: `hermes config set model.base_url <url>` |
 
-A model served on a CPU reads the prompt slowly: allow minutes per answer. Hermes needs no internet at run time
+The model must return structured tool calls. AHI's own default model is `OpenVINO/Qwen3.5-9B-int8-ov`. The model server picks the tool-call parser from the model (`Auto-detected tool_parser: ...` in its log), but a parser does not make a model call tools: a model that answers "here is how to call the function" instead of calling it cannot drive this skill.
+
+An answer takes as long as the model needs to read the prompt, once for every tool step, so it grows with the
+model size, with a CPU instead of a GPU, with the size of each tool result (the skill asks for a small search
+`limit`), and with other requests sharing the model server. The VSG guide expects "several seconds to a few
+minutes" per reply. Hermes needs no internet at run time
 once the Docker images, the model exported by AHI and the VSS models are staged on the host; its installers do.
 
 ## Stop and remove
@@ -100,8 +110,11 @@ once the Docker images, the model exported by AHI and the VSS models are staged 
 ```bash
 make down-hermes                    # ground station, VSS and the MCP server (make clean-vss-index also deletes the index)
 docker stop agent-harness-install-ovms agent-harness-install-ir     # the AHI containers restart on boot
+hermes gateway stop                 # the gateway is a user service that outlives the uninstall
 ./uninstall.sh --harness hermes     # from the AHI directory; --delete-models also deletes the model
 ```
+
+After a reinstall, repeat steps 2 to 4, then run `hermes gateway restart`.
 
 ## Sharing a Hermes host with VSG
 
@@ -120,7 +133,9 @@ profile's files, and `hermes profile use` or `hermes profile alias` to select it
 | `ProviderNotConfiguredError`, or `Unknown model` | Set `model.provider`, `model.base_url` and `model.default` to the served name (step 2). |
 | `403 Access Denied` | The request went through the proxy: add the host to `NO_PROXY` and `no_proxy`. |
 | `Internal server error`, or `Provider stream returned an error event` | The model server crashed or timed out. If the router log (`docker logs agent-harness-install-ir`) shows `Connection timed out after 600.0 seconds`, the model is too slow: check `free -h` for full swap, and remove unused models (the model server loads every exported model): `./install.sh models remove <name>`. If `dmesg` shows `i915 ... context reset due to GPU hang` (and the model server log `CL_OUT_OF_RESOURCES`), serve on the CPU: set `device: "CPU"` in `~/.agent-harness-install/models/OpenVINO/<model>/graph.pbtxt` and run `docker restart agent-harness-install-ovms`. |
+| `Gateway starting: deadline` | The gateway cannot start. Run `journalctl --user -u hermes-gateway -n 40`. `FileNotFoundError` means it still runs from files removed by an uninstall; `DeletedWalGenerationError` means an old Hermes process still holds the removed `~/.hermes/state.db`. End old processes (`pgrep -af hermes`), then run `hermes gateway stop` and `hermes gateway start`. |
 | `... is not a known tool name`, or no VSS tool | Run `hermes gateway restart`, then `hermes mcp test vss`. |
+| The agent describes how to call a tool, repeats the skill's steps, or lists cameras no tool returned | The model did not emit tool calls. The model server returns tool calls only for a model it has a parser for (`docker logs agent-harness-install-ovms 2>&1 \| grep tool_parser`), and some models still skip them when offered many tools. Use a model with reliable tool calling (see [Choose the model](#choose-the-model)); skill wording cannot add that. |
 | `vss` shows `all` in `hermes mcp list` | Run the `hermes config set ...exclude` command from step 3 again. |
-| `tool_call 'calls' is not valid JSON` | The model malformed the bridge call. Offer the VSS tools directly: `hermes config set tools.tool_search.enabled off` (about 5,000 tokens of tool definitions per call instead of 1,200), then `hermes gateway restart`. |
+| `tool_call 'calls' is not valid JSON` | The model malformed the bridge call. Offer the VSS tools directly: `hermes config set tools.tool_search.enabled off` (larger tool definitions in every call), then `hermes gateway restart`. |
 | A camera is `reconnecting` in VSS | A fault on the UAV host: [camera stays `reconnecting`](../uav-vision-analytics/troubleshooting.md#a-camera-stays-reconnecting-in-vss-while-its-pipeline-is-running). |
