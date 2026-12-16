@@ -147,13 +147,17 @@ Example questions:
 
 What the options do:
 
-- `-t skills,vss,uav` enables only the skills and the two MCP servers. By default Hermes sends 18 tool
-  definitions (about 8,000 tokens) with every model call; this list sends 6 (about 2,300 tokens) and removes the
-  shell, file and browser tools. Keep `vss` and `uav` in the list: `-t skills` alone leaves no way to call an MCP
-  tool. Use the same toolsets for any other Hermes entry point, or turn the unused ones off with `hermes tools`
-  (this applies to all your Hermes sessions).
+- `-t skills,vss,uav` enables only the skills (the skill reads its reference files through them) and the two MCP
+  servers, which removes the shell, file and browser tools and shortens every model call. Keep `vss` and `uav` in
+  the list: `-t skills` alone leaves no way to call an MCP tool. Use the same toolsets for any other Hermes entry
+  point, or turn the unused ones off with `hermes tools` (this applies to all your Hermes sessions).
 - `--reasoning none` skips the model's thinking tokens, which shortens every answer. A small model can be less
   reliable without them; check an important answer against the dashboard.
+
+How to read an answer: search ranks detected objects by visual similarity and always returns the nearest ones,
+even when nothing matches. The `label` is what the detector saw; details in the question, such as colour or make,
+are not confirmed, so open the linked clip. `score` is relative to the best hit (the best is always 1);
+`raw_score` is the absolute similarity.
 
 ## Choose the model
 
@@ -162,13 +166,15 @@ The agent must call tools with valid arguments, read the results correctly and f
 | Host | Model | Notes |
 |---|---|---|
 | 64 GB RAM, integrated or discrete GPU | `OpenVINO/Qwen3.6-35B-A3B-int4-ov` | The model the [Virtual Security Guard guide](https://github.com/open-edge-platform/metro-ai-suite/blob/main/virtual-security-guard-agent/docs/user-guide/get-started/set-up-prerequisite-stack.md) recommends: a mixture-of-experts model with about 3 billion active parameters, quick and reliable at tool calling. That guide validates it on a Core™ Ultra Series 3 host with 64 GB. |
-| About 16 to 32 GB RAM | `OpenVINO/Qwen3.5-4B-int4-ov` (about 3.6 GB) | Runs the procedures in this guide. It more often passes wrong arguments, misreads a result or contradicts itself, so use it to evaluate, not for decisions. |
+| About 16 to 32 GB RAM | `OpenVINO/Qwen3.5-4B-int4-ov` (about 3.6 GB) | To evaluate. Smaller models more often pass wrong arguments, skip steps or misread a result, so check their answers against the linked clips and the dashboard. |
 | Any | A remote OpenAI-compatible endpoint | `hermes config set model.base_url <url>`; the host then needs no model memory. |
 
-A 9B int8 model (about 10 GB) does not fit a 15 GB host that also runs VSS.
+The model must return structured tool calls. AHI's own default model is `OpenVINO/Qwen3.5-9B-int8-ov`. The model server picks the tool-call parser from the model (`Auto-detected tool_parser: ...` in its log), but a parser does not make a model call tools: a model that answers "here is how to call the function" instead of calling it cannot drive this skill.
 
-Hermes sends about 12,000 tokens per model call by default, and 6,000 with the options above. A model served on
-a CPU reads those tokens slowly: allow minutes per answer. A GPU host is much faster.
+An answer takes as long as the model needs to read the prompt, once for every tool step, so it grows with the
+model size, with a CPU instead of a GPU, with the size of each tool result (the skill asks for a small search
+`limit`), and with other requests sharing the model server. The VSG guide expects "several seconds to a few
+minutes" per reply.
 
 ## Network address
 
@@ -214,6 +220,9 @@ remove the model server, the router and Hermes, run from the AHI directory:
 ./uninstall.sh --harness hermes --delete-models   # also deletes the model
 ```
 
+The Hermes gateway is a user service that outlives the uninstall: run `hermes gateway stop` before it, and after
+a reinstall repeat steps 2 to 4 and run `hermes gateway restart`.
+
 This also deletes `~/.hermes`; add `--keep-agent-data` to keep it.
 
 If the AHI installer restarts the Docker daemon (it does when it applies the proxy), containers without a
@@ -227,9 +236,12 @@ restart policy, such as the dashboard, stay stopped: run `make up-hermes` again.
 | `ProviderNotConfiguredError` | Set `model.provider`, `model.base_url` and `model.default` (step 2). |
 | `403 Access Denied` from the provider or an MCP server | The request went through the proxy. Add the host to `NO_PROXY` and `no_proxy`, and check `model.base_url`. |
 | `unknown or invalid toolset name: 'uav'` | The `uav` MCP server is not registered (step 3). |
-| `Provider stream returned an error event` | The model server failed: `docker logs agent-harness-install-ovms`. |
+| `Provider stream returned an error event` | The model server failed: `docker logs agent-harness-install-ovms`. If the router log (`docker logs agent-harness-install-ir`) shows `Connection timed out after 600.0 seconds`, the model is too slow: check `free -h` for full swap, and remove unused models (the model server loads every exported model): `./install.sh models remove <name>`. |
+| `Gateway starting: deadline` | The gateway cannot start. Run `journalctl --user -u hermes-gateway -n 40`. `FileNotFoundError` means it still runs from files removed by an uninstall; `DeletedWalGenerationError` means an old Hermes process still holds the removed `~/.hermes/state.db`. End old processes (`pgrep -af hermes`), then run `hermes gateway stop` and `hermes gateway start`. |
+| The agent describes how to call a tool, repeats the skill's steps, or lists cameras no tool returned | The model did not emit tool calls. The model server returns tool calls only for a model it has a parser for (`docker logs agent-harness-install-ovms 2>&1 \| grep tool_parser`), and some models still skip them when offered many tools. Use a model with reliable tool calling (see [Choose the model](#choose-the-model)); skill wording cannot add that. |
+| `... is not a known tool name`, or no `vss` or `uav` tool | Run `hermes gateway restart`, then `hermes mcp test vss` and `hermes mcp test uav`. |
 | Router `Mediapipe graph definition ... not found` | The model server is restarting or loading; wait a minute. |
-| `i915 ... context reset due to GPU hang` in `dmesg`, `CL_OUT_OF_RESOURCES` in the model server log | Long prompts hung the integrated GPU while serving `Qwen3.5-4B-int4-ov` on an Intel Core Ultra integrated GPU. Serve on the CPU: set `device: "CPU"` in `~/.agent-harness-install/models/OpenVINO/<model>/graph.pbtxt` and run `docker restart agent-harness-install-ovms`. |
+| `i915 ... context reset due to GPU hang` in `dmesg`, `CL_OUT_OF_RESOURCES` in the model server log | Long prompts can hang an integrated GPU. Serve on the CPU: set `device: "CPU"` in `~/.agent-harness-install/models/OpenVINO/<model>/graph.pbtxt` and run `docker restart agent-harness-install-ovms`. |
 | `vss` shows `all` in `hermes mcp list` | The tool exclusion is missing; run `hermes-skills/install.sh` again. |
 | Answers take minutes | See [Choose the model](#choose-the-model); use `-t` and `--reasoning none`, or a GPU or remote model. |
 | The agent says a camera has no captions | A detection-only camera has none; `uav_list_cameras` shows `captioning: false`. See [a camera never has captions](../uav-vision-analytics/troubleshooting.md#a-camera-never-has-captions). |

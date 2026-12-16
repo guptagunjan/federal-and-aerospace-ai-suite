@@ -11,7 +11,8 @@ about the UAV footage: the `uav-mission-footage` skill and `install.sh`. The MCP
 
 | File | Purpose |
 |---|---|
-| `uav-mission-footage/SKILL.md` | The procedures, tool names, corner cases and guardrails the agent follows. |
+| `uav-mission-footage/SKILL.md` | The procedures, tool names and guardrails the agent follows. |
+| `uav-mission-footage/references/` | Guardrails with refusal wording, and search tactics with failure handling, which the agent reads on demand. |
 | `install.sh` | Installs the skill into `~/.hermes/skills/uav`, excludes the VSS stream-management tools and restarts the gateway. `--exclusive` moves the other skills aside; `--no-restart` skips the restart. |
 
 Full setup, model choice, offline use, removal and troubleshooting:

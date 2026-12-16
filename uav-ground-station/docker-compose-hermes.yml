@@ -47,7 +47,7 @@ services:
   # VSS's own MCP server, unchanged. It reads /app/features at start-up, so with
   # SUMMARY_FEATURE=FEATURE_OFF (live RTSP cannot be summarized by VSS) it has no summarize tools.
   mcp-server:
-    image: ${VSS_REGISTRY:-intel/}vss-mcp-server:${VSS_TAG:-2026.3.0-rc3}
+    image: ${VSS_REGISTRY:-intel/}vss-mcp-server:${VSS_TAG:-2026.3.0}
     container_name: uav-gs-vss-mcp
     environment:
       - HOST_IP=${VIZ_HOST_IP:-127.0.0.1}
@@ -69,7 +69,7 @@ services:
   # The ground station's own MCP tools: connected UAVs and cameras, and the Flight Summary (uav-mcp/server.py).
   # Same image as mcp-server, which already has fastmcp and httpx, so there is nothing extra to build.
   uav-mcp:
-    image: ${VSS_REGISTRY:-intel/}vss-mcp-server:${VSS_TAG:-2026.3.0-rc3}
+    image: ${VSS_REGISTRY:-intel/}vss-mcp-server:${VSS_TAG:-2026.3.0}
     container_name: uav-gs-uav-mcp
     entrypoint: ["/opt/projsetup/.venv/bin/python", "/opt/projsetup/uav_mcp.py"]
     environment:
