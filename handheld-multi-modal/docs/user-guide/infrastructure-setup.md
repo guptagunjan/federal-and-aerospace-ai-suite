@@ -26,6 +26,7 @@ If you have issues, see [Troubleshooting](./infrastructure/platform-capabilities
 :::{toctree}
 :hidden:
 
+System Requirements <./infrastructure/system-requirements.md>
 Installation on Ubuntu <./infrastructure/installation-on-ubuntu.md>
 Customized Image <./infrastructure/customized-image.md>
 Infrastructure Capabilities <./infrastructure/platform-capabilities.md>

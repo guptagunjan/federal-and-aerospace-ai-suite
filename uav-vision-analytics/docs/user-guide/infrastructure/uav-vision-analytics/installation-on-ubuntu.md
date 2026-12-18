@@ -23,11 +23,29 @@ and hardware requirements, refer to the
 
 ## Prerequisites
 
-- Ubuntu 24.04 LTS target with Internet access (or a configured proxy).
+- Ubuntu 24.04 LTS target with Internet access (or a [configured proxy](#proxy-configuration-optional)).
 - Sudo access on the target. The installer prompts for the sudo password unless `SUDO_PASSWORD` or
   `SUDO_ASKPASS` is set, or passwordless sudo is granted.
 - An Intel GPU and NPU for the default camera configuration (NPU object detection, GPU captioning).
   See the [camera configuration](../../uav-vision-analytics/how-to-customize/camera-management/configure-cameras.md) to change devices.
+
+### Proxy configuration (Optional)
+
+If system needs a proxy to download packages, configure a system-wide proxy:
+
+```bash
+sudo tee -a /etc/environment <<'EOF'
+http_proxy=http://proxy.example.com:port
+https_proxy=http://proxy.example.com:port
+HTTP_PROXY=http://proxy.example.com:port
+HTTPS_PROXY=http://proxy.example.com:port
+no_proxy=localhost,127.0.0.1,::1
+NO_PROXY=localhost,127.0.0.1,::1
+EOF
+. /etc/environment
+```
+
+Once proxy variables are exported into console, automatic installation will use them and propagate them to installed packages.
 
 ## Step 1: (Optional) Install the Edge Pack Components
 

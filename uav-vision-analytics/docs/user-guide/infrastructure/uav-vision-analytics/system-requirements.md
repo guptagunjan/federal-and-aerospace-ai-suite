@@ -15,7 +15,7 @@ This section provides the hardware, software, and platform requirements to help 
 
 ## Minimum Requirements
 
-|                 |                                                              |
+| Component       | Requirement                                                  |
 | --------------- | ------------------------------------------------------------ |
 | Processor       | Intel® Core™ Ultra Processor Series 3                        |
 | Memory          | 16 GB                                                        |

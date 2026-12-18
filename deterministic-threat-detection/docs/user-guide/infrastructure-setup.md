@@ -22,8 +22,8 @@ deploy Deterministic Threat Detection application.
 :::{toctree}
 :hidden:
 
-Installation on Ubuntu <./infrastructure/installation-on-ubuntu.md>
 System Requirements <./get-started/system-requirements.md>
+Installation on Ubuntu <./infrastructure/installation-on-ubuntu.md>
 
 :::
 hide_directive-->
