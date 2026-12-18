@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Operator Guide
+# How to Use
 
 This guide describes how to use the operator console of the Handheld Multi-Modal application.
 To open the console, follow the steps in

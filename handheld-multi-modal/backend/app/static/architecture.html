@@ -193,9 +193,8 @@ SPDX-License-Identifier: Apache-2.0
   <div class="device cpu"><h3>CPU</h3><ul><li><code>gvatrack</code> object tracking</li><li>Embeddings and reranker for document retrieval</li><li>SpeechT5 text to speech (GPU switch available)</li><li>Application Backend, brokers and relays</li></ul></div>
 </div>
 <p class="note">These are the configured defaults. The <strong>Models &amp; devices</strong>
-strip in the app shows what each service reports at run time. The Backend is never
-in the video path, does not crop images and does not reconfigure pipelines while they
-run; it owns business rules, history (SQLite), speech arbitration and telemetry aggregation.</p>
+strip in the app shows what each service reports at run time. The Backend owns
+business rules, history (SQLite), speech arbitration and telemetry aggregation.</p>
 
 <h2>Open Edge Platform APIs used</h2>
 <p class="note" style="margin-top:-4px">Every call below goes to a stock Open Edge Platform endpoint; there are no custom model
@@ -319,7 +318,7 @@ const NODES = {
     image: "nginx:1.30.6-alpine", apis: ["HTTPS"]},
   backend: {p: "app", x: 580, y: 430, w: 254, h: 190, icon: "server", t: "Backend",
     s: ["application logic", "• alert rules & incidents", "• history (SQLite)", "• assistant routing", "• speech arbitration", "• pipeline lifecycle"],
-    kind: "Custom service", role: "Owns business rules, history, speech arbitration and telemetry aggregation. Not in the video path; does not crop images or reconfigure running pipelines.",
+    kind: "Custom service", role: "Owns business rules, history, speech arbitration and telemetry aggregation.",
     runs: "CPU · calls the Open Edge Platform APIs on the right", image: "handheld/backend (built locally)",
     apis: ["HTTPS REST + SSE to the browser", "MQTT subscriber", "Client of every Open Edge Platform API shown"]},
   chatqna: {p: "oep", icon: "chat", t: "Chat Q&A Core", tag: "LLM + RAG",
@@ -373,8 +372,7 @@ const SCENARIOS = {
     "Each camera publishes RTSP video to MediaMTX.",
     "DL Streamer Pipeline Server pulls the clean stream, decodes it on Intel hardware, detects objects with YOLO26s on the NPU and tracks them on the CPU.",
     "It draws the boxes and pushes the annotated video back to MediaMTX over WebRTC (WHIP).",
-    "The browser plays it over WebRTC (WHEP) on localhost; loopback-only Coturn relays the media for a browser reaching the device through an SSH tunnel.",
-    "The Backend is not in the video path; it only starts and stops pipelines with POST and DELETE /pipelines."]},
+    "The browser plays it over WebRTC (WHEP) on localhost; loopback-only Coturn relays the media for a browser reaching the device through an SSH tunnel."]},
   alert: {t: "Detection → alert", edges: ["m1", "m2", "f1", "r-alert", "r-tts", "h2", "h1"], steps: [
     "DL Streamer publishes every tracked object on MQTT and saves a cropped evidence image to a shared volume.",
     "The Backend checks the operator's alert rules (object type, camera, area, how long it stays) and records the incident in SQLite.",

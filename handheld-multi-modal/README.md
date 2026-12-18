@@ -68,8 +68,8 @@ Open Edge Platform services use unmodified published container images. Exact ima
 
 [![Architecture diagram](docs/user-guide/_assets/architecture.svg)](docs/user-guide/_assets/architecture.svg)
 
-The Backend is never in the video path. The running application also serves an interactive
-architecture page at `/architecture.html`.
+The running application also serves an interactive architecture page at `/architecture.html`,
+where you can follow the live video, alert, voice, and mission document flows.
 
 ## Prerequisites
 
@@ -101,7 +101,7 @@ make               # list all commands (status, stop, check, tests, ...)
 
 `make up` and `make demo-up` end with the total startup time. Add `TIMING=yes` to also write a
 per-service timing report, `ASSET_ROOT/startup-timings/latest/report.md`. See
-[Startup Timing Reports](docs/user-guide/multi-modal/application-operations.md#startup-timing-reports);
+[Startup Timing Reports](docs/user-guide/multi-modal/lifecycle-and-troubleshooting.md#startup-timing-reports);
 the engine is documented in [`tools/startup-timing`](tools/startup-timing/README.md) and
 Handheld's optional titles and log rules are in [`startup-timing.toml`](startup-timing.toml).
 
@@ -111,7 +111,7 @@ accept without the question.
 
 Open <https://localhost:8443/> on the device and trust `config/tls/server.crt`. For offline
 installs, see
-[Copy to Another Device](docs/user-guide/multi-modal/application-operations.md#copy-to-another-device-offline).
+[Copy to Another Device](docs/user-guide/multi-modal/lifecycle-and-troubleshooting.md#copy-to-another-device-offline).
 
 ## Endpoints
 
@@ -152,8 +152,9 @@ make test-live                  Tests against the running application (after up 
 - [User Guide](docs/user-guide/index.md)
 - [Deploy the Application](docs/user-guide/multi-modal/install-multimodal.md)
 - [Access Application User Interface](docs/user-guide/multi-modal/access-application.md)
-- [Operator Guide](docs/user-guide/multi-modal/operator-guide.md)
-- [Application Operations](docs/user-guide/multi-modal/application-operations.md)
+- [How to Use](docs/user-guide/multi-modal/how-to-use.md)
+- [Lifecycle and Troubleshooting](docs/user-guide/multi-modal/lifecycle-and-troubleshooting.md)
+- [How to Customize](docs/user-guide/multi-modal/how-to-customize.md)
 - [Release Notes](docs/user-guide/release-notes.md)
 
 Demo videos: intel-iot-devkit sample (CC BY 4.0) and the Xiph.org `pedestrian_area` test
