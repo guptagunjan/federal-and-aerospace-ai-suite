@@ -23,6 +23,18 @@ Pair it with a UAV host running the
 [UAV Vision Analytics](../uav-vision-analytics/index.md)
 application.
 
+## Components
+
+The ground station uses these Open Edge Platform (OEP) components.
+
+| Component | Role | API | KPIs |
+| --------- | ---- | --- | ---- |
+| [Metrics Manager](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/metrics-manager/index.html) | Reports the utilization of the ground-station machine | [API](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/metrics-manager/api-reference.html) | CPU, GPU, and NPU utilization charts in the dashboard |
+| [Video Search and Summarization](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/video-search-and-summarization/index.html) | Live Natural Language Search over the camera footage | — | — |
+| [Multimodal Embedding Serving](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/multimodal-embedding-serving/index.html) | Creates the embeddings for search (search overlay) | [API](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/multimodal-embedding-serving/api-reference.html) | — |
+| [Multimodal Data Preparation](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/multimodal-data-preparation/index.html) | Prepares the frames for indexing (search overlay) | — | — |
+| [Vector Retriever](https://docs.openedgeplatform.intel.com/2026.3/edge-ai-libraries/vector-retriever/index.html) | Retrieves matching footage from the vector database (search overlay) | — | — |
+
 ## Documentation
 
 - [Installation on Ubuntu](../infrastructure/uav-ground-station/installation-on-ubuntu.md): install and start the ground station on Ubuntu 24.04
