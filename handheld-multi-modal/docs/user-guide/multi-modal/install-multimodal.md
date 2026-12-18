@@ -122,5 +122,6 @@ make down                           # remove containers; keep models, history, a
 make clean-all CONFIRM=yes          # also delete history, downloaded models, caches, and TLS keys
 ```
 
-See [Application Operations](application-operations.md) for all lifecycle commands, offline
-installation on other devices, and model changes.
+See [Lifecycle and Troubleshooting](lifecycle-and-troubleshooting.md) for all lifecycle commands, offline
+installation on other devices, and troubleshooting. To change models or settings, see
+[How to Customize](how-to-customize.md).

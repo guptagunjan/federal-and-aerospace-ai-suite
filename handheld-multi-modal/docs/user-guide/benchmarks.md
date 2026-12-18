@@ -14,7 +14,7 @@ utilization.
 
 The Handheld Multi-Modal application itself also reports live CPU, memory, GPU, NPU, and power
 telemetry in the **Resources** panel of the operator console. See the
-[Operator Guide](./multi-modal/operator-guide.md#resources).
+[How to Use](./multi-modal/how-to-use.md#resources).
 
 <!--hide_directive
 :::{toctree}

@@ -3,7 +3,19 @@ SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Application Operations
+<!--hide_directive
+```{eval-rst}
+.. meta::
+   :description: Operate the Handheld Multi-Modal application with Make: lifecycle commands, readiness checks, offline copies, troubleshooting, and tests.
+   :keywords: Handheld Multi-Modal, Make, lifecycle commands, readiness check, offline bundle, troubleshooting, tests
+```
+hide_directive-->
+
+# Lifecycle and Troubleshooting
+
+This page shows how to start, stop, check, copy, and troubleshoot the Handheld Multi-Modal
+application, and how to run its tests. To change models, pipelines, or assistant settings, see
+[How to Customize](how-to-customize.md).
 
 Run the commands from the `handheld-multi-modal` directory. The Makefile owns setup and the
 application lifecycle; the Backend starts and stops the DL Streamer pipelines through the
@@ -122,27 +134,6 @@ make demo-up                                   # no Internet access needed
 `IMAGES=no` skips `images.tar` when images are copied separately. History, mission documents,
 alert rules, TLS keys, and detected device settings are not copied; each device creates its own
 on the first start.
-
-## Changing Models and Pipelines
-
-| Change | Edit |
-|---|---|
-| Detector device (CPU, GPU, or NPU) | `DLSPS_CONFIG_VARIANT` (default `npu`) |
-| Chat prompt template | `config/chatqna/config.yaml` |
-| Evidence priority classes | `evidence_priority_classes` in `config/backend/backend.yaml` |
-| Concepts the detector cannot report | `unsupported_concept_terms` in `config/backend/backend.yaml` |
-| Camera location and coverage | Per-camera `description` in `config/backend/backend.yaml` |
-| Mission upload limits | `mission_max_upload_mb`, `mission_max_pdf_pages`, `mission_max_docx_uncompressed_mb` in `config/backend/backend.yaml` |
-
-To swap the detector model:
-
-1. Update the download request in `config/model-download/yolo26s.json`.
-2. Update `config/dlsps/detector-profile.json`: `pipeline_model`, the approved XML/BIN digests
-   in `artifact_sets`, and the ordered `classes`.
-3. Update the model path in each `config/dlsps/*/config.json`.
-4. Record the model source and license in `third-party-components.spdx`.
-5. Restart. The Backend refuses to start if the pipeline model path, IR digests, or exported
-   class metadata disagree with the profile.
 
 ## Troubleshooting
 
