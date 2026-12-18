@@ -18,13 +18,13 @@ captioning models of UAV Vision Analytics.
 
 ## Minimum Requirements
 
-| Component       | Requirement                                                    |
-| --------------- | ---------------------------------------------------------------|
-| Processor       | Intel® Core™ Ultra Processor Series 3                          |
-| Memory          | 32 GB                                                          |
-| Disk Space      | 128 GB                                                         |
+| Component       | Requirement                                                      |
+| --------------- | ---------------------------------------------------------------- |
+| Processor       | Intel® Core™ Ultra Processor Series 3                            |
+| Memory          | 32 GB                                                            |
+| Disk Space      | 128 GB                                                           |
 | GPU/Accelerator | Integrated GPU for the VSS search overlay and utilization charts |
-| NPU             | For the VSS search overlay and utilization charts              |
+| NPU             | For the VSS search overlay and utilization charts                |
 
 ## Software Requirements
 
