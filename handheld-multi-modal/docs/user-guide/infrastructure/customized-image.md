@@ -178,14 +178,14 @@ After the OS is installed, configure connection and/or proxy to access Internet 
 
 ## Package curation and template customization
 
-This section explains how to curate package lists with the `update-install-packages` skill and produce a new Image Composer Tool (ICT) image variant on top of the default template.
+This section explains how to curate package lists with the `image-composer-custom` skill and produce a new Image Composer Tool (ICT) image variant on top of the default template.
 
 Use this flow when you want to build a custom image flavor (for example, debug, media-heavy, or minimal runtime) without editing the baseline files manually each time.
 
 ### End-to-end flow
 
 1. Start from the repository root and define your package delta (add or delete).
-2. Run the `update-install-packages` skill to apply package curation safely.
+2. Run the `image-composer-custom` skill to apply package curation safely.
 3. Validate YAML and backups created by the skill.
 4. Copy the default ICT template into a working template for your variant.
 5. Validate and build the image using ICT.

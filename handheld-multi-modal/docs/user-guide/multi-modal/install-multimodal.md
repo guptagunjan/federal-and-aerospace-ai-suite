@@ -63,25 +63,13 @@ application is ready.
 > them before you start. The first start can take up to 90 minutes to download and convert
 > models.
 
-## Start with Make
+## Custom Deployment Options
 
-The installer places the application in
-`~/.local/open-edge-platform/handheld-multi-modal/handheld-multi-modal`. You can also start
-it directly from that directory:
-
-```bash
-cd ~/.local/open-edge-platform/handheld-multi-modal/handheld-multi-modal
-make demo-up
-```
-
-`make demo-up` downloads the demo videos and waits until both demo cameras produce detections
-and annotated video, printing progress every 30 seconds.
+Alternatively, if you want to change settings (such as device that is used in inference) of application before startup, then use `make` instead of `openedge-cli start`.
 
 > [!NOTE]
 > The first start prompts you to accept third-party licenses from [third-party-components.spdx](https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/blob/main/handheld-multi-modal/third-party-components.spdx)
 > (pass `CONFIRM=yes` to skip) and can take up to 90 minutes to download and convert models.
-
-## Custom Deployment Options
 
 From `~/.local/open-edge-platform/handheld-multi-modal/handheld-multi-modal`, run `make` to
 list all commands, or use:
