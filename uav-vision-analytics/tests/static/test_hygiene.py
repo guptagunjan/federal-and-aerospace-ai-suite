@@ -90,3 +90,11 @@ def test_sources_carry_an_spdx_license_header():
                 if "SPDX-License-Identifier" not in head:
                     missing.append(str(path.relative_to(repo.ROOT)))
     assert not missing, "no SPDX-License-Identifier in the first lines of:\n  " + "\n  ".join(missing)
+
+
+def test_model_export_requirements_pin_what_breaks_a_fresh_install():
+    """A fresh virtualenv resolves the newest packages: ultralytics 8.4.115+ exports a graph NPU/GPU cannot load, and torch 2.16
+    has no torch.jit.trace (found by the e2e run on a clean machine: `make model` failed)."""
+    text = (repo.VA / "resources/requirements.txt").read_text(encoding="utf-8")
+    assert re.search(r"^ultralytics==\d+\.\d+\.\d+", text, re.M), "ultralytics must stay pinned"
+    assert re.search(r"^torch[^\n#]*<\s*2\.16", text, re.M), "torch needs an upper bound below 2.16"

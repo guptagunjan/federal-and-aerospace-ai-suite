@@ -139,3 +139,16 @@ FOREIGN_GUIDES = ("docs/user-guide/infrastructure/", "benchmarking/run-edge-benc
 
 def is_foreign(path) -> bool:
     return any(part in str(path) for part in FOREIGN_GUIDES)
+
+
+# Created by the user or by a build/run, so a guide or skill may name them before they exist.
+GENERATED = ("resources/models", "resources/ov_models", "resources/venv", "resources/videos/", "configs/nginx/ssl",
+             "benchmark/results", "benchmarks/results", ".cache", "configs/certs", "configs/devices", "reports/", ".venv")
+# A placeholder anywhere in the token, or a file name that is the user's own (my-cameras.yaml). The hint is matched against
+# the file name only: matching the whole path skipped every guide under how-to-customize/.
+PLACEHOLDER = re.compile(r"(<|\*|\{|\$|\.\.\.)")
+USER_FILE_HINT = re.compile(r"^(my[-_]|your|custom|example|new[-_]|sample[-_]?config)", re.I)
+
+
+def is_user_or_generated(token: str) -> bool:
+    return bool(PLACEHOLDER.search(token) or USER_FILE_HINT.search(token.rsplit("/", 1)[-1]) or any(g in token for g in GENERATED))

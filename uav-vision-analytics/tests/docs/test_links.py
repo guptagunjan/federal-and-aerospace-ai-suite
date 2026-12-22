@@ -11,6 +11,9 @@ from lib import docs, repo
 
 DOCS = docs.md_files(repo.VA, repo.GS)
 IDS = [docs.relative(p) for p in DOCS]
+# Guides of other products are left out here, not skipped at run time.
+GUIDES = [p for p in DOCS if not docs.is_foreign(p)]
+GUIDE_IDS = [docs.relative(p) for p in GUIDES]
 EXTERNAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.I)
 
 
@@ -21,10 +24,8 @@ def _resolve(source: Path, target: str):
     return (source.parent / path).resolve()
 
 
-@pytest.mark.parametrize("md", DOCS, ids=IDS)
+@pytest.mark.parametrize("md", GUIDES, ids=GUIDE_IDS)
 def test_relative_links_and_anchors_resolve(md):
-    if docs.is_foreign(md):
-        pytest.skip("guide for another product")
     text = md.read_text(encoding="utf-8")
     broken = []
     for line, target in docs.links(text):

@@ -95,13 +95,28 @@ def test_skill_reference_code_blocks_parse(md):
     assert not bad, "\n".join(bad)
 
 
-def test_skill_examples_do_not_use_localhost_for_the_published_rest_endpoint():
-    """nginx binds HOST_IP, so https://localhost is refused once `make init` wrote a LAN address (P10)."""
+LOOPBACK_URL = re.compile(r"(?:https?|rtsp)://(?:localhost|127\.0\.0\.1)(?::(\d+))?(?=[/\"'`)\s]|$)")
+# Inside the pipeline-server container the REST server really is at localhost:8081 (the manager and overlay scripts run there).
+IN_CONTAINER_PORT = "8081"
+
+
+def test_skill_examples_do_not_use_localhost_for_the_published_endpoints():
+    """nginx and the RTSP/MQTT passthrough bind HOST_IP, so https://localhost and rtsp://localhost:8555 are refused once
+    `make init` wrote a LAN address (P10). Use the host's address."""
     bad = []
     for md in docs.md_files(repo.VA, repo.GS):
         if "/skills/" not in str(md) and "/.github/" not in str(md):
             continue
         for number, line in enumerate(md.read_text(encoding="utf-8").splitlines(), 1):
-            if re.search(r"https://(localhost|127\.0\.0\.1)(/|\"|'|`|\)|$)", line):
-                bad.append(f"{docs.relative(md)}:{number}: {line.strip()[:90]}")
+            for match in LOOPBACK_URL.finditer(line):
+                if match.group(1) != IN_CONTAINER_PORT:
+                    bad.append(f"{docs.relative(md)}:{number}: {line.strip()[:90]}")
     assert not bad, "\n".join(bad)
+
+
+def test_the_loopback_check_sees_the_forms_that_slipped_through():
+    for line in ("curl https://localhost/pipelines", "ffplay rtsp://localhost:8555/uav-front", "DLSPS_REST_URL=https://localhost pytest",
+                 'REST_BASE = "https://127.0.0.1"'):
+        assert LOOPBACK_URL.search(line), line
+    assert LOOPBACK_URL.search("PIPELINE_SERVER_URL = \"http://localhost:8081\"").group(1) == IN_CONTAINER_PORT
+    assert not LOOPBACK_URL.search("https://<HOST_IP>/pipelines")

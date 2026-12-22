@@ -11,6 +11,9 @@ from lib import docs, repo
 
 DOCS = docs.md_files(repo.VA, repo.GS)
 IDS = [docs.relative(p) for p in DOCS]
+# Guides of other products are left out here, not skipped at run time.
+GUIDES = [p for p in DOCS if not docs.is_foreign(p)]
+GUIDE_IDS = [docs.relative(p) for p in GUIDES]
 NAMES = {"va": "uav-vision-analytics", "gs": "uav-ground-station"}
 SHELL_LANGS = {"bash", "sh", "shell", "console", "zsh", ""}
 # Guides about other products (the Edge AI packages) run their own Makefiles.
@@ -77,10 +80,8 @@ def _mentions(text, key):
     return NAMES[key] in text
 
 
-@pytest.mark.parametrize("md", DOCS, ids=IDS)
+@pytest.mark.parametrize("md", GUIDES, ids=GUIDE_IDS)
 def test_make_targets_in_the_guide_exist(md):
-    if any(part in str(md) for part in FOREIGN_GUIDES):
-        pytest.skip("guide for another product")
     own = _own_component(md)
     text = md.read_text(encoding="utf-8")
     known_here = _ROOT_TARGETS[own] | _nearest_makefile_targets(md)
@@ -113,11 +114,9 @@ def test_make_targets_in_the_guide_exist(md):
     assert not bad, "\n".join(bad)
 
 
-@pytest.mark.parametrize("md", DOCS, ids=IDS)
+@pytest.mark.parametrize("md", GUIDES, ids=GUIDE_IDS)
 def test_make_in_running_text_names_a_real_target(md):
     """Inline `make x` outside code blocks (tables, sentences)."""
-    if any(part in str(md) for part in FOREIGN_GUIDES):
-        pytest.skip("guide for another product")
     everywhere = set().union(*_ROOT_TARGETS.values()) | _nearest_makefile_targets(md)
     bad = []
     for number, line in enumerate(md.read_text(encoding="utf-8").splitlines(), 1):

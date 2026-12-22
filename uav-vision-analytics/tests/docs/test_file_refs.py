@@ -11,16 +11,16 @@ from lib import docs, repo
 
 DOCS = docs.md_files(repo.VA, repo.GS)
 IDS = [docs.relative(p) for p in DOCS]
+# Guides of other products are left out here, not skipped at run time.
+GUIDES = [p for p in DOCS if not docs.is_foreign(p)]
+GUIDE_IDS = [docs.relative(p) for p in GUIDES]
 ROOT_DIRS = ("configs/", "scripts/", "gvapython/", "benchmark/", "benchmarks/", "backend/", "infra/", "sample-apps/",
              "mcp-server/", "skills/", "docs/", "resources/", "docker-compose", "uav-vision-analytics/", "uav-ground-station/")
-# Created by the user or by a build/run, so a guide may name them before they exist.
-GENERATED = ("resources/models", "resources/ov_models", "resources/venv", "resources/videos/", "configs/nginx/ssl",
-             "benchmark/results", "benchmarks/results", ".cache", "configs/certs", "configs/devices", "reports/", ".venv")
-USER_FILE_HINT = re.compile(r"(my[-_]|your|custom|example|new[-_]|sample[-_]?config|<|\*|\{|\$|\.\.\.)", re.I)
 FOREIGN_GUIDES = docs.FOREIGN_GUIDES
 # Prompts and instructions for coding agents describe the apps an agent generates, not the shipped one.
 AGENT_FILES = ("/.github/", "/.claude/", "/skills/", "CLAUDE.md")
 # A block introduced as a future or optional feature may name variables that do not exist yet.
+SHIPPED_GUIDES = [p for p in GUIDES if not any(part in str(p) for part in AGENT_FILES)]
 PROPOSED = re.compile(r"future|coming soon|if using|planned|proposed|not implemented", re.I)
 TOKEN = re.compile(r"(?<![\w/.~$-])((?:\./)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.(?:py|sh|yaml|yml|json|conf|md|post|txt|avi|html|js|css)"
                    r"|docker-compose[A-Za-z0-9_.-]*\.ya?ml)(?![\w/-])")
@@ -54,15 +54,13 @@ def _tokens(md):
     return found
 
 
-@pytest.mark.parametrize("md", DOCS, ids=IDS)
+@pytest.mark.parametrize("md", GUIDES, ids=GUIDE_IDS)
 def test_files_named_in_the_guide_exist(md):
-    if any(part in str(md) for part in FOREIGN_GUIDES):
-        pytest.skip("guide for another product")
     missing = []
     for number, token, line in _tokens(md):
         if not token.removeprefix("./").startswith(ROOT_DIRS):
             continue
-        if USER_FILE_HINT.search(token) or any(g in token for g in GENERATED):
+        if docs.is_user_or_generated(token):
             continue
         if re.search(r"\b(cp|touch|mv|tee|>|>>)\s", line) and not re.search(r"\b(cat|less|nano|vi|vim|cd|source|\./)", line):
             continue                                                # the guide creates this file
@@ -118,10 +116,8 @@ def _assigned_variables(md):
     return found
 
 
-@pytest.mark.parametrize("md", DOCS, ids=IDS)
+@pytest.mark.parametrize("md", SHIPPED_GUIDES, ids=[docs.relative(p) for p in SHIPPED_GUIDES])
 def test_environment_variables_named_in_the_guide_are_read_by_the_code(md):
-    if any(part in str(md) for part in FOREIGN_GUIDES + AGENT_FILES):
-        pytest.skip("not a guide for the shipped application")
     known = _known_variables() | GENERIC_ENV
     unknown = [f"line {n}: {v}" for n, v in _assigned_variables(md) if v not in known]
     assert not unknown, "set or tabulated in the guide, read by no compose file, script or backend:\n  " + "\n  ".join(unknown)
