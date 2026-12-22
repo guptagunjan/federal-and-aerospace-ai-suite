@@ -13,9 +13,8 @@ import zipfile
 from pathlib import Path
 
 import pytest
-import requests
 
-from lib import repo
+from lib import docs, repo
 
 pytestmark = [pytest.mark.package]
 
@@ -86,21 +85,67 @@ def test_the_published_name_is_what_the_makefile_builds(built_zip):
     assert built_zip.name == EXPECTED_URL.rsplit("/", 1)[1]
 
 
+def _curl_first_bytes(url, count=4):
+    """(HTTP status, first bytes) of a GET with a byte range. curl, like the guides, so the proxy and CA settings of the
+    reader's machine apply; GET, not HEAD: GitHub redirects to a signed storage URL that only accepts GET."""
+    _need("curl")
+    out = subprocess.run(["curl", "-sL", "-r", f"0-{count - 1}", "-o", "-", "-w", "\n%{http_code}", "--retry", "2", "-m", "90", url],
+                         capture_output=True, timeout=300)
+    body, _, status = out.stdout.rpartition(b"\n")
+    return int(status or 0), body
+
+
 @pytest.mark.needs_network
 def test_the_download_url_is_reachable():
-    # GET, not HEAD: GitHub redirects to a signed storage URL that only accepts GET. Only the headers are read.
-    with requests.get(EXPECTED_URL, allow_redirects=True, stream=True, timeout=60) as r:
-        assert r.status_code == 200, f"{EXPECTED_URL} -> HTTP {r.status_code}"
-        assert int(r.headers.get("content-length", "0")) > 1_000_000, "the published package is empty or truncated"
-        first = next(r.iter_content(4), b"")
+    status, first = _curl_first_bytes(EXPECTED_URL)
+    assert status in (200, 206), f"{EXPECTED_URL} -> HTTP {status}"
     assert first[:2] == b"PK", "the download is not a ZIP file"
 
 
 @pytest.mark.needs_network
 def test_a_wrong_release_name_is_not_found():
     """Negative: the check above is real, not a URL that answers 200 for anything."""
-    with requests.get(EXPECTED_URL.replace("fedaero-latest", "no-such-release-tag"), allow_redirects=True, stream=True, timeout=60) as r:
-        assert r.status_code == 404
+    status, _ = _curl_first_bytes(EXPECTED_URL.replace("fedaero-latest", "no-such-release-tag"))
+    assert status == 404
+
+
+GUIDES_WITH_DOWNLOAD = ("uav-vision-analytics/docs/user-guide/uav-vision-analytics/deploy/deploy-standalone.md",
+                        "uav-vision-analytics/docs/user-guide/uav-ground-station/get-started.md")
+
+
+def _documented_install_commands(guide):
+    """The shell lines of the guide's 'Download the ZIP' block, exactly as a reader copies them."""
+    text = (ROOT / guide).read_text(encoding="utf-8")
+    for fence in docs.fences(text):
+        commands = docs.commands(fence.body)
+        if any(c.startswith("curl -OjL") for c in commands):
+            return commands
+    return []
+
+
+@pytest.mark.parametrize("guide", GUIDES_WITH_DOWNLOAD)
+def test_each_guide_documents_the_download_and_the_unzip(guide):
+    commands = _documented_install_commands(guide)
+    assert commands[0] == f"curl -OjL {EXPECTED_URL}", commands
+    assert f"unzip {ZIP_NAME}" in "\n".join(f.body for f in docs.fences((ROOT / guide).read_text(encoding="utf-8")))
+
+
+@pytest.mark.needs_network
+@pytest.mark.parametrize("guide", GUIDES_WITH_DOWNLOAD)
+def test_the_documented_download_and_unzip_give_both_application_folders(guide, tmp_path):
+    """Corner: runs the commands of the guide as written (curl -OjL, unzip) in an empty folder, with the network the reader has."""
+    _need("curl"), _need("unzip")
+    command = _documented_install_commands(guide)[0]
+    for attempt in range(3):                       # the release asset is served from a signed storage URL; one retry is normal
+        done = subprocess.run(command, shell=True, cwd=tmp_path, capture_output=True, text=True, timeout=600)
+        if done.returncode == 0 and (tmp_path / ZIP_NAME).is_file():
+            break
+    assert done.returncode == 0, f"{command}: {done.stderr[-500:]}"
+    assert (tmp_path / ZIP_NAME).stat().st_size > 1_000_000, "the downloaded file is too small to be the package"
+    out = subprocess.run(["unzip", "-q", ZIP_NAME], cwd=tmp_path, capture_output=True, text=True, timeout=300)
+    assert out.returncode == 0, out.stderr
+    for app in APPS:
+        assert (tmp_path / app / "Makefile").is_file(), f"{app}/ is not in the downloaded package"
 
 
 # --- what the package holds --------------------------------------------------------------------------------------

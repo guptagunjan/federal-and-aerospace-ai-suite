@@ -48,13 +48,25 @@ def test_the_script_can_run_against_an_unzipped_package():
 
 def test_the_ci_knobs_are_documented_and_used():
     head = TEXT.split("set -e", 1)[0]
-    for knob in ("E2E_SKIP_CAMERA_MANAGER", "E2E_DASHBOARD_STREAM"):
+    for knob in ("E2E_APP_ROOT", "E2E_DASHBOARD_STREAM", "E2E_PYTHON"):
         assert knob in head and TEXT.count(knob) >= 2, f"{knob} must be documented in the header and used"
 
 
 def test_the_dashboard_stream_check_fails_the_run_in_require_mode():
     assert 'if [ "${DASH_MODE}" = "require" ]; then log_fail' in TEXT
-    assert "/api/relay-status" in TEXT and "/whep" in TEXT
+    assert "dashboard_stream_check.py" in TEXT and (SCRIPT.parent / "dashboard_stream_check.py").is_file()
+
+
+def test_the_browser_check_uses_what_the_dashboard_really_has():
+    """The helper drives the page by id and class: a front-end rename must fail here, not in a pull request's e2e job."""
+    helper = (SCRIPT.parent / "dashboard_stream_check.py").read_text(encoding="utf-8")
+    static = repo.GS / "backend" / "static"
+    html, app = (static / "index.html").read_text(encoding="utf-8"), (static / "js" / "app.js").read_text(encoding="utf-8")
+    for element_id in ("connect-host-input", "connect-submit-btn"):
+        assert f"#{element_id}" in helper and f'id="{element_id}"' in html, element_id
+    assert "iframe.device-video-webrtc" in helper and "device-video-webrtc" in app
+    assert "mediamtx" in app and "/api/relay-path" in app, "the dashboard no longer plays the stream through the mediamtx relay"
+
 
 
 def test_the_script_does_not_use_the_sdk():

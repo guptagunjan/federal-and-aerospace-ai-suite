@@ -124,17 +124,28 @@ jobs:
           unzip -q "$RUNNER_TEMP/dist/uav-mission-apps.zip"
           test -d uav-vision-analytics && test -d uav-ground-station
 
+      - name: Install ffmpeg (stream probe) and a browser (dashboard check)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          python3 -m venv "$RUNNER_TEMP/e2e-venv"
+          "$RUNNER_TEMP/e2e-venv/bin/pip" install --quiet -r uav-vision-analytics/tests/requirements-e2e.txt
+          "$RUNNER_TEMP/e2e-venv/bin/playwright" install --with-deps chromium
+
       - name: Run the end-to-end validation against the unzipped package
         env:
           E2E_APP_ROOT: ${{ runner.temp }}/user-home
           E2E_RESULT_FILE: ${{ runner.temp }}/e2e-results.tsv
+          E2E_PYTHON: ${{ runner.temp }}/e2e-venv/bin/python
+          E2E_ARTIFACT_DIR: ${{ runner.temp }}/e2e-logs
           # CPU only: a hosted runner has no GPU, NPU or camera.
           DET_DEVICE_CHOICE: cpu
           CAPTIONING_CHOICE: "off"
           GROUND_STATION_CHOICE: basic
-          E2E_SKIP_CAMERA_MANAGER: "1"
           E2E_DASHBOARD_STREAM: require
-        run: bash uav-vision-analytics/tests/e2e/validate_e2e_uav_app.sh
+        run: |
+          mkdir -p "$E2E_ARTIFACT_DIR"
+          bash uav-vision-analytics/tests/e2e/validate_e2e_uav_app.sh
 
       - name: Collect container logs on failure
         if: failure()

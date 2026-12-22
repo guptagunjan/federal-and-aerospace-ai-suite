@@ -78,7 +78,11 @@ Customization tests are extra on purpose: they take longer, start pipelines and 
 
 ### skills
 
-- Front matter, referenced files, evals, example prompts; no `localhost` for the published endpoint.
+- Front matter, referenced files, evals, example prompts; no `localhost` / `127.0.0.1` in `https://`, `http://` or `rtsp://`
+  examples for a published endpoint (use the host address; the in-container `:8081` is the only exception).
+- Paths (`skills/test_skill_paths.py`): every file a skill names exists, written from the repository root as an agent follows it
+  (`uav-vision-analytics/docs/user-guide/uav-vision-analytics/...`, never `docs/user-guide/...`), `#anchors` match a heading, `../`,
+  `references/`, `scripts/` and `configs/` paths resolve. A negative test keeps the old wrong shapes detected.
 - Rules in a skill equal the code: camera id, prompt, model path and video patterns, the VLM never on the NPU, one
   source per camera, MinIO length rules, VSS score ranges, `0` disables a filter, device lists.
 - Evals check against the compose file, pipelines, manager and overlay (services, published ports, instance-id
@@ -130,14 +134,26 @@ Customization tests are extra on purpose: they take longer, start pipelines and 
 - Device matrix on the stack (hardware skips), overlay on and off, caption length and prompt (heavy).
 - Benchmark script: help, every option of the guide exists, bad values refused.
 
+### package (ZIP the guides tell a user to install)
+
+`package/test_zip_package.py`: the release URL is the one in every guide and answers (curl, byte range, `PK` header; a wrong tag gives
+404); the guide's own `curl -OjL` and `unzip` commands, run as written in an empty folder, give `uav-vision-analytics/` and
+`uav-ground-station/`; the ZIP built by `make uav-mission-apps` holds both applications and their guides, and no `tests/`, `.env`,
+TLS keys, venv, models, caches or `.git`; every tracked file is in it; rebuilding replaces it; unzipped into a path with spaces,
+`make -n` resolves the documented targets and `make init` writes `.env` (HOST_IP / VIZ_HOST_IP) and keeps a user's edits.
+
 ### e2e
 
-`e2e/validate_e2e_uav_app.sh` is the skills-validation script: models, stack up, nginx to DLSPS, registered
-pipelines, camera file check, one pipeline through REST + RTSP + MQTT, the pipeline manager, ground station (and
-VSS) up, relay path, camera discovery, clean teardown. It writes each PASS/WARN/FAIL line to `E2E_RESULT_FILE`;
+`e2e/validate_e2e_uav_app.sh` is the skills-validation script and the CI journey: models (`make model` on a fresh virtualenv), stack
+up, nginx to DLSPS, registered pipelines, camera file check (the shipped file, or one CPU camera when captioning is off), one
+pipeline through REST + RTSP + MQTT, the pipeline manager, ground station (and VSS) up, relay path, **a real browser
+(`e2e/dashboard_stream_check.py`, Playwright) that connects the UAV on the dashboard and waits for the camera's `<video>` to have a
+size and a running clock**, camera discovery, clean teardown. It writes each PASS/WARN/FAIL line to `E2E_RESULT_FILE`;
 `e2e/test_e2e_validation.py` runs it once and gives one report row per check, a failed run lists the last log lines.
-It edits only the ground station `.env` (`VIZ_COMPANION_HOST`, and with VSS the device variables, as the guide does) and runs the applications' own make targets. Choices
-come from `DET_DEVICE_CHOICE`, `CAPTIONING_CHOICE`, `GROUND_STATION_CHOICE`, `GS_VSS_DEVICE_CHOICE`, `E2E_KEEP_STACK`.
+`E2E_APP_ROOT` points it at an unzipped package, which is what CI does. It edits only the ground station `.env`
+(`VIZ_COMPANION_HOST`, and with VSS the device variables, as the guide does) and runs the applications' own make targets. Choices
+come from `DET_DEVICE_CHOICE`, `CAPTIONING_CHOICE`, `GROUND_STATION_CHOICE`, `GS_VSS_DEVICE_CHOICE`, `E2E_KEEP_STACK`,
+`E2E_DASHBOARD_STREAM`, `E2E_PYTHON`.
 
 ## Report
 
@@ -145,20 +161,22 @@ Each run writes `report.html`, `report.md`, `report.json` and `junit.xml` (see [
 status (passed, failed, error, skipped with the reason), tier, duration, markers, first line of the test's
 docstring and the failure text; per tier a summary; the environment (tree, commit, command, GPU/NPU/Docker, image).
 
-## Findings (tests that are red on main)
+## Findings
+
+Found by the suite and fixed in this branch (each has a test): the pipeline schema patterns accepted `..` in a model path; `GET
+/api/summary.pdf` put an unvalidated `host` into the file name; `uav_camera_npu*` pipelines were started without an NPU; four
+files lacked the SPDX header; skills named guide paths that do not exist from the repository root, `/tmp` metadata paths (rejected by
+DLSPS), and `localhost` for endpoints published on the host address; `scripts/mavlink_listener.py` was in no guide; the guide-path test
+skipped every path containing "custom" (so `how-to-customize/` paths were never checked); **`make model` failed on a fresh machine**
+(torch 2.16 has no `torch.jit.trace`; found by the e2e run on a clean unzip, now pinned).
+
+Known red or expected to fail, not fixed here (the customize and live rows are not part of the PR run and were not re-run for this change):
 
 | Test | Finding |
 | --- | --- |
-| `static/test_compose.py::test_build_contexts_stay_inside_the_application_folder`, `skills/test_skill_rules.py::test_mavlink_router_builds_from_inside_the_application_folder` | `docker-compose-pymavlink.yml` builds `mavlink-router` from `../uav-mission-compute-sdk/...`. Removing the SDK folder breaks `make pymav-up`. |
-| `static/test_pipeline_contract.py::test_model_path_patterns_do_not_let_a_request_climb_out_of_the_models_folder`, `customize/test_cust_live.py::test_a_detection_model_path_outside_the_models_folder_is_refused[..]` | The pipeline schema pattern `[A-Za-z0-9_./-]+\.xml` accepts `models/../../../etc/x.xml`; DLSPS starts the pipeline. The camera file refuses `..`, REST callers do not go through it. |
-| `customize/test_cust_live.py::test_documented_rule_a_request_that_does_not_match_a_pattern_is_rejected_with_400` and the parameter tests in `live/` | modify-pipelines guide says a pattern violation is rejected with `400`; DLSPS rc3 answers `500 Unexpected error` (nothing starts). |
-| `unit/gs/test_gs_summary.py::test_the_host_in_the_pdf_file_name_is_validated_like_everywhere_else`, `live/test_live_gs.py::test_a_host_that_is_not_a_hostname_or_address_is_rejected[/api/summary.pdf-*]` | `GET /api/summary.pdf` takes any `host` and puts it into the download file name; every other route validates it with `HOST_PATTERN`. |
-| `unit/va/test_pipeline_manager.py::test_live_camera_npu_pipelines_are_skipped_without_an_npu_as_well` | Video NPU pipelines are skipped without an NPU, `uav_camera_npu` is started anyway. |
-| `live/test_live_va_manager.py::test_a_second_start_now_does_not_break_the_running_streams` (disruptive) | A second pipeline manager (for example `make start-rtsp` twice) POSTs the same stream paths: DLSPS aborts the running pipelines and the new ones. On the GPU host this reloaded all cameras and once ended in `CL_OUT_OF_RESOURCES` and a restart of the pipeline server. |
+| `static/test_compose.py::test_build_contexts_stay_inside_the_application_folder`, `skills/test_skill_rules.py::test_mavlink_router_builds_from_inside_the_application_folder` (`xfail`, strict) | `docker-compose-pymavlink.yml` builds `mavlink-router` from `../uav-mission-compute-sdk/...`. Removing the SDK folder breaks `make pymav-up`. The tests start failing loudly when the dependency is removed. |
 | `customize/test_cust_scripts.py::test_the_benchmark_without_a_reachable_server_says_so` | `calc_stream_density.sh --list-pipelines` with an unreachable server exits 0 and prints nothing. |
-| `static/test_hygiene.py::test_sources_carry_an_spdx_license_header` | four files lack the SPDX header. |
-| `static/test_pipeline_contract.py::test_no_start_request_in_the_repository_sends_a_metadata_path_outside_resources`, `docs/test_file_refs.py::test_files_named_in_the_guide_exist[*SKILL.md]`, `skills/test_skill_files.py` | skills and their references name `/tmp` metadata paths (rejected by rc3), guide paths that do not exist (`how-to-guides/troubleshooting.md`, `view-detection-logs.md`, `vss-live-search.md`), `references/CAMERAS.md`, and `https://localhost` for an endpoint published on the host address. |
-| `docs/test_file_refs.py::test_environment_variables_named_in_the_guide_are_read_by_the_code`, `::test_every_shipped_script_is_mentioned_in_a_guide` | troubleshooting names `MODEL_DOWNLOAD_EPHEMERAL_SCRIPT_URL`, which nothing reads; `scripts/mavlink_listener.py` is in no guide. |
+| `live/test_live_va_manager.py::test_a_second_start_now_does_not_break_the_running_streams` (disruptive) | A second pipeline manager POSTs the same stream paths and the pipeline server aborts the running pipelines. |
 
 Not tested because not possible on every machine: real camera input (`needs_camera`), NPU/GPU on hosts without them,
-Gemma and other model downloads (`heavy`), the e2e script on this host (it starts and stops both stacks).
+Gemma and other model downloads (`heavy`), the e2e script in the PR run on a GPU/NPU host (CI runs it CPU-only on a hosted runner).

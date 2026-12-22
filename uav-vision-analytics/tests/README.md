@@ -53,13 +53,13 @@ then Docker's port map. A different checkout than this one is tested with `UAV_S
 | Job | Runs |
 | --- | --- |
 | `pr-suite` | `make test-pr` (stable, offline tests plus the ZIP package tests) |
-| `e2e` | builds the ZIP, unzips it, then `e2e/validate_e2e_uav_app.sh` against the unzipped tree: `make init`, build, deploy, run a pipeline, and check that the stream is ready on the ground-station dashboard (`E2E_DASHBOARD_STREAM=require`) |
+| `e2e` | builds the ZIP, unzips it, then `e2e/validate_e2e_uav_app.sh` against the unzipped tree: `make init`, build, deploy, run a pipeline, and check, in a real browser (Playwright), that the camera plays on the ground-station dashboard (`E2E_DASHBOARD_STREAM=require`) |
 | `gate` | always runs; fails unless the two jobs above passed (passes when no UAV file changed) |
 
 Mark **`UAV tests / gate`** as a required status check for `main` (Settings > Branches). Do not require
 `pr-suite` or `e2e` directly: they are skipped when a PR touches no UAV file, and a skipped required check blocks the merge.
 
-Script knobs for CI: `E2E_APP_ROOT` (tree to test, e.g. the unzipped ZIP), `E2E_SKIP_CAMERA_MANAGER=1`,
+Script knobs for CI: `E2E_APP_ROOT` (tree to test, e.g. the unzipped ZIP), `E2E_PYTHON` (a Python with Playwright, see requirements-e2e.txt),
 `E2E_DASHBOARD_STREAM=require|try|skip`, `DET_DEVICE_CHOICE`, `CAPTIONING_CHOICE`, `GROUND_STATION_CHOICE`.
 
 ## Report

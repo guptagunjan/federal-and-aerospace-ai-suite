@@ -26,9 +26,10 @@
 #   GROUND_STATION_CHOICE=no|basic|vss  GS_VSS_DEVICE_CHOICE=auto|cpu|gpu|npu
 #   E2E_KEEP_STACK=1 leaves the stacks running at the end (default: tear down)
 #   E2E_APP_ROOT=<dir> run against another tree (an unzipped uav-mission-apps.zip)
-#   E2E_SKIP_CAMERA_MANAGER=1 skips stage 4b (the sample camera file targets NPU/GPU, absent on CI runners)
-#   E2E_DASHBOARD_STREAM=require|try|skip  stage 5: prove the dashboard relay carries a live stream
+#   E2E_DASHBOARD_STREAM=require|try|skip  stage 5: a real browser (Playwright) must see the camera playing on the dashboard
 #       (default try = WARN when it does not, require = FAIL, as CI uses; skip = not checked)
+#   E2E_PYTHON=<python> a Python with Playwright for the dashboard check (default python3; see requirements-e2e.txt)
+#   E2E_ARTIFACT_DIR=<dir> where the dashboard screenshot goes (default /tmp)
 #   E2E_RESULT_FILE=<path> writes one "STATUS<TAB>message" line per check, for the test runner
 #
 # Every check prints [PASS], [WARN] or [FAIL]. A [FAIL] stops the run with exit code 1.
@@ -39,6 +40,7 @@ set -o pipefail
 
 # Three folders up: tests/e2e -> tests -> uav-vision-analytics -> repository root
 # E2E_APP_ROOT points the run at another tree, e.g. an unzipped uav-mission-apps.zip (it has no tests/ folder).
+E2E_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUITE_ROOT="${E2E_APP_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 UVA_DIR="${SUITE_ROOT}/uav-vision-analytics"
 UGS_DIR="${SUITE_ROOT}/uav-ground-station"
@@ -92,6 +94,7 @@ cleanup() {
     if [ -n "${INSTANCE_ID}" ] && [ -n "${BASE_URL:-}" ]; then
         curl -k -s --noproxy "*" -X DELETE "${BASE_URL}/pipelines/${INSTANCE_ID}" >/dev/null 2>&1 || true
     fi
+    rm -f "${UVA_DIR}/configs/e2e-cameras-cpu.yaml"
     [ "${MANAGER_STARTED}" = "1" ] && { docker exec "${DLSPS_CONTAINER}" pkill -f "pipeline_manager.py" >/dev/null 2>&1 || true; }
     if [ "${E2E_KEEP_STACK:-0}" != "1" ]; then
         if [ "${GS_VSS_UP}" = "1" ]; then ( cd "${UGS_DIR}" && make down-vss >/dev/null 2>&1 ) || true
@@ -112,7 +115,7 @@ log_pass "Docker daemon is accessible."
 cd "${UVA_DIR}"
 if [ ! -f .env ]; then
     log_warn ".env not found; running 'make init' to create it and detect devices."
-    make init
+    make init </dev/null
 fi
 log_pass ".env present."
 
@@ -195,7 +198,24 @@ echo "${REGISTERED}" | grep -q "uav_object_detection_${DET_DEVICE}" \
 echo "== STAGE 4: one pipeline through the REST API, RTSP and MQTT"
 # ==============================================================================
 CAMERAS_LABEL="configs/cameras-pymavlink.yaml"
-make check-cameras || log_fail "${CAMERAS_LABEL} failed validation."
+CAMERAS_ARG=""
+if [ -z "$CAP_DEVICE" ]; then
+    # Without the VLM model (captioning off, e.g. CI) the shipped file cannot validate: it captions on the GPU. Use one
+    # CPU camera, which exercises the same camera file, check and manager code.
+    E2E_CAMERAS_FILE="${UVA_DIR}/configs/e2e-cameras-cpu.yaml"
+    cat > "${E2E_CAMERAS_FILE}" <<'YAML'
+version: 1
+cameras:
+  - id: front_camera
+    video: uav_sample_front.avi
+    detection: {device: cpu, model: yolo11s/yolo11s_openvino_model/yolo11s.xml}
+    captioning: {enabled: false}
+YAML
+    CAMERAS_LABEL="configs/e2e-cameras-cpu.yaml"
+    CAMERAS_ARG="/home/pipeline-server/configs/e2e-cameras-cpu.yaml"
+    log_info "Captioning is off: checking ${CAMERAS_LABEL} (one CPU camera) instead of the shipped file."
+fi
+make check-cameras ${CAMERAS_ARG:+CAMERAS=${CAMERAS_ARG}} || log_fail "${CAMERAS_LABEL} failed validation."
 log_pass "Camera configuration is valid."
 
 if [ -n "$CAP_DEVICE" ]; then TARGET_PIPELINE="uav_object_detection_${DET_DEVICE}_${CAP_DEVICE}"
@@ -253,19 +273,15 @@ sleep 2
 # ==============================================================================
 echo "== STAGE 4b: pipeline manager against ${CAMERAS_LABEL}"
 # ==============================================================================
-if [ "${E2E_SKIP_CAMERA_MANAGER:-0}" = "1" ]; then
-    log_info "Pipeline manager skipped (E2E_SKIP_CAMERA_MANAGER=1)."
+docker exec -d -e HOST_IP="${HOST_IP}" "${DLSPS_CONTAINER}" python3 /home/pipeline-server/scripts/pipeline_manager.py --start-now ${CAMERAS_ARG:+--config ${CAMERAS_ARG}}
+MANAGER_STARTED=1
+sleep 15
+CAMERAS_STATUS="$(make cameras-status ${CAMERAS_ARG:+CAMERAS=${CAMERAS_ARG}})"
+echo "${CAMERAS_STATUS}"
+if echo "${CAMERAS_STATUS}" | grep -q "not running"; then
+    log_warn "At least one enabled camera is not running yet; it may still be starting."
 else
-    docker exec -d "${DLSPS_CONTAINER}" python3 /home/pipeline-server/scripts/pipeline_manager.py --start-now
-    MANAGER_STARTED=1
-    sleep 15
-    CAMERAS_STATUS="$(make cameras-status)"
-    echo "${CAMERAS_STATUS}"
-    if echo "${CAMERAS_STATUS}" | grep -q "not running"; then
-        log_warn "At least one enabled camera is not running yet; it may still be starting."
-    else
-        log_pass "Every enabled camera in ${CAMERAS_LABEL} is RUNNING via the pipeline manager."
-    fi
+    log_pass "Every enabled camera in ${CAMERAS_LABEL} is RUNNING via the pipeline manager."
 fi
 
 # ==============================================================================
@@ -277,7 +293,7 @@ elif [ ! -d "${UGS_DIR}" ]; then
     log_warn "uav-ground-station not found at ${UGS_DIR}; skipped."
 else
     cd "${UGS_DIR}"
-    [ -f .env ] || { log_info "Ground-station .env not found; running 'make init'."; make init; }
+    [ -f .env ] || { log_info "Ground-station .env not found; running 'make init'."; make init </dev/null; }
     GS_HOST_IP="$(grep -E '^VIZ_HOST_IP=' .env | cut -d= -f2)"; GS_PORT="$(grep -E '^VIZ_PORT=' .env | cut -d= -f2)"
     [ -z "${GS_HOST_IP}" ] && GS_HOST_IP="127.0.0.1"; [ -z "${GS_PORT}" ] && GS_PORT="8080"
     grep -q '^VIZ_COMPANION_HOST=' .env && sed -i "s|^VIZ_COMPANION_HOST=.*|VIZ_COMPANION_HOST=${HOST_IP}|" .env
@@ -301,7 +317,9 @@ else
                               || log_warn "'make up-vss DEVICE=${GS_VSS_DEVICE}' did not set:${MISMATCH}"
         fi
     fi
-    if [ "$GROUND_STATION_CHOICE" = "basic" ]; then make up; GS_UP=1; fi
+    if [ "$GROUND_STATION_CHOICE" = "basic" ]; then
+        http_proxy="${SAVED_HTTP_PROXY}" https_proxy="${SAVED_HTTPS_PROXY}" no_proxy="localhost,127.0.0.0/8" make up; GS_UP=1
+    fi
 
     if [ "$GS_UP" = "1" ]; then
         GS_CODE="000"
@@ -317,8 +335,7 @@ else
             "http://${GS_HOST_IP}:${GS_PORT}/api/relay-path?host=${HOST_IP}&camera=uav-front-camera" || echo "000")
         [ "$RELAY_CODE" = "200" ] && log_pass "Dashboard relay-path API accepted ${HOST_IP} / uav-front-camera." \
                                   || log_warn "Dashboard relay-path API returned HTTP ${RELAY_CODE}."
-        # The dashboard shows a camera through the mediamtx relay (RTSP -> WebRTC). The browser's WHEP request is what
-        # starts the on-demand pull, so send one and wait for /api/relay-status to report the path as ready.
+        # The dashboard shows a camera through the mediamtx relay (RTSP -> WebRTC) in an iframe with a <video>.
         DASH_MODE="${E2E_DASHBOARD_STREAM:-try}"
         if [ "${DASH_MODE}" != "skip" ] && [ "${GROUND_STATION_CHOICE}" != "no" ]; then
             dash_fail() { if [ "${DASH_MODE}" = "require" ]; then log_fail "$*"; else log_warn "$*"; fi; }
@@ -329,34 +346,12 @@ else
             if [ -z "${DASH_ID}" ] || echo "${DASH_ID}" | grep -qi "error"; then
                 dash_fail "Could not start the stream for the dashboard check: ${DASH_ID}"
             else
-                RELAY_PATH=$(curl -s --noproxy "*" -X POST "http://${GS_HOST_IP}:${GS_PORT}/api/relay-path?host=${HOST_IP}&camera=uav-e2e-dash" \
-                    | python3 -c "import sys,json; print(json.load(sys.stdin).get('path',''))" 2>/dev/null || true)
-                if [ -z "${RELAY_PATH}" ]; then
-                    dash_fail "Dashboard relay-path API did not return a path for uav-e2e-dash."
+                # A real browser, as a user would: connect the UAV on the dashboard and check the camera's video plays.
+                if "${E2E_PYTHON:-python3}" "${E2E_DIR}/dashboard_stream_check.py" --dashboard "http://${GS_HOST_IP}:${GS_PORT}" \
+                        --uav-host "${HOST_IP}" --camera uav-e2e-dash --screenshot "${E2E_ARTIFACT_DIR:-/tmp}/e2e-dashboard.png"; then
+                    log_pass "The stream uav-e2e-dash plays on the dashboard (picture received, clock running)."
                 else
-                    python3 - "${GS_HOST_IP}" "${RELAY_PATH}" <<'PYEOF' || true
-import sys, urllib.request
-host, path = sys.argv[1], sys.argv[2]
-fp = ":".join(["AB"] * 32)
-sdp = "\r\n".join(["v=0", "o=- 1 1 IN IP4 127.0.0.1", "s=-", "t=0 0", "a=group:BUNDLE 0",
-    "m=video 9 UDP/TLS/RTP/SAVPF 96", "c=IN IP4 0.0.0.0", "a=mid:0", "a=recvonly", "a=rtcp-mux",
-    "a=ice-ufrag:e2ea", "a=ice-pwd:e2eae2eae2eae2eae2eae2ea", "a=fingerprint:sha-256 " + fp, "a=setup:actpass",
-    "a=rtpmap:96 H264/90000", "a=fmtp:96 packetization-mode=1;profile-level-id=42e01f", ""])
-req = urllib.request.Request(f"http://{host}:8889/{path}/whep", data=sdp.encode(), method="POST",
-                             headers={"Content-Type": "application/sdp"})
-try:
-    urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=70).read()
-except Exception as exc:
-    print("WHEP request:", exc)
-PYEOF
-                    READY="false"
-                    for _ in $(seq 1 30); do
-                        READY=$(curl -s --noproxy "*" "http://${GS_HOST_IP}:${GS_PORT}/api/relay-status?host=${HOST_IP}&camera=uav-e2e-dash" \
-                            | python3 -c "import sys,json; print(str(json.load(sys.stdin).get('ready', False)).lower())" 2>/dev/null || echo false)
-                        [ "${READY}" = "true" ] && break; sleep 2
-                    done
-                    [ "${READY}" = "true" ] && log_pass "Dashboard relay path ${RELAY_PATH} is ready: the stream is visible on the dashboard." \
-                                            || dash_fail "Dashboard relay path ${RELAY_PATH} never became ready (no stream on the dashboard)."
+                    dash_fail "The stream uav-e2e-dash does not play on the dashboard (see the check output above)."
                 fi
                 curl -k -s --noproxy "*" -X DELETE "${BASE_URL}/pipelines/${DASH_ID}" >/dev/null 2>&1 || true
             fi

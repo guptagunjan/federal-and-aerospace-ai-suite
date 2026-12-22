@@ -31,6 +31,7 @@ EXPECTED = [
     ("manager_runs_every_enabled_camera", "RUNNING via the pipeline manager", None),
     ("ground_station_is_healthy", "dashboard", "GROUND_STATION_CHOICE"),
     ("relay_path_is_accepted", "relay-path API accepted", "GROUND_STATION_CHOICE"),
+    ("dashboard_plays_the_stream", "plays on the dashboard", "DASHBOARD"),
     ("ground_station_sees_cameras", "sees", "GROUND_STATION_CHOICE"),
     ("pipelines_stop_cleanly", "stopped cleanly", None),
     ("stack_tears_down_cleanly", "torn down cleanly", "TEARDOWN"),
@@ -55,6 +56,8 @@ def outcome(tmp_path_factory):
 
 
 def _applies(condition):
+    if condition == "DASHBOARD":
+        return os.environ.get("GROUND_STATION_CHOICE", "basic") != "no" and os.environ.get("E2E_DASHBOARD_STREAM", "try") != "skip"
     if condition == "GROUND_STATION_CHOICE":
         return os.environ.get("GROUND_STATION_CHOICE", "basic") != "no"
     if condition == "TEARDOWN":
