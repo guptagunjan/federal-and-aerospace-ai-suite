@@ -30,6 +30,7 @@ The first run creates `.venv` and installs `requirements.txt`.
 | --- | --- | --- |
 | `test` | static, docs, skills, unit, package | `make`, `zip`, `unzip` (Docker only for `docker compose config`) |
 | `test-package` | the ZIP of the guides: build, contents, unzip, `make init`; the release URL (needs Internet, skips offline) | `make`, `zip`, `unzip` |
+| `test-coverage` | line + branch coverage of the Python code the unit tests run (camera parser, pipeline manager, overlay, listener, ground-station backend); HTML in `reports/coverage/` | as `test` |
 | `test-pr` | the pull-request set (see CI below) | as `test` |
 | `test-static` / `-docs` / `-skills` / `-unit` | one tier | nothing |
 | `test-live` | running stacks: REST, nginx, RTSP, MQTT, pipelines, manager, ground station, search | `make pymav-up`; ground station `make up` |
@@ -55,6 +56,10 @@ then Docker's port map. A different checkout than this one is tested with `UAV_S
 | `pr-suite` | `make test-pr` (stable, offline tests plus the ZIP package tests) |
 | `e2e` | builds the ZIP, unzips it, then `e2e/validate_e2e_uav_app.sh` against the unzipped tree: `make init`, build, deploy, run a pipeline, and check, in a real browser (Playwright), that the camera plays on the ground-station dashboard (`E2E_DASHBOARD_STREAM=require`) |
 | `gate` | always runs; fails unless the two jobs above passed (passes when no UAV file changed) |
+
+On a PR the journey uses the package built from the PR (`fedaero-latest` is the last build of `main`, so it cannot contain the PR).
+Every night, and on demand (`workflow_dispatch`, package=published), the same journey runs on `fedaero-latest`, downloaded with the
+guides' `curl -OjL`, to catch a broken release.
 
 Mark **`UAV tests / gate`** as a required status check for `main` (Settings > Branches). Do not require
 `pr-suite` or `e2e` directly: they are skipped when a PR touches no UAV file, and a skipped required check blocks the merge.

@@ -14,7 +14,7 @@ PYTEST := $(PY) -m pytest
 .DEFAULT_GOAL := help
 
 .PHONY: help deps test test-live-disruptive test-static test-docs test-skills test-unit test-live test-customize test-customize-heavy \
-        test-e2e test-package test-pr test-release report clean
+        test-e2e test-package test-pr test-coverage test-release report clean
 
 help: ## Show the targets
 	@awk 'BEGIN{FS=":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-22s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -62,6 +62,10 @@ test-package: deps ## The ZIP package of the guides: URL, contents, unzip, make 
 
 test-pr: deps ## What a pull request must pass (CI): static + docs + skills + unit + package. The e2e journey is the CI job `e2e`
 	cd $(HERE) && $(PYTEST) static docs skills unit package -m "not heavy and not disruptive" $(ARGS)
+
+test-coverage: deps ## Line coverage of the Python code (camera parser, pipeline manager, overlay, ground-station backend) by the unit tests; HTML in reports/coverage
+	cd $(HERE) && $(PYTEST) unit --cov=$(HERE)../scripts --cov=$(HERE)../gvapython --cov=$(HERE)../../uav-ground-station/backend \
+	  --cov-config=$(HERE).coveragerc --cov-report=term-missing:skip-covered --cov-report=html:$(HERE)reports/coverage $(ARGS)
 
 test-release: deps ## Release candidate: every tier, heavy and disruptive ones included
 	cd $(HERE) && UAV_TESTS_DISRUPTIVE=1 UAV_TESTS_HEAVY=1 $(PYTEST) static docs skills unit live customize $(ARGS)

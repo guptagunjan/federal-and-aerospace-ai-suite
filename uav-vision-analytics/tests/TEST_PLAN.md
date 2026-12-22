@@ -170,13 +170,15 @@ DLSPS), and `localhost` for endpoints published on the host address; `scripts/ma
 skipped every path containing "custom" (so `how-to-customize/` paths were never checked); **`make model` failed on a fresh machine**
 (torch 2.16 has no `torch.jit.trace`; found by the e2e run on a clean unzip, now pinned).
 
-Known red or expected to fail, not fixed here (the customize and live rows are not part of the PR run and were not re-run for this change):
+Also fixed after running the live and customize tiers on this branch: `calc_stream_density.sh --list-pipelines` printed nothing and exited 0 for an
+unreachable server (now an error, exit 1); a second pipeline manager aborted the running cameras (one manager per container, a second
+one refuses to start); the guide and two skills said a pattern violation is answered with `400` (the pipeline server answers `500 Unexpected error`).
+
+Expected to fail, not fixed here:
 
 | Test | Finding |
 | --- | --- |
 | `static/test_compose.py::test_build_contexts_stay_inside_the_application_folder`, `skills/test_skill_rules.py::test_mavlink_router_builds_from_inside_the_application_folder` (`xfail`, strict) | `docker-compose-pymavlink.yml` builds `mavlink-router` from `../uav-mission-compute-sdk/...`. Removing the SDK folder breaks `make pymav-up`. The tests start failing loudly when the dependency is removed. |
-| `customize/test_cust_scripts.py::test_the_benchmark_without_a_reachable_server_says_so` | `calc_stream_density.sh --list-pipelines` with an unreachable server exits 0 and prints nothing. |
-| `live/test_live_va_manager.py::test_a_second_start_now_does_not_break_the_running_streams` (disruptive) | A second pipeline manager POSTs the same stream paths and the pipeline server aborts the running pipelines. |
 
 Not tested because not possible on every machine: real camera input (`needs_camera`), NPU/GPU on hosts without them,
 Gemma and other model downloads (`heavy`), the e2e script in the PR run on a GPU/NPU host (CI runs it CPU-only on a hosted runner).

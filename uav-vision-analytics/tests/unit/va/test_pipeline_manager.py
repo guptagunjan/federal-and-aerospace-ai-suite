@@ -343,6 +343,11 @@ def test_the_file_is_read_again_at_every_arming(monkeypatch, recorded):
 
 # ── command line ──────────────────────────────────────────────────────────────
 
+@pytest.fixture(autouse=True)
+def _own_lock_file(monkeypatch, tmp_path):
+    monkeypatch.setattr(m, "LOCK_FILE", str(tmp_path / "manager.lock"))
+
+
 def run_main(monkeypatch, *args):
     monkeypatch.setattr(sys, "argv", ["pipeline_manager.py", *args])
     monkeypatch.setattr(m, "_install_signal_handlers", lambda: None)
@@ -361,6 +366,40 @@ def test_start_now_starts_without_a_vehicle_and_stops_on_ctrl_c(monkeypatch, ser
     assert run_main(monkeypatch, "--start-now", "--config", str(cameras_file)) == 0
     assert len(server.posted()) == 2
     assert len(server.deleted()) == 2, "Ctrl+C must stop the cameras it started"
+
+
+def test_a_second_manager_refuses_to_start_and_leaves_the_running_cameras_alone(monkeypatch, server, cameras_file, capsys):
+    """A second manager POSTs the same stream paths and the pipeline server aborts the running pipelines."""
+    first = m._single_instance_lock()
+    assert first is not None
+    try:
+        assert run_main(monkeypatch, "--start-now", "--config", str(cameras_file)) == 3
+        assert server.posted() == [] and server.deleted() == []
+        assert "Another pipeline manager" in capsys.readouterr().out
+    finally:
+        first.close()
+
+
+def test_status_works_while_a_manager_runs(monkeypatch, server, cameras_file):
+    first = m._single_instance_lock()
+    try:
+        assert run_main(monkeypatch, "--status", "--config", str(cameras_file)) in (0, 1)
+    finally:
+        first.close()
+
+
+def test_the_lock_is_free_again_when_the_manager_ends(monkeypatch, server, cameras_file):
+    calls = []
+
+    def interrupt(_seconds):
+        calls.append(_seconds)
+        if len(calls) == 1:
+            raise KeyboardInterrupt
+    monkeypatch.setattr(m.time, "sleep", interrupt)
+    assert run_main(monkeypatch, "--start-now", "--config", str(cameras_file)) == 0
+    again = m._single_instance_lock()
+    assert again is not None, "a finished or crashed manager must not block the next one"
+    again.close()
 
 
 def test_an_unusable_file_ends_with_exit_2_and_starts_nothing(monkeypatch, server, tmp_path):

@@ -25,6 +25,9 @@
 #             fails when a job it depends on failed or was cancelled. A required check
 #             that is skipped by a path filter would otherwise block unrelated PRs.
 #
+# Every night (and on demand with package=published) the e2e journey runs on the package published as fedaero-latest, downloaded
+# with the guides' own curl command, so a broken release shows up without waiting for the next PR.
+#
 # The whole suite (live tests against running stacks, customization guides, the
 # release run) is not run here: see uav-vision-analytics/tests/README.md.
 # =============================================================================
@@ -36,7 +39,15 @@ on:
   pull_request:
     branches:
       - main
+  schedule:
+    - cron: "0 3 * * *"        # every night: the journey on the published package (fedaero-latest)
   workflow_dispatch:
+    inputs:
+      package:
+        description: "Package to run the journey on: built (from this ref) or published (fedaero-latest, as the guides download it)"
+        type: choice
+        options: [built, published]
+        default: built
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -54,6 +65,7 @@ jobs:
       pull-requests: read
     outputs:
       uav: ${{ steps.mode.outputs.uav }}
+      package: ${{ steps.mode.outputs.package }}
     steps:
       - name: Checkout
         uses: actions/checkout@8edcb1bdb4e267140fa742c62e395cd74f332709
@@ -76,8 +88,13 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           FILTERED: ${{ steps.filter.outputs.uav }}
+          CHOSEN: ${{ inputs.package }}
         run: |
-          if [[ "$EVENT" == "workflow_dispatch" ]]; then echo "uav=true" >> "$GITHUB_OUTPUT"; else echo "uav=${FILTERED:-false}" >> "$GITHUB_OUTPUT"; fi
+          case "$EVENT" in
+            pull_request) echo "uav=${FILTERED:-false}" >> "$GITHUB_OUTPUT"; echo "package=built" >> "$GITHUB_OUTPUT" ;;
+            schedule) echo "uav=true" >> "$GITHUB_OUTPUT"; echo "package=published" >> "$GITHUB_OUTPUT" ;;
+            *) echo "uav=true" >> "$GITHUB_OUTPUT"; echo "package=${CHOSEN:-built}" >> "$GITHUB_OUTPUT" ;;
+          esac
 
   pr-suite:
     name: Offline suite (static, docs, skills, unit, package)
@@ -115,7 +132,15 @@ jobs:
           persist-credentials: false
 
       - name: Build the package the guides tell a user to download
+        if: needs.changes.outputs.package == 'built'
         run: make uav-mission-apps DIST_DIR="$RUNNER_TEMP/dist"
+
+      - name: Download the published package, with the command of the guides
+        if: needs.changes.outputs.package == 'published'
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP/dist"
+          curl -OjL https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/releases/download/fedaero-latest/uav-mission-apps.zip
 
       - name: Unzip it, as the guides say
         run: |

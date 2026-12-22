@@ -12,7 +12,8 @@ import pytest
 
 from lib import repo, stack, va
 
-pytestmark = [pytest.mark.needs_docker]
+# The tests wait up to 420 s for every camera (VLM loads one after the other), more than the default 120 s.
+pytestmark = [pytest.mark.needs_docker, pytest.mark.timeout(600)]
 CAMERAS_FILE = repo.VA / "configs/cameras-pymavlink.yaml"
 MANAGER = "/home/pipeline-server/scripts/pipeline_manager.py"
 
@@ -40,6 +41,8 @@ def _all_running(dlsps, plans):
 
 def _stop_everything(dlsps):
     stack.docker_exec(stack.DLSPS_CONTAINER, "pkill", "-f", "pipeline_manager.py")
+    # the manager stops its cameras before it exits and holds the single-instance lock until then
+    stack.wait_for(lambda: stack.docker_exec(stack.DLSPS_CONTAINER, "pgrep", "-f", "pipeline_manager.py").returncode != 0 or None, 180, 2)
     for inst in dlsps.status():
         if inst.get("state") in ("RUNNING", "QUEUED", "STARTING"):
             dlsps.stop(inst["id"])

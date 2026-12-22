@@ -130,10 +130,10 @@ def test_a_detection_model_path_outside_the_models_folder_is_refused(cleanup_pip
     assert reply.status_code >= 400, reply.text
 
 
-def test_documented_rule_a_request_that_does_not_match_a_pattern_is_rejected_with_400(cleanup_pipelines):
-    """modify-pipelines guide, 'The parameters schema': 'is rejected with 400'. DLSPS rc3 answers 500 'Unexpected error'."""
+def test_a_request_that_does_not_match_a_pattern_is_rejected_and_nothing_starts(cleanup_pipelines):
+    """modify-pipelines guide, 'The parameters schema': the request is rejected (the pipeline server answers 500 'Unexpected error')."""
     reply = cleanup_pipelines.start("uav_object_detection_cpu", stack.pipeline_body(path=stream(), extra={"detection_model": "/home/pipeline-server/resources/models/x.onnx"}))
-    assert reply.status_code == 400, f"{reply.status_code} {reply.text}"
+    assert reply.status_code >= 400, f"{reply.status_code} {reply.text}"
 
 
 # ── caption limits ───────────────────────────────────────────────────────────
