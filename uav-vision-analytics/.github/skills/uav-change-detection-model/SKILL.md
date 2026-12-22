@@ -37,9 +37,9 @@ compose edit is required to point a camera at a different model.
 
 | Task | Read this file in the target repo first |
 | --- | --- |
-| The bundled YOLO11s model, how `make model` produces it, where it lives | `docs/user-guide/how-to-customize/model-and-video-management/model.md` |
-| Export another Ultralytics size, or bring a custom/fine-tuned OpenVINO IR detector, point a camera at it | `docs/user-guide/how-to-customize/model-and-video-management/modify-model.md` |
-| Which field in the camera file selects a model, validation | `docs/user-guide/how-to-customize/camera-management/configure-cameras.md` |
+| The bundled YOLO11s model, how `make model` produces it, where it lives | `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-customize/model-and-video-management/model.md` |
+| Export another Ultralytics size, or bring a custom/fine-tuned OpenVINO IR detector, point a camera at it | `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-customize/model-and-video-management/modify-model.md` |
+| Which field in the camera file selects a model, validation | `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-customize/camera-management/configure-cameras.md` |
 
 Read the live copy of these docs in the target repo — the exact `yolo export`
 options and pinned `ultralytics` version are maintained there and can change

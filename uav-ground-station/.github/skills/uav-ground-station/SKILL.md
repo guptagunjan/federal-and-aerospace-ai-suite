@@ -70,7 +70,7 @@ either skill's steps inside the other.
 | What the dashboard shows, architecture, Quick Start | `uav-ground-station/README.md` |
 | Full deployment walkthrough: both sides, VSS overlay, multi-UAV, Flight Summary | `uav-vision-analytics/docs/user-guide/uav-ground-station/get-started.md` |
 | Every `.env` variable and the backend route reference | `uav-vision-analytics/docs/user-guide/uav-ground-station/configuration.md` and `uav-ground-station/.env.example` |
-| VSS search tuning once deployed (separate skill) | `uav-vision-analytics/docs/user-guide/how-to-customize/search-tuning/vss-search-tuning.md` |
+| VSS search tuning once deployed (separate skill) | `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-customize/search-tuning/vss-search-tuning.md` |
 
 Read the live copy of these files in the target repo — port numbers,
 required VSS variables, and container names are maintained there and can

@@ -40,9 +40,9 @@ needs to change.
 
 | Task | Read this file in the target repo first |
 | --- | --- |
-| Start/stop/check a pipeline (manager or REST API), list available pipelines | `docs/user-guide/how-to-customize/pipeline-management/manage-pipelines.md` |
-| Change an element's property, add/change a parameter, pipeline naming, add a pipeline | `docs/user-guide/how-to-customize/pipeline-management/modify-pipelines.md` |
-| Which pipeline a camera selects, camera file schema | `docs/user-guide/how-to-customize/camera-management/configure-cameras.md` |
+| Start/stop/check a pipeline (manager or REST API), list available pipelines | `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-customize/pipeline-management/manage-pipelines.md` |
+| Change an element's property, add/change a parameter, pipeline naming, add a pipeline | `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-customize/pipeline-management/modify-pipelines.md` |
+| Which pipeline a camera selects, camera file schema | `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-customize/camera-management/configure-cameras.md` |
 | Inspect what a running pipeline detected | `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-guides/view-detection-logs.md` |
 
 Read the live copy in the target repo for exact REST paths, `curl` syntax,
@@ -109,7 +109,7 @@ payload.
   itself (Ctrl+C, `docker stop`, `pkill -TERM -f pipeline_manager.py`) also stops every camera
   it started — it does not leave them running. To stop pipelines while the manager keeps
   waiting for the vehicle, use the REST stop-all loop documented in
-  `docs/user-guide/how-to-customize/pipeline-management/manage-pipelines.md`
+  `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-customize/pipeline-management/manage-pipelines.md`
   (section "Stop all running pipelines"; there is no single stop-all endpoint, and
   `pipeline_manager.py` has no `--stop-all` flag — only `--config`, `--start-now`, `--status`),
   not `docker stop` on the container.

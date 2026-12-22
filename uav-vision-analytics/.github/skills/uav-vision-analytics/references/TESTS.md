@@ -29,7 +29,7 @@ import requests
 # nginx terminates TLS with a self-signed cert —
 # every request() call below passes verify=False accordingly.
 REST_BASE = os.getenv("DLSPS_REST_URL") or "https://" + os.environ["HOST_IP"]
-RTSP_HOST = os.getenv("HOST_IP", "127.0.0.1")
+RTSP_HOST = os.environ["HOST_IP"]
 RTSP_PORT = int(os.getenv("RTSP_PORT", "8555"))
 
 
@@ -63,7 +63,7 @@ import pytest
 import requests
 
 REST_BASE = os.getenv("DLSPS_REST_URL") or "https://" + os.environ["HOST_IP"]
-HOST_IP = os.getenv("HOST_IP", "127.0.0.1")
+HOST_IP = os.environ["HOST_IP"]
 
 
 def test_dlstreamer_reachable():

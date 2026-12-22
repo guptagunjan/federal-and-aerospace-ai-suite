@@ -35,8 +35,8 @@ edit is needed — captioning is selected per camera in `configs/cameras-*.yaml`
 
 | Task | Read this file in the target repo first |
 | --- | --- |
-| Bundled model, required OpenVINO IR format, `make vlm-model`, `optimum-cli` export, applying a model to a camera | `docs/user-guide/how-to-customize/model-and-video-management/vlm-model.md` |
-| `captioning:` block fields (device, model, prompt, max_new_tokens) and validation | `docs/user-guide/how-to-customize/camera-management/configure-cameras.md` |
+| Bundled model, required OpenVINO IR format, `make vlm-model`, `optimum-cli` export, applying a model to a camera | `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-customize/model-and-video-management/vlm-model.md` |
+| `captioning:` block fields (device, model, prompt, max_new_tokens) and validation | `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-customize/camera-management/configure-cameras.md` |
 
 Read the live copy in the target repo — the default model id, weight format,
 and download-script pin can change between app releases; do not hardcode a

@@ -38,7 +38,7 @@ an **already-deployed** stack, in the script matching its deployment mode.
 
 | Task | Read this file in the target repo first |
 | --- | --- |
-| Overlay script structure, add/modify/remove a field, restart to apply | `docs/user-guide/how-to-customize/telemetry-overlay/customize-telemetry-overlay.md` |
+| Overlay script structure, add/modify/remove a field, restart to apply | `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-customize/telemetry-overlay/customize-telemetry-overlay.md` |
 | What a downstream metadata consumer expects if a field is removed entirely | `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-guides/view-detection-logs.md` |
 
 Read the live copy of the target repo's overlay script(s) and this doc
