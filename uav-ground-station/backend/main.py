@@ -9,7 +9,7 @@ publishing its usual ports), this service:
 
   * Looks up which DL Streamer pipeline/model serves a given camera's RTSP
     stream, via the Pipeline Server's REST API (through nginx). A camera is a
-    running pipeline with an RTSP stream (path `uav-<name>`: `rtsp_location`, or `destination.frame.path` on a 1.0 host).
+    running pipeline with an RTSP frame destination (stream path `uav-<name>`).
   * Proxies the metrics-manager SSE stream, and streams this ground-station
     machine's own CPU/RAM utilization (`/api/local-metrics-stream`).
   * Bridges MQTT scene captions (`uav/caption/<camera>`) to the browser over SSE.
@@ -171,37 +171,6 @@ def _camera_title(path: str) -> str:
     return name.replace("-", " ").replace("_", " ")
 
 
-def _unquoted(text):
-    """2.0 sends the prompt quoted."""
-    return text[1:-1] if isinstance(text, str) and len(text) >= 2 and text[0] == text[-1] == '"' else text
-
-
-def _max_new_tokens(params: dict):
-    """2.0: inside generation-config; 1.0: captioner_max_new_tokens."""
-    match = re.search(r"max_new_tokens=(\d+)", str(params.get("captioner_generation_config") or ""))
-    return int(match.group(1)) if match else params.get("captioner_max_new_tokens")
-
-
-def _label(value):
-    """A one-item list in 2.0, a string in 1.0."""
-    return value[0] if isinstance(value, list) and value else value
-
-
-def _camera_size(params: dict):
-    """2.0: camera_caps; 1.0: camera_width/camera_height."""
-    if not params.get("device"):
-        return None
-    caps = re.search(r"width=(\d+),height=(\d+)", str(params.get("camera_caps") or ""))
-    if caps:
-        return f"{caps.group(1)}x{caps.group(2)}"
-    return f"{params['camera_width']}x{params['camera_height']}" if params.get("camera_width") else None
-
-
-def _camera_rate(params: dict):
-    caps = re.search(r"framerate=(\d+)/1", str(params.get("camera_caps") or ""))
-    return int(caps.group(1)) if caps else params.get("camera_fps")
-
-
 def _camera_record(inst: dict, request: dict, path: str, frame: dict) -> dict:
     """Everything the dashboard shows about one camera, taken from the start request of its pipeline."""
     name = _pipeline_identity(request.get("pipeline") or {})
@@ -213,7 +182,6 @@ def _camera_record(inst: dict, request: dict, path: str, frame: dict) -> dict:
     topic = None
     if captioning:
         default_name = (path[4:] if path.startswith("uav-") else path).replace("-", "_")
-        # default topic when an older or manual request omits the parameter
         topic = params.get("mqtt_topic") or f"uav/caption/{default_name}"
     return {
         "camera": path,
@@ -225,17 +193,17 @@ def _camera_record(inst: dict, request: dict, path: str, frame: dict) -> dict:
         "captioning": captioning,
         "vlm_device": vlm_device,
         "vlm_model": os.path.basename(params["captioner_model_path"]) if params.get("captioner_model_path") else None,
-        "prompt": _unquoted(params.get("captioner_prompt")),
-        "max_new_tokens": _max_new_tokens(params),
+        "prompt": params.get("captioner_prompt"),
+        "max_new_tokens": params.get("captioner_max_new_tokens"),
         "mqtt_topic": topic,
-        "overlay": frame.get("overlay", True) is not False and '"overlay":false' not in str(params.get("overlay", "")).replace(" ", ""),
-        "video": os.path.basename(params["video"]) if params.get("video") else None,
+        "overlay": frame.get("overlay", True) is not False,
+        "video": params.get("video"),
         # a live camera (RealSense, USB webcam) has a device node instead of a video file
         "device": params.get("device"),
         "rtsp_url": params.get("rtsp_url"),
-        "camera_size": _camera_size(params),
-        "label": _label(params.get("overlay_label")),
-        "frame_rate": _camera_rate(params) if params.get("device") else params.get("frame_rate"),
+        "camera_size": f"{params['camera_width']}x{params['camera_height']}" if params.get("device") and params.get("camera_width") else None,
+        "label": params.get("overlay_label"),
+        "frame_rate": params.get("frame_rate"),
     }
 
 
@@ -258,13 +226,32 @@ async def _instances_with_requests(client: httpx.AsyncClient, base: str, running
         detail_resp = await client.get(f"{base}/pipelines/{inst_id}")
         if detail_resp.status_code != 200:
             continue
-        detail = detail_resp.json()
-        request = dict(detail.get("request") or {})
-        # 2.0 names the pipeline at the top of the instance
-        if not request.get("pipeline") and detail.get("version"):
-            request["pipeline"] = {"name": detail.get("name"), "version": detail["version"]}
-        found.append((inst, request))
+        found.append((inst, _normalized_request(detail_resp.json())))
     return found
+
+
+def _normalized_request(detail: dict) -> dict:
+    """DLSPS 2.0 keeps only the parameters in the request and names the pipeline at the top of the instance: rebuild the
+    request shape the rest of this module reads (pipeline, destination.frame, the 1.0 parameter names)."""
+    request = dict(detail.get("request") or {})
+    params = dict(request.get("parameters") or {})
+    if detail.get("version") and not request.get("pipeline"):
+        request["pipeline"] = {"name": detail.get("name"), "version": detail["version"]}
+    if isinstance(params.get("rtsp_location"), str) and not request.get("destination"):
+        request["destination"] = {"frame": {"path": params["rtsp_location"].rsplit("/", 1)[-1],
+                                            "overlay": "show-roi=none" not in str(params.get("overlay_displ_cfg"))}}
+    if params.get("video"):
+        params["video"] = os.path.basename(params["video"])
+    if isinstance(params.get("overlay_label"), list) and params["overlay_label"]:
+        params["overlay_label"] = params["overlay_label"][0]
+    tokens = re.search(r"max_new_tokens=(\d+)", str(params.get("captioner_generation_config") or ""))
+    if tokens:
+        params["captioner_max_new_tokens"] = int(tokens.group(1))
+    size = re.search(r"width=(\d+),height=(\d+)", str(params.get("camera_caps") or ""))
+    if size:
+        params["camera_width"], params["camera_height"] = size.groups()
+    request["parameters"] = params
+    return request
 
 
 def _cameras_from(instances: list) -> list:
@@ -272,11 +259,7 @@ def _cameras_from(instances: list) -> list:
     cameras, seen = [], set()
     for inst, request in instances:
         destination = request.get("destination") or {}
-        paths = _dest_frame_paths(destination)
-        if not paths:
-            location = (request.get("parameters") or {}).get("rtsp_location")
-            paths = [location.rsplit("/", 1)[-1]] if isinstance(location, str) else []
-        for path in paths:
+        for path in _dest_frame_paths(destination):
             if not isinstance(path, str) or not re.fullmatch(CAMERA_PATTERN, path) or path in seen:
                 continue
             seen.add(path)

@@ -191,7 +191,12 @@ INSTANCE_ID=$(curl -k -s -X POST \
   -d '{
     "parameters": {
       "video": "/home/pipeline-server/resources/videos/uav_sample_bottom.avi",
-      "rtsp_location": "rtsp://mediamtx:8555/uav-my-camera"
+      "detection_model": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
+      "detection_instance_id": "instgpu_yolo11s",
+      "overlay_label": ["my-camera-GPU"],
+      "rtsp_location": "rtsp://mediamtx:8555/uav-my-camera",
+      "overlay_displ_cfg": "thickness=6",
+      "detection_log_path": "/dev/null"
     }
   }' | python3 -c "import sys,json; print(json.load(sys.stdin)['instance_id'])")
 echo "Instance ID: $INSTANCE_ID"
@@ -203,13 +208,15 @@ curl -k -s https://<HOST_IP>/pipelines/${INSTANCE_ID}/status | python3 -m json.t
 > [!TIP]
 > **Useful request values**: `parameters.rtsp_location` sets the stream
 > (`rtsp://mediamtx:8555/<path>` is pushed to the `mediamtx` sidecar and seen
-> as `rtsp://<HOST_IP>:8555/<path>`); `gop_size`, `overlay_displ_cfg` and
-> `overlay` tune the stream; `video`, `detection_model`,
-> `captioner_model_path`, `captioner_prompt`, and `mqtt_topic` (captioning
-> pipelines only) override the pipeline's defaults — everything in
-> `parameters` is optional. To keep a per-frame detection log, add
+> as `rtsp://<HOST_IP>:8555/<path>`); `overlay_displ_cfg` sets the box line width
+> (`thickness=6,show-roi=none` also hides the boxes and the telemetry text).
+> DLSPS 2.0 does not apply defaults, so send every value of the example; captioning
+> pipelines also need `captioner_model_path`, `captioner_instance_id`,
+> `captioner_prompt`, `captioner_generation_config`, `mqtt_topic` and `mqtt_address`.
+> To keep a per-frame detection log, send the path in `detection_log_path` (or
 > `"destination": {"metadata": {"type": "file", "path":
-> "/home/pipeline-server/resources/results.jsonl", "format": "json-lines"}}`.
+> "/home/pipeline-server/resources/results.jsonl", "format": "json-lines"}}`
+> instead, not both).
 > The full parameter list per pipeline, and
 > how to list every available pipeline name, is in
 > [Manage Pipelines — REST API](../how-to-customize/pipeline-management/manage-pipelines.md#rest-api).

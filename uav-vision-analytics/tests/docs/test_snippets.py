@@ -108,9 +108,9 @@ def test_pipeline_start_requests_in_guides_are_valid(md, line, name, body):
     assert location is None or re.fullmatch(r"rtsp://mediamtx:8555/[A-Za-z0-9_-]{1,48}", location), location
     assert (destination.get("metadata") or {}).get("type", "file") == "file", "an mqtt metadata destination adds a second, per-frame sink"
     metadata = destination.get("metadata")
-    if metadata:                                                  # P1: rc3 validates this path
+    if metadata:                                                  # P1: DLSPS 2.0 validates this path
         assert metadata.get("path", "").startswith(RES + "/"), \
-            f"destination.metadata.path {metadata.get('path')!r} must be below {RES}/ (DLSPS rc3)"
+            f"destination.metadata.path {metadata.get('path')!r} must be below {RES}/ (DLSPS 2.0)"
 
 
 def test_the_guides_show_at_least_one_start_request():

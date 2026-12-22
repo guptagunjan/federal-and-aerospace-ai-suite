@@ -17,7 +17,7 @@ REQUIRED = {
         "configs/cameras-pymavlink.yaml",
         "configs/config-pymavlink.json", "configs/config-pymavlink-realsense.json",
         "configs/nginx/nginx-pymavlink.conf",
-        "configs/mavlink-router/main.conf", "configs/mavlink-router/Dockerfile", "configs/mosquitto/mosquitto.conf",
+        "configs/mavlink-router/main.conf", "configs/mosquitto/mosquitto.conf",
         "scripts/camera_config.py", "scripts/mavlink_pipeline_manager.py", "scripts/mavlink_listener.py",
         "scripts/convert_video.sh", "scripts/update_device_gids.sh",
         "gvapython/telemetry-overlay-pymavlink.py",

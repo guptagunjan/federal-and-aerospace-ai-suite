@@ -24,15 +24,13 @@ property of one named element**: each parameter says which one in its `element` 
   "name": "uav_object_detection_cpu",
   "source": "gstreamer",
   "queue_maxsize": 50,
-  "pipeline": "multifilesrc name=source location=/home/pipeline-server/resources/videos/uav_sample_front.avi loop=true ! h264parse ! decodebin3 ! ... ! gvadetect device=CPU name=detection model=... threshold=0.4 ... ! gvawatermark name=watermark ! videoconvert ! vah264enc name=encoder ... ! h264parse ! rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/...",
+  "pipeline": "multifilesrc name=source loop=true ! h264parse ! decodebin3 ! ... ! gvadetect device=CPU name=detection threshold=0.4 ... ! gvawatermark name=watermark ! videoconvert ! vah264enc name=encoder bitrate=10000 key-int-max=15 ... ! h264parse ! rtspclientsink name=rtsp_sink protocols=tcp",
   "parameters": {
     "type": "object",
     "properties": {
       "video": {"type": "string", "pattern": "^/home/pipeline-server/resources/videos/[A-Za-z0-9_.-]+\\.(avi|mp4|mkv|ts)$",
-                "default": "/home/pipeline-server/resources/videos/uav_sample_front.avi",
                 "element": {"name": "source", "property": "location"}},
-      "detection_model": {"type": "string", "pattern": "^/home/pipeline-server/resources/models/(?!.*\\.\\.)[A-Za-z0-9_./-]+\\.xml$",
-                          "default": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
+      "detection_model": {"type": "string", "pattern": "^/home/pipeline-server/resources/models/[A-Za-z0-9_./-]+\\.xml$",
                           "element": {"name": "detection", "property": "model"}}
     }
   },
@@ -43,8 +41,8 @@ property of one named element**: each parameter says which one in its `element` 
 | Field | Meaning |
 | --- | --- |
 | `name` | Identifier used in the REST path and derived by the camera file from each camera's devices (see [naming](#pipeline-naming)). |
-| `pipeline` | The GStreamer string, with the defaults written in. A start request appends `property=value` to the element named in a parameter's `element` (the last value wins). The pipeline ends in its own encoder and `rtspclientsink` (and a captioning pipeline publishes its own MQTT messages): it has no `appsink`, because the image's built-in RTSP chain (`destination.frame`) cannot set the bitrate or the keyframe interval, and a duplicate property such as `file-path` cannot be set twice. |
-| `parameters` | The overridable values, each with its target `element` (`name` of a named element, `property`). Anything in the string that no parameter points at is fixed and can only be changed by editing this file. **DLSPS 2.0 does not check a value against `pattern` or the bounds**: it inserts the text as written, so values must come from the camera file, which validates them. |
+| `pipeline` | The GStreamer string. A start request appends `property=value` to the element named in a parameter's `element`, so a value that a request sets is **not** written in the string (a property set twice is not reliable: for some elements the first value wins). The pipeline ends in its own encoder and `rtspclientsink` and has no `appsink`: the image's built-in RTSP chain (`destination.frame`) cannot set the bitrate or the keyframe interval. A captioning pipeline publishes its own MQTT messages. |
+| `parameters` | The overridable values, each with its target `element` (`name` of a named element, `property`). Anything in the string that no parameter points at is fixed and can only be changed by editing this file. **DLSPS 2.0 does not check a value against `pattern` and does not apply a `default`**: it inserts the text as written, so a request must send every value the pipeline needs; the camera file sends them and validates them. |
 | `auto_start` | Always `false` here — pipelines are started by the manager or the REST API, never when the container starts. |
 
 ## Pipeline naming
@@ -83,11 +81,11 @@ Properties commonly worth tuning:
 | `gvadetect` | `inference-interval=1` | Run detection every Nth frame to trade latency for throughput. |
 | `gvadetect` | `ie-config="CPU_THROUGHPUT_STREAMS=2"` (CPU pipelines) | Parallel inference streams on the CPU. |
 | `videorate` (caption branch) | `framerate=1/5` | How often a frame is sent to the VLM: one every 5 s by default (`gvagenai` itself takes every frame it gets, `frame-rate=0`). Captions slower than this interval fall behind. |
-| `vah264enc` | `bitrate` (kbit/s), `rate-control`; `key-int-max` | The RTSP stream's bitrate (10000 kbit/s, edit it here) and keyframe interval: the parameter `gop_size` (the camera manager sends 15). Do not bake `key-int-max` into the string: the encoder keeps the first value it gets. The VA-API hardware encoder keeps the CPU free; `rtspclientsink` pushes over TCP, because lost UDP packets corrupt the picture under load. |
-| `gvawatermark` | `displ-cfg=thickness=6` | Detection box line width (1-10): the parameter `overlay_displ_cfg`. |
+| `vah264enc` | `bitrate` (kbit/s), `rate-control`, `key-int-max` | The RTSP stream's bitrate (10000 kbit/s) and keyframe interval (every 15 frames: VSS and the ground station relay wait for a keyframe when they open a stream); both are written in the string. The VA-API hardware encoder keeps the CPU free; `rtspclientsink` pushes over TCP, because lost UDP packets corrupt the picture under load. |
+| `gvawatermark` | `displ-cfg` | Box line width (`thickness=6`, 1-10) and what is drawn: the parameter `overlay_displ_cfg`; `show-roi=none` draws no region at all, which is how `overlay: false` of the camera file hides the boxes and the telemetry text. |
 | `gvagenai` | `device=` | Where the VLM runs; kept in step with the pipeline name. |
 
-Validate a hand-edited string with `gst-launch-1.0` (the defaults are real values) before putting it in the file.
+Validate a hand-edited string with `gst-launch-1.0` (with real values for the parameters) before putting it in the file.
 The server checks a new pipeline when it starts, not when the config is loaded.
 
 ## Add or change a parameter
@@ -97,9 +95,12 @@ Give the element you want to set a `name=<element>` in the string (it must appea
 and the target `element`:
 
 ```json
-"detection_threshold": {"type": "string", "pattern": "^0\\.[0-9]{1,2}$", "default": "0.4",
+"detection_threshold": {"type": "string", "pattern": "^0\\.[0-9]{1,2}$",
                         "element": {"name": "detection", "property": "threshold"}}
 ```
+
+Take the property out of the string (here `threshold=0.4` of `gvadetect`): a request value is appended, and a property
+that is set twice is not reliable.
 
 Callers set it under `parameters` in the start request
 ([Manage Pipelines — Start a pipeline](./manage-pipelines.md#start-a-pipeline)).
@@ -116,9 +117,9 @@ The shipped pipelines expose:
 
 | Pipeline family | Parameters |
 | --- | --- |
-| `uav_object_detection_<det>` (pymavlink) | `video` (full container path), `detection_model`, `detection_instance_id`, `overlay_label` (a one-item list), and for the output `rtsp_location`, `gop_size`, `overlay_displ_cfg`, `overlay` (`{"overlay":false}` hides the boxes and the telemetry text), `detection_log_path` |
-| `uav_object_detection_<det>` (uavsdk) | `rtsp_url`, `detection_model`, `detection_instance_id`, `overlay_label` |
-| `uav_object_detection_<det>_<vlm>` | the above plus `captioner_model_path`, `captioner_instance_id`, `captioner_prompt` (with literal quotes), `captioner_generation_config`, `mqtt_topic` |
+| `uav_object_detection_<det>` (pymavlink) | `video` (full container path), `detection_model`, `detection_instance_id`, `overlay_label` (a one-item list), and for the output `rtsp_location`, `overlay_displ_cfg` (`thickness=6`; `,show-roi=none` hides the boxes and the telemetry text), `detection_log_path` |
+| `uav_object_detection_<det>` (uavsdk) | `rtsp_url` instead of `video`, otherwise as above |
+| `uav_object_detection_<det>_<vlm>` | the above plus `captioner_model_path`, `captioner_instance_id`, `captioner_prompt`, `captioner_generation_config`, `mqtt_topic`, `mqtt_address` |
 | `uav_camera_<det>[_<vlm>]` | as the file-source pipelines, with `device` and `camera_caps` (size and frame rate) instead of `video` |
 
 The schema documents what is valid. DLSPS 2.0 does not enforce it, so a REST caller can send any text: the

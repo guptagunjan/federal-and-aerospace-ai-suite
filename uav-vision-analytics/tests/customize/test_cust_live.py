@@ -138,7 +138,7 @@ def test_a_detection_model_that_does_not_exist_never_reaches_running(cleanup_pip
 @pytest.mark.heavy
 def test_a_custom_prompt_and_caption_length_reach_the_caption(cleanup_pipelines, host_ip):
     pipeline, request = plan_request("cpu", "cpu")
-    request["parameters"]["captioner_prompt"] = '"Name the main colour in the scene."'
+    request["parameters"]["captioner_prompt"] = "Name the main colour in the scene."
     request["parameters"]["captioner_generation_config"] = "max_new_tokens=12,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1"
     request["parameters"]["mqtt_topic"] = topic = f"uav/caption/cu_{int(time.time()) % 100000}"
     reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
@@ -161,7 +161,9 @@ def log_file():
 
 
 def test_the_detection_log_is_written_as_json_lines_and_can_be_copied_out(cleanup_pipelines, log_file, tmp_path):
-    body = stack.pipeline_body(path=stream(), destination_extra={"metadata": {"type": "file", "path": log_file, "format": "json-lines"}})
+    body = stack.pipeline_body(path=stream())
+    del body["parameters"]["detection_log_path"]     # the guide: use the destination or the parameter, not both (a second file-path is refused)
+    body["destination"] = {"metadata": {"type": "file", "path": log_file, "format": "json-lines"}}
     reply = cleanup_pipelines.start("uav_object_detection_cpu", body)
     assert reply.status_code == 200, reply.text
     instance = stack.instance_id(reply)
@@ -181,6 +183,6 @@ def test_the_detection_log_is_written_as_json_lines_and_can_be_copied_out(cleanu
 
 
 def test_the_guide_says_the_pipeline_server_does_not_check_values():
-    """DLSPS 2.0 rc3 inserts parameter values as written; the guide tells readers so (the live finding is in live/)."""
+    """DLSPS 2.0 inserts parameter values as written; the guide tells readers so."""
     guide = repo.guide("modify-pipelines.md", "uav-vision-analytics").read_text(encoding="utf-8")
     assert "does not check a value" in guide or "does not enforce it" in guide

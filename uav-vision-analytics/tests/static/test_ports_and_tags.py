@@ -51,9 +51,9 @@ def test_dlsps_tag_is_the_same_everywhere():
     assert not wrong, f".env.example says {tag}, but:\n{_where(wrong)}"
 
 
-def test_dlsps_tag_is_a_release_candidate_or_release_of_the_suite_version():
+def test_dlsps_tag_is_a_release_candidate_release_or_weekly_build_of_a_2_0_image():
     tag = _dlsps_tag()
-    assert re.fullmatch(r"\d{4}\.\d+\.\d+-ubuntu24-2\.0(-rc\d+)?", tag), f"unexpected DLSPS tag format {tag}"
+    assert re.fullmatch(r"\d{4}\.\d+\.\d+-(\d{8}-weekly-)?ubuntu24-2\.0(-rc\d+)?", tag), f"unexpected DLSPS tag format {tag}"
 
 
 def test_the_dlsps_image_is_a_2_0_image():
@@ -83,10 +83,9 @@ def test_vss_tag_in_guides_matches_env_example():
     assert not wrong, f"VSS_TAG is {tag}, but:\n{_where(wrong)}"
 
 
-def test_all_images_belong_to_the_same_release_line():
-    """DLSPS, metrics-manager and VSS carry the same YYYY.N.N base version."""
+def test_metrics_manager_and_vss_belong_to_the_same_release_line():
+    """metrics-manager and VSS carry the same YYYY.N.N base version (the DLSPS tag is chosen on its own)."""
     bases = {
-        "dlsps": re.match(r"\d+\.\d+\.\d+", _dlsps_tag()).group(0),
         "vss": re.match(r"\d+\.\d+\.\d+", repo.env_keys(repo.GS / ".env.example")["VSS_TAG"]).group(0),
     }
     for _, _, value, _ in _found(r"intel/metrics-manager:(\d{4}\.\d+\.\d+(?:-[A-Za-z0-9][\w.-]*)?)(?![\w.*-])"):

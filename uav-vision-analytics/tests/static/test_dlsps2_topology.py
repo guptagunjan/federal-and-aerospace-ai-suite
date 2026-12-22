@@ -102,16 +102,3 @@ def test_both_nginx_files_forward_rtsp_to_mediamtx_and_never_to_the_pipeline_ser
     for name, _ in STACKS:
         text = (repo.VA / "configs/nginx" / f"nginx-{name}.conf").read_text(encoding="utf-8")
         assert "proxy_pass mediamtx:8555;" in text and "proxy_pass dlstreamer-pipeline-server:8555" not in text
-
-
-def test_the_pymavlink_stack_builds_its_mavlink_router_from_this_folder_and_needs_no_sdk_folder():
-    """`make pymav-up` builds the router from configs/mavlink-router; nothing points outside uav-vision-analytics."""
-    compose = (repo.VA / "docker-compose-pymavlink.yml").read_text(encoding="utf-8")
-    router = services(repo.VA / "docker-compose-pymavlink.yml")["mavlink-router"]
-    context = repo.VA / router["build"]["context"]
-    assert context.resolve() == (repo.VA / "configs/mavlink-router").resolve() and (context / "Dockerfile").is_file()
-    assert (context / "main.conf").is_file() and any("main.conf" in v for v in router["volumes"])
-    assert "uav-mission-compute-sdk" not in compose and "../" not in compose
-    assert router["image"] == "uav-vision-analytics-mavlink-router:local"
-    makefile = (repo.VA / "Makefile").read_text(encoding="utf-8")
-    assert "uav-vision-analytics-mavlink-router:local" in makefile, "pymav-up must build it when the image is missing"

@@ -87,16 +87,3 @@ def test_published_ports_default_to_loopback_in_the_ground_station():
         assert not wide, f"GS {compose} publishes beyond loopback when no address is set: {wide}"
     wide = [p for p in repo.published_ports(repo.VA / "docker-compose-pymavlink.yml", {}) if p[1] != "127.0.0.1"]
     assert not wide, f"VA publishes beyond loopback when HOST_IP is unset: {wide}"
-
-
-def test_sources_carry_an_spdx_license_header():
-    suffixes = {".py", ".sh", ".yml", ".yaml"}
-    names = {"Makefile", "Dockerfile"}
-    missing = []
-    for component in repo.COMPONENTS.values():
-        for path in repo.files(component, "*"):
-            if path.suffix in suffixes or path.name in names or path.suffix == ".conf":
-                head = "\n".join(path.read_text(encoding="utf-8", errors="ignore").splitlines()[:12])
-                if "SPDX-License-Identifier" not in head:
-                    missing.append(str(path.relative_to(repo.ROOT)))
-    assert not missing, "no SPDX-License-Identifier in the first lines of:\n  " + "\n  ".join(missing)

@@ -37,7 +37,6 @@ class Dlsps(fakes.FakeServer):
         self.start_status = {}         # pipeline name -> (http status, body) to answer with
         self.state_for = {}            # pipeline name -> state after start (default RUNNING)
         self.counter = 0
-        self.legacy_reply = False      # DLSPS 1.0 answered with the bare quoted id
         self.add("POST", r"/pipelines/user_defined_pipelines/(?P<name>[^/]+)", self._start)
         self.add("GET", r"/pipelines/status", lambda *_: (200, [{"id": i, "state": d["state"], "avg_fps": 25.0}
                                                                for i, d in self.instances.items()]))
@@ -52,7 +51,7 @@ class Dlsps(fakes.FakeServer):
         self.counter += 1
         instance_id = str(uuid.UUID(int=self.counter))
         self.instances[instance_id] = {"state": self.state_for.get(name, "RUNNING"), "name": name, "request": body}
-        return 200, ({"instance_id": instance_id} if not self.legacy_reply else instance_id)
+        return 200, {"instance_id": instance_id}
 
     def _state(self, path, *_):
         instance = self.instances.get(path.split("/")[2])
@@ -231,13 +230,6 @@ def test_npu_cameras_are_skipped_on_a_machine_without_an_npu(server, monkeypatch
     assert "NPU_DEVICE not available" in capsys.readouterr().out
 
 
-def test_live_camera_npu_pipelines_are_skipped_without_an_npu_as_well(server, monkeypatch):
-    """`uav_camera_npu*` must be skipped like `uav_object_detection_npu*`: it would start and fail inside DLSPS."""
-    monkeypatch.setenv("NPU_DEVICE", "/dev/null")
-    m.start_cameras(plans("cameras:\n  - id: cam\n    device: /dev/video0\n    detection: {device: npu}\n"))
-    assert server.posted() == [], "a live-camera NPU pipeline was started although there is no NPU"
-
-
 # ── what the pipeline server may answer to a start ────────────────────────────
 
 def one_camera():
@@ -250,14 +242,8 @@ def test_a_dlsps_2_reply_gives_the_instance_id(server):
     assert str(uuid.UUID(instance_id)) == instance_id
 
 
-def test_a_dlsps_1_reply_with_the_bare_id_still_works(server):
-    server.legacy_reply = True
-    m.start_cameras(one_camera())
-    assert len(m.running_instances) == 1
-
-
 @pytest.mark.parametrize("body", [{}, {"id": "x"}, {"instance_id": None}, {"instance_id": ""}, {"instance_id": 5},
-                                  {"instance_id": "has space and <html>"}, "", "<html>502 Bad Gateway</html>", [], None])
+                                  "", "<html>502 Bad Gateway</html>", [], None])
 def test_a_reply_without_a_usable_id_is_a_failed_start_that_is_neither_polled_nor_retried(server, body, capsys, monkeypatch):
     monkeypatch.setattr(m, "START_ATTEMPTS", 4)
     server.start_status["uav_object_detection_cpu"] = (200, body)

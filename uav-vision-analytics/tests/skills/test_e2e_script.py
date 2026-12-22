@@ -135,36 +135,35 @@ def _payloads():
     out = []
     for m in re.finditer(r"PAYLOAD='(\{.*?\})'(?:\"\$\{MQTT_TOPIC\}\"')?", TEXT):
         raw = m.group(0)
-        raw = raw.replace("PAYLOAD='", "", 1).replace("'\"${MQTT_TOPIC}\"'", "uav/caption/e2e_validation")
+        raw = raw.replace("PAYLOAD='", "", 1).replace("'\"${MQTT_TOPIC}\"'", "uav/caption/e2e_validation").replace("'\"${CAP_DEVICE}\"'", "cpu")
         out.append(raw.rstrip("'"))
     return out
 
 
 def test_the_script_has_a_payload_with_and_one_without_captioning():
     payloads = [json.loads(p) for p in _payloads()]
-    assert len(payloads) == 2 and sum("metadata" in p["destination"] for p in payloads) == 1
+    assert len(payloads) == 2 and sum("mqtt_topic" in p["parameters"] for p in payloads) == 1
 
 
 @pytest.mark.parametrize("index", [0, 1])
 def test_the_payload_is_valid_for_the_pipelines_it_is_sent_to(index):
     payload = json.loads(_payloads()[index])
     expected = ["uav_object_detection_cpu_cpu", "uav_object_detection_cpu"][index]  # fallback, always present
-    candidates = [p for p in va.pipeline_config("config-pymavlink") if p["name"].startswith("uav_object_detection")]
+    captioning = index == 0
+    candidates = [p for p in va.pipeline_config("config-pymavlink") if p["name"].startswith("uav_object_detection")
+                  and ("captioner_model_path" in p["parameters"]["properties"]) == captioning]
     assert candidates
     for p in candidates:
         props = p["parameters"]["properties"]
+        assert set(payload["parameters"]) == set(props) - {"device", "camera_caps"}, f"{p['name']}: the payload must send every parameter (no defaults in DLSPS 2.0)"
         for key, value in payload["parameters"].items():
-            assert key in props, f"{p['name']} has no parameter {key} (DLSPS 2.0 would ignore it)"
             pattern = props[key]["items"].get("pattern") if props[key]["type"] == "array" else props[key].get("pattern")
             for item in (value if isinstance(value, list) else [value]):
                 assert not pattern or re.search(pattern, item), f"{p['name']}.{key}={item!r}"
     assert expected in {p["name"] for p in va.pipeline_config("config-pymavlink")}
-    frame = payload["destination"]["frame"]
-    assert frame["type"] == "rtsp" and re.fullmatch(r"[A-Za-z0-9_-]+", frame["path"]) and frame["encoding"] == "h264"
-    metadata = payload["destination"].get("metadata")
-    assert (metadata is not None) == (index == 0)
-    if metadata:
-        assert metadata["type"] == "mqtt" and re.fullmatch(r"uav/caption/[A-Za-z0-9_-]{1,48}", metadata["topic"])
+    assert payload["parameters"]["rtsp_location"].endswith("/uav-e2e-stream") and "destination" not in payload
+    if captioning:
+        assert re.fullmatch(r"uav/caption/[A-Za-z0-9_-]{1,48}", payload["parameters"]["mqtt_topic"])
 
 
 def test_the_sample_video_the_payload_uses_ships_with_the_application_or_is_downloaded():

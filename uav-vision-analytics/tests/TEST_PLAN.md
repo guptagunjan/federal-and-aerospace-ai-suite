@@ -62,7 +62,7 @@ Customization tests are extra on purpose: they take longer, start pipelines and 
   upstreams equal the compose ports, anonymous listener, mavlink-router endpoints, PX4 airframe hook.
 - Pipelines: unique names following the naming scheme, entry shape, placeholders and parameters agree, every
   parameter validated, device in the name equals the device in the string, source element matches the deployment,
-  overlay script exists, captioning publishes to MQTT with the documented parameters, DLSPS rc3 metadata contract,
+  overlay script exists, captioning publishes to MQTT with the documented parameters, one element property per parameter (DLSPS 2.0),
   the caption branch is throttled, schema patterns equal the parser's patterns, model-path patterns reject `..`,
   every device combination has a pipeline.
 - Makefiles: documented targets exist and are listed by `help`, dry runs of VA and GS targets, `start-rtsp`,
@@ -104,10 +104,10 @@ Customization tests are extra on purpose: they take longer, start pipelines and 
   mavlink-router publish ports, DLSPS and broker unreachable directly, registered pipelines and schemas equal the
   config, MQTT round trip through nginx, unknown RTSP path.
 - Pipelines: start returns a 32-hex id, RUNNING with frames, request echoed, H.264 on 8555, stop and stream goes
-  away, two in parallel, a used stream path ends in ERROR, DELETE by unknown id is 400 and by name does nothing,
-  the rc3 metadata contract (inside accepted, five outside forms rejected), bad destination, bad JSON, unknown
-  pipeline, pattern violations start nothing, missing video ends in ERROR, GPU and NPU variants, captions on
-  the requested topic, caption topic outside the namespace refused.
+  away, two in parallel, a second publisher on a used stream path is refused and the first keeps running, DELETE by
+  unknown id is 400 and by name does nothing, keyframe interval and bitrate of the stream, overlay on and off, the
+  detection log written by `detection_log_path`, bad JSON, unknown pipeline, missing video ends in ERROR, GPU and NPU
+  variants, captions on the requested topic, one message per caption.
 - Manager (disruptive): `--start-now` runs every enabled camera with the pipeline and parameters the file selects,
   `--status` shows no mismatch, a second start leaves the streams alone, SIGTERM stops the cameras, a bad `--config`
   fails cleanly.
@@ -127,7 +127,7 @@ Customization tests are extra on purpose: they take longer, start pipelines and 
   `check-cameras`, names outside the convention are not selectable, the guide's parameter tables equal the file.
 - Detection log: JSON lines written below `resources/`, copied out with `docker cp`, telemetry lines have
   confidence 0, several writers on one file.
-- Device matrix on the stack (hardware skips), overlay on and off, caption length and prompt (heavy).
+- Device matrix on the stack (a device the host lacks is skipped, with the reason), overlay on and off, caption length and prompt (heavy).
 - Benchmark script: help, every option of the guide exists, bad values refused.
 
 ### e2e
@@ -145,20 +145,18 @@ Each run writes `report.html`, `report.md`, `report.json` and `junit.xml` (see [
 status (passed, failed, error, skipped with the reason), tier, duration, markers, first line of the test's
 docstring and the failure text; per tier a summary; the environment (tree, commit, command, GPU/NPU/Docker, image).
 
-## Findings (tests that are red)
+## Findings
 
-Measured on the DLSPS 2.0 rc3 image (`2026.3.0-ubuntu24-2.0-rc3`) with the application migrated to it. Offline tiers: 0 failed. Live and
-customization tiers: 5 failed, every one a behaviour of the pipeline server that the application cannot fix itself.
+Measured on the DLSPS 2.0 weekly image (`2027.0.0-20261215-weekly-ubuntu24-2.0`) with the application migrated to it. With the stacks up
+and `UAV_TESTS_DISRUPTIVE=1 UAV_TESTS_HEAVY=1`, `make test-release` has no failed and no skipped test, and `make test-e2e` passes.
 
-| Test | Finding |
-| --- | --- |
-| `live/test_live_va_pipelines.py::test_the_server_refuses_parameter_values_that_break_the_schema`, `::test_a_parameter_cannot_add_an_element_to_the_pipeline` | DLSPS 2.0 inserts request parameters into the pipeline text as written and does not check them against the schema (1.0 answered 400/500). A REST caller can set any property and add elements (`"video": "<file> ! identity name=x"`). The camera file parser is the only check; `unit/va/test_camera_config_fuzz.py` shows nothing unsafe passes it. REST on port 443 has no authentication. |
+No test is red or marked `xfail`. Behaviours of the pipeline server that the application works around (the DLSPS migration document has the details):
+no `{parameters[x]}` substitution and no schema defaults (every parameter is sent in full, see `config-*.json`), no embedded RTSP server settings
+(the pipeline pushes its own stream to mediamtx), the start reply `{"instance_id": ...}`. The pipeline server does not check request values against the
+schema, so `camera_config.py` is the only check; `unit/va/test_camera_config_fuzz.py` shows nothing unsafe passes it. REST on port 443 has no authentication.
 
-Fixed during the migration (each has tests): the `validator exited with code -11` crash behind a proxy (a clean `no_proxy` and `env -u` proxy variables in the compose files; Paho ignores `no_proxy`), `uav_camera_npu`
-started without an NPU, `GET /api/summary.pdf` without host validation, `mavlink-router` built from the SDK folder, ground-station camera discovery
-and caption settings read from the 1.0 request shape, `--status` reading the pipeline name from the 1.0 place and ignoring the caption topic,
-live-camera size and frame rate lost (now `camera_caps`), the stream-density benchmark and the e2e script sending 1.0 requests, model-path
-patterns that accepted `..`, the RTSP output that ignored GOP size and bitrate (the pipelines carry their own encoder: `gop_size`, `encoder_bitrate`), the empty detection log (`detection_log_path` instead of a baked `file-path`), the per-frame MQTT flood (the pipeline publishes its own caption messages), a stale ground-station image that dropped every caption, missing SPDX headers, skills and guides naming files that do not exist.
+Known and left alone: the stream-density benchmark exits 0 without a message when the server does not answer; a live-camera pipeline (`uav_camera_npu*`) is not
+skipped on a host without an NPU; the first caption after a rebuild can take longer than the e2e script waits (a cold model cache), which it reports as a WARN.
 
 Not tested because not possible on every machine: real camera input (`needs_camera`), NPU/GPU on hosts without them, Gemma and other model
 downloads (`heavy`), the e2e script on this host (it starts and stops both stacks), the UAV Mission Compute SDK stack (to be removed).

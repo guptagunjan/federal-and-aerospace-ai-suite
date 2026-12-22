@@ -12,6 +12,7 @@ services:
       - MTX_HLS=no
       - MTX_WEBRTC=no
       - MTX_SRT=no
+      - MTX_PATHDEFAULTS_OVERRIDEPUBLISHER=no   # a second pipeline on a used stream path is refused (it must not take the stream from the first)
     networks:
       - app_network
     restart: unless-stopped
@@ -19,14 +20,16 @@ services:
   dlstreamer-pipeline-server:
     image: ${DLSTREAMER_PIPELINE_SERVER_IMAGE}
     container_name: uav-va-dlstreamer-pipeline-server
-    # Host proxy settings reach the container through Docker: Paho (MQTT) ignores no_proxy, so they are unset;
-    # an empty no_proxy entry crashes GLib (validator exit -11), so the list is fixed.
+    # The container only talks to mediamtx, the broker and local files. Docker copies the host proxy settings into it:
+    # the MQTT client ignores no_proxy, so the proxy variables are unset, and an empty entry in the host's no_proxy
+    # crashes GLib (validator exit -11) even without a proxy, so the list is fixed.
     entrypoint: ["env", "-u", "http_proxy", "-u", "https_proxy", "-u", "HTTP_PROXY", "-u", "HTTPS_PROXY", "./run.sh"]
     depends_on:
       - mediamtx
     environment:
       - no_proxy=localhost,127.0.0.1,mediamtx,broker,host.docker.internal,${HOST_IP:-127.0.0.1}
       - NO_PROXY=localhost,127.0.0.1,mediamtx,broker,host.docker.internal,${HOST_IP:-127.0.0.1}
+      - ENABLE_WEBRTC=true
       - ENABLE_RTSP=true
       # where the manager points rtsp_location
       - RTSP_HOST=mediamtx

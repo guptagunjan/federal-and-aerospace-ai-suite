@@ -116,14 +116,14 @@ def test_bind_mount_sources_exist(component, name):
 
 
 @pytest.mark.parametrize("component,name", CASES, ids=IDS)
-def test_build_contexts_stay_inside_the_application_folder(component, name):
-    """A build context in a sibling folder (the SDK) breaks `make pymav-up` as soon as that folder is not there."""
+def test_build_contexts_stay_inside_the_repository(component, name):
+    """A build context outside the repository breaks `make pymav-up`; the SDK folder next to the application is part of it."""
     base = _path(component, name).parent
     outside = []
     for svc, spec in repo.compose_services(_path(component, name)).items():
         build = spec.get("build")
         context = build if isinstance(build, str) else (build or {}).get("context")
-        if context and not (base / context).resolve().is_relative_to(repo.COMPONENTS[component].resolve()):
+        if context and not (base / context).resolve().is_relative_to(repo.ROOT.resolve()):
             outside.append(f"{svc}: build context {context}")
     assert not outside, outside
 

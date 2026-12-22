@@ -23,8 +23,6 @@ def _resolve(source: Path, target: str):
 
 
 def _relative_links_and_anchors_resolve(md):
-    if docs.is_foreign(md):
-        pytest.skip("guide for another product")
     text = md.read_text(encoding="utf-8")
     broken = []
     for line, target in docs.links(text):
@@ -42,7 +40,7 @@ def _relative_links_and_anchors_resolve(md):
 
 
 def test_relative_links_and_anchors_resolve():
-    each(DOCS, _relative_links_and_anchors_resolve)
+    each([md for md in DOCS if not docs.is_foreign(md)], _relative_links_and_anchors_resolve)
 
 
 def _referenced_targets():

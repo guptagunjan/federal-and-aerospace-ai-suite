@@ -101,7 +101,7 @@ def test_caption_length_choices_are_within_what_the_pipeline_accepts(tokens):
 @pytest.mark.parametrize("prompt", ["Describe what you see.", "How many cars, trucks? It's busy - very.", "x", "A" * 400])
 def test_prompts_the_guide_allows_are_accepted_by_the_pipeline(prompt):
     plan = plan_of(camera("cpu", None, captioning={"enabled": True, "device": "cpu", "prompt": prompt}))
-    assert plan.request["parameters"]["captioner_prompt"] == f'"{prompt}"'
+    assert plan.request["parameters"]["captioner_prompt"] == prompt
     assert schema_errors(plan.request["parameters"], VIDEO_PIPELINES[plan.pipeline]) == []
 
 
@@ -134,10 +134,12 @@ def test_a_caption_topic_outside_the_caption_namespace_is_refused(topic):
         plan_of(camera("cpu", "cpu", mqtt_topic=topic))
 
 
-def test_the_overlay_switch_adds_one_parameter_only_when_off():
+def test_the_overlay_switch_only_adds_show_roi_none_to_the_watermark_when_off():
     on, off = plan_of(camera("cpu")), plan_of(camera("cpu", overlay=False))
-    assert "overlay" not in on.request["parameters"] and on.overlay is True
-    assert off.request["parameters"].pop("overlay") == '{"overlay":false}' and off.overlay is False
+    assert on.overlay is True and off.overlay is False
+    assert on.request["parameters"]["overlay_displ_cfg"] == "thickness=6"
+    assert off.request["parameters"].pop("overlay_displ_cfg") == "thickness=6,show-roi=none"
+    on.request["parameters"].pop("overlay_displ_cfg")
     assert on.request == off.request
 
 

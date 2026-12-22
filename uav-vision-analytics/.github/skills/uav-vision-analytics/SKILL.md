@@ -61,7 +61,7 @@ DL Streamer Pipeline Server  (config-{pymavlink,uavsdk}.json: 9 fixed pipelines;
   ├── gvapython (telemetry overlay — altitude, speed, heading, GPS)
   ├── [captioning pipelines] gvagenai on a throttled tee branch (VLM, CPU/GPU, 1 frame / 5 s) → gvametapublish → MQTT uav/caption/<camera>
   ├── gvametaconvert → gvametapublish → MQTT
-  └── gvawatermark → vah264enc (VA-API, gop_size) → rtspclientsink → mediamtx :8555 (path uav-<camera>)
+  └── gvawatermark → vah264enc (VA-API) → rtspclientsink → mediamtx :8555 (path uav-<camera>)
          │
          ▼
   nginx reverse proxy (TLS, self-signed) :443/:80 → REST+UI; :8555 → RTSP passthrough

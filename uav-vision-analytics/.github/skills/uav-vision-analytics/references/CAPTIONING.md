@@ -19,13 +19,11 @@ the pipeline's own MQTT publisher, the other branch is detection + overlay + the
 source ! decodebin3 ! identity sync=true ! tee name=split allow-not-linked=true
 split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert
        ! video/x-raw,format=BGRA,width=[1,896],height=[1,448]
-       ! gvagenai name=captioner model-instance-id=... model-path=... device=CPU|GPU prompt="..." chunk-size=1
-                  generation-config="max_new_tokens=...,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1"
-                  frame-rate=0 metrics=true
-       ! gvametaconvert add-empty-results=true ! gvametapublish name=mqtt_publisher method=mqtt address=broker:1883 ! fakesink sync=false
-split. ! queue ! gvadetect ... ! queue ! gvametaconvert ! gvametapublish name=destination method=file
-       ! queue ! gvapython (telemetry overlay) ! gvafpscounter ! gvawatermark name=watermark ! videoconvert ! vah264enc name=encoder ... ! h264parse
-       ! rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/<path>
+       ! gvagenai name=captioner device=CPU|GPU chunk-size=1 frame-rate=0 metrics=true
+       ! gvametaconvert add-empty-results=true ! gvametapublish name=mqtt_publisher method=mqtt max-connect-attempts=5 ! fakesink sync=false
+split. ! queue ! gvadetect ... ! gvapython (telemetry overlay) ! queue ! gvametaconvert ! gvametapublish name=destination method=file
+       ! queue ! gvafpscounter ! gvawatermark name=watermark ! videoconvert ! vah264enc name=encoder ... ! h264parse
+       ! rtspclientsink name=rtsp_sink protocols=tcp
 ```
 
 Key points when reading/writing this pipeline:
@@ -36,22 +34,22 @@ Key points when reading/writing this pipeline:
 - **MQTT** is published by the pipeline (`gvametapublish name=mqtt_publisher method=mqtt`); the topic is the `mqtt_topic` parameter and the
   message is flat, as with DLSPS 1.0: `{"result": "<caption>", "metrics": {...}, "timestamp": ...}`.
   Do not add a `destination.metadata` of type `mqtt`: it adds a second sink that publishes every frame's detections.
-- DLSPS 2.0 inserts every parameter value as written: the prompt is sent with literal quotes
-  (`"\"Describe what you see.\""`) and the whole `generation-config` string is sent, not only the token count.
+- DLSPS 2.0 sets one whole element property per parameter: the model path, the instance id, the prompt, the
+  `generation-config` string (not only the token count), the topic and the broker address are parameters, not part of
+  the pipeline string. The RTSP branch is the last one because a value is appended to the last element of a branch.
 - `device=CPU|GPU` only: `gvagenai` (OpenVINO GenAI `VLMPipeline`) has no NPU plugin. Never generate `device=NPU`
   for the captioning element.
 
 ## Pipeline Parameters (captioning-enabled pipelines)
 
-| Parameter | Pattern / range | Default | Meaning |
+| Parameter | Pattern / range | Example | Meaning |
 | --- | --- | --- | --- |
 | `captioner_model_path` | `^/home/pipeline-server/resources/ov_models/[A-Za-z0-9_./-]+$` | `.../ov_models/<cpu\|gpu>/InternVL2-1B` | OpenVINO IR VLM folder (see Model Format below) |
 | `captioner_instance_id` | `^[a-z0-9_]+$` | `instvlm_cpu` / `instvlm_gpu` | Shared model instance across cameras using the same model+device |
-| `captioner_prompt` | `^"[A-Za-z0-9 ,.?'-]+"$` (sent quoted) | `"Describe what you see in the scene."` | Letters, digits, spaces, `, . ? ' -` only; `camera_config.py` enforces it, DLSPS 2.0 does not check values |
+| `captioner_prompt` | `^[A-Za-z0-9 ,.?'-]+$` | `Describe what you see in the scene.` | Letters, digits, spaces, `, . ? ' -` only; `camera_config.py` enforces it, DLSPS 2.0 does not check values (it quotes a value with spaces itself) |
 | `captioner_generation_config` | `max_new_tokens=<1-4096>,num_beams=...` | `max_new_tokens=50,...` | Caps caption length and generation time; must finish within the ~5 s frame interval or captions fall behind |
-
-
 | `mqtt_topic` | `^[A-Za-z0-9_/-]+$` (the camera file allows `^uav/caption/[A-Za-z0-9_-]{1,48}$`) | `uav/caption/<camera>` | MQTT topic of the captions |
+| `mqtt_address` | `^host:port$` | `broker:1883` | The broker (`MQTT_HOST:MQTT_PORT` of the container) |
 
 These map 1:1 to a camera's `captioning.model` / `captioning.device` / `captioning.prompt` /
 `captioning.max_new_tokens` in `cameras-*.yaml`: `camera_config.py build_plan()` fills them in; never assemble this

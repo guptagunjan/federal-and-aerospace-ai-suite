@@ -54,9 +54,7 @@ def manager_started(dlsps):
         pytest.skip("the camera file asks for an NPU that this host does not have")
     if any(n.endswith("_gpu") or "_gpu" in n for n in needs) and not glob.glob("/dev/dri/renderD*"):
         pytest.skip("the camera file asks for a GPU that this host does not have")
-    busy = [p.rtsp_path for p in plans if p.rtsp_path in _paths_running(dlsps)]
-    if busy:
-        pytest.skip(f"streams already running: {busy} (stop them first)")
+    _stop_everything(dlsps)
     stack.docker("exec", "-d", stack.DLSPS_CONTAINER, "python3", MANAGER, "--start-now")
     yield plans
     _stop_everything(dlsps)
@@ -71,7 +69,6 @@ def test_start_now_runs_every_enabled_camera_with_the_pipeline_the_file_selects(
     for plan in plans:
         info = dlsps.instance(running[plan.rtsp_path]["id"])
         assert info["version"] == plan.pipeline, plan.camera_id
-        assert (info["request"]["destination"].get("metadata") or {}).get("topic") == (plan.request["destination"].get("metadata") or {}).get("topic"), plan.camera_id
         for key, value in plan.request["parameters"].items():
             assert info["request"]["parameters"].get(key) == value, f"{plan.camera_id}.{key}"
 
@@ -90,7 +87,7 @@ def test_cameras_status_reports_every_camera_as_matching(dlsps, manager_started)
 
 
 @pytest.mark.disruptive
-def test_a_second_start_now_does_not_break_the_running_streams(dlsps, manager_started):
+def test_a_second_start_now_does_not_take_the_streams_from_the_running_ones(dlsps, manager_started):
     plans = manager_started
     first = stack.wait_for(lambda: _all_running(dlsps, plans), 420, 3)
     assert first
@@ -102,6 +99,7 @@ def test_a_second_start_now_does_not_break_the_running_streams(dlsps, manager_st
 
 
 @pytest.mark.disruptive
+@pytest.mark.timeout(400)
 def test_stopping_the_manager_stops_the_cameras(dlsps, manager_started):
     plans = manager_started
     assert stack.wait_for(lambda: _all_running(dlsps, plans), 420, 3)

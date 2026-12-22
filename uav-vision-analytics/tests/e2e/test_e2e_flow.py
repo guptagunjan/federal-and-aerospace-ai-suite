@@ -96,7 +96,7 @@ def test_every_camera_streams_1080p_h264_with_the_keyframe_interval_and_bitrate_
         out = stack.docker_exec(stack.DLSPS_CONTAINER, "sh", "-c", script, timeout=90).stdout.split()
         flags, size = out[:-1], int(out[-1])
         keys = [i for i, f in enumerate(flags) if "K" in f]
-        assert {b - a for a, b in zip(keys, keys[1:])} == {cc.H264_GOP_SIZE}, plan.camera_id
+        assert {b - a for a, b in zip(keys, keys[1:])} == {15}, plan.camera_id
         assert 5e6 <= size * 8 / 6 <= 14e6, f"{plan.camera_id}: {size * 8 / 6e6:.1f} Mbit/s"
         assert len(flags) >= 6 * 20, f"{plan.camera_id}: {len(flags) / 6:.0f} fps"
 
@@ -118,7 +118,8 @@ def test_captioning_cameras_publish_one_flat_caption_per_interval_and_the_others
         client.disconnect()
     assert set(seen) == topics, "a camera without captioning published captions"
     for topic, items in seen.items():
-        assert all(isinstance(p.get("result"), str) and p["result"].strip() and "metrics" in p for _t, p in items), topic
+        bad = [p for _t, p in items if not (isinstance(p.get("result"), str) and p["result"].strip() and "metrics" in p)]
+        assert not bad, f"{topic}: {len(bad)} of {len(items)} messages are not a caption, e.g. {str(bad[0])[:300]}"
         times = [t for t, _p in items]
         assert len(items) / (times[-1] - times[0] + 1e-9) < 0.5 if len(items) > 3 else True, f"{topic}: more than one message per two seconds"
 

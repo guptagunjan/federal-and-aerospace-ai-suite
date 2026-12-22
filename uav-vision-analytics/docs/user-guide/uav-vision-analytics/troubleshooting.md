@@ -312,9 +312,9 @@ See [Manage Pipelines — stop all running pipelines](./how-to-customize/pipelin
 ### Every pipeline goes to `ERROR` with `validator exited with code -11`
 
 DL Streamer Pipeline Server 2.0 starts each pipeline once in a separate validator process. Code `-11` is a crash
-(SIGSEGV) of that process. Behind a corporate proxy the cause is an empty entry in `no_proxy`, for example a value
-that ends with a comma: Docker copies the host's proxy settings (`~/.docker/config.json`) into every container, and
-GLib's proxy resolver, which `rtspclientsink` uses to reach the `mediamtx` RTSP server, crashes on the empty entry.
+(SIGSEGV) of that process. The cause is an empty entry in `no_proxy` (for example a value that ends with a comma):
+Docker copies the host's proxy settings (`~/.docker/config.json`) into every container, and GLib's proxy resolver, which
+`rtspclientsink` uses to reach the `mediamtx` RTSP server, crashes on the empty entry, even when no proxy is set.
 
 The compose files set a clean `no_proxy` for the pipeline server (`localhost,127.0.0.1,mediamtx,broker,...`) and start it
 with `env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY`, because the MQTT client of `gvametapublish` sends
@@ -1066,13 +1066,11 @@ Two settings decide how soon a new feed shows its first embeddings (about
 6-13 s after connecting with the defaults, against 30-40 s before):
 
 - A client can only start decoding at a keyframe, so VSS waits for the next
-  one when it opens the stream. The cameras ask for a keyframe every
-  `H264_GOP_SIZE` frames (`15`, in `scripts/camera_config.py`) through the
-  `gop_size` parameter of the pipeline's own H.264 encoder (set `H264_GOP_SIZE`, or send `gop_size` in a hand-made
-  request). With the image's built-in RTSP chain (a `destination.frame` of type `rtsp`) the option is ignored and the
-  encoder uses its own interval of 90 frames, which is 6-13 s at this frame rate and delays each camera's first
-  embeddings by up to that long. A smaller value starts feeds sooner and raises
-  the video bitrate.
+  one when it opens the stream. The pipelines' own H.264 encoder writes a keyframe every
+  15 frames (`key-int-max=15` of `vah264enc` in `configs/config-*.json`). With the image's built-in RTSP
+  chain (a `destination.frame` of type `rtsp`) the interval would be the encoder's own 90 frames, which is 6-13 s at this
+  frame rate and delays each camera's first embeddings by up to that long. A smaller value starts
+  feeds sooner and raises the video bitrate.
 - VSS embeds a live feed's frames in batches and sends on a partial batch once
   its oldest frame is `VSS_LIVE_BATCH_MAX_AGE_SECONDS` old (default `2` in
   `uav-ground-station/.env`; VSS's own default is `20`).

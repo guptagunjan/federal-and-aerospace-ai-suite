@@ -124,9 +124,10 @@ def test_captioning_parameters():
                                                                  max_new_tokens=70)})[0]
     p = result.request["parameters"]
     assert p["captioner_model_path"] == f"{RES}/ov_models/gpu/gemma-4-E4B-it-int8-ov"
-    assert p["captioner_prompt"] == '"Count the cars."'        # DLSPS 2.0 inserts it as written, so it is quoted here
+    assert p["captioner_prompt"] == "Count the cars."       # DLSPS 2.0 quotes a value with spaces itself
     assert p["captioner_generation_config"].startswith("max_new_tokens=70,")
     assert p["mqtt_topic"] == result.mqtt_topic == "uav/caption/front_camera"
+    assert p["mqtt_address"] == "broker:1883"
     assert "destination" not in result.request
 
 
@@ -143,23 +144,22 @@ def test_without_captions_no_captioner_parameter_is_sent():
 
 # ── the RTSP output (parameters of the pipeline's own encoder and rtspclientsink) ──────────────────────────
 
-def test_stream_is_pushed_to_mediamtx_with_keyframes_and_thickness():
+def test_stream_is_pushed_to_mediamtx_and_the_thickness_is_the_watermark_setting():
     params = request_of({"id": "front_camera"}, thickness="4")["parameters"]
     assert params["rtsp_location"] == "rtsp://mediamtx:8555/uav-front-camera"
-    assert params["gop_size"] == cc.H264_GOP_SIZE == 15
-    assert params["overlay_displ_cfg"] == "thickness=4" and "encoder_bitrate" not in params
+    assert params["overlay_displ_cfg"] == "thickness=4" and not {"gop_size", "encoder_bitrate"} & set(params)
 
 
-def test_gop_and_server_can_be_set_by_the_environment(monkeypatch):
+def test_the_rtsp_server_and_the_broker_come_from_the_environment_of_the_container(monkeypatch):
     import sys
     from lib import repo
     saved = sys.modules["camera_config"]
-    for key, value in {"H264_GOP_SIZE": "60", "RTSP_HOST": "rtsp-server", "RTSP_PORT": "8554"}.items():
+    for key, value in {"RTSP_HOST": "rtsp-server", "RTSP_PORT": "8554", "MQTT_HOST": "host.docker.internal", "MQTT_PORT": "1884"}.items():
         monkeypatch.setenv(key, value)
     try:
         fresh = va._load("camera_config", repo.VA / "scripts" / "camera_config.py")
-        params = fresh.build_plan(fresh.parse_config({"cameras": [{"id": "a"}]}), check_files=False)[0].request["parameters"]
-        assert (params["gop_size"], params["rtsp_location"]) == (60, "rtsp://rtsp-server:8554/uav-a")
+        params = fresh.build_plan(fresh.parse_config({"cameras": [{"id": "a", "captioning": {"enabled": True, "device": "gpu"}}]}), check_files=False)[0].request["parameters"]
+        assert (params["rtsp_location"], params["mqtt_address"]) == ("rtsp://rtsp-server:8554/uav-a", "host.docker.internal:1884")
     finally:
         sys.modules["camera_config"] = saved
 
@@ -169,10 +169,10 @@ def test_stream_path_can_be_chosen():
     assert request_of({"id": "a", "rtsp_path": "my-stream"})["parameters"]["rtsp_location"].endswith(":8555/my-stream")
 
 
-def test_overlay_false_sends_the_overlay_switch_and_nothing_else_changes():
+def test_overlay_false_hides_every_region_in_the_watermark_and_nothing_else_changes():
     on, off = request_of({"id": "a"}), request_of({"id": "a", "overlay": False})
-    assert "overlay" not in on["parameters"] and off["parameters"]["overlay"] == '{"overlay":false}'
-    assert {k: v for k, v in off["parameters"].items() if k != "overlay"} == on["parameters"]
+    assert on["parameters"]["overlay_displ_cfg"] == "thickness=6" and off["parameters"]["overlay_displ_cfg"] == "thickness=6,show-roi=none"
+    assert {k: v for k, v in off["parameters"].items() if k != "overlay_displ_cfg"} == {k: v for k, v in on["parameters"].items() if k != "overlay_displ_cfg"}
     assert plan({"id": "a", "overlay": False})[0].overlay is False
 
 

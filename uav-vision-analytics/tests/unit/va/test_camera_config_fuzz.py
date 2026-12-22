@@ -66,7 +66,7 @@ def test_whatever_is_written_the_request_is_safe_and_valid(seed):
         parameters = plan.request["parameters"]
         for name, value in parameters.items():
             for text in flatten(value):
-                body = text[1:-1] if name == "captioner_prompt" and text[:1] == text[-1:] == '"' else text
+                body = text
                 if name == "camera_caps":
                     body = body.replace("/", "")
                 assert not UNSAFE.search(body.replace("/home/pipeline-server/resources", "")) or name in ("detection_model", "video", "captioner_model_path") and ".." not in body, \
@@ -82,8 +82,16 @@ def test_whatever_is_written_the_request_is_safe_and_valid(seed):
     assert accepted >= 3, "the generator never produced a valid camera: the test would prove nothing"
 
 
-@pytest.mark.parametrize("bad", HOSTILE)
-@pytest.mark.parametrize("field", ["id", "video", "model", "prompt", "rtsp_path", "mqtt_topic"])
+FIELDS = ["id", "video", "model", "prompt", "rtsp_path", "mqtt_topic"]
+
+
+def _is_valid(field, value):
+    return {"id": value in GOOD["id"], "video": value in GOOD["video"], "model": value in GOOD["model"],
+            "prompt": bool(re.fullmatch(r"[A-Za-z0-9 ,.?'-]+", value)), "rtsp_path": value in GOOD["rtsp_path"],
+            "mqtt_topic": value in GOOD["topic"]}[field]
+
+
+@pytest.mark.parametrize("field,bad", [(f, b) for f in FIELDS for b in HOSTILE if not _is_valid(f, b)])
 def test_each_hostile_value_is_refused_in_each_field(field, bad):
     camera = {"id": "cam", "video": "a.avi", "detection": {"device": "cpu"}, "captioning": {"enabled": True, "device": "cpu"}}
     if field == "id":
@@ -98,9 +106,5 @@ def test_each_hostile_value_is_refused_in_each_field(field, bad):
         camera["rtsp_path"] = bad
     else:
         camera["mqtt_topic"] = bad
-    valid = {"id": bad in GOOD["id"], "video": bad in GOOD["video"], "model": bad in GOOD["model"], "prompt": bool(re.fullmatch(r"[A-Za-z0-9 ,.?'-]+", bad)),
-             "rtsp_path": bad in GOOD["rtsp_path"], "mqtt_topic": bad in GOOD["topic"]}[field]
-    if valid:
-        pytest.skip("a valid value")
     with pytest.raises(Exception):
         cc.build_plan(cc.parse_config({"cameras": [camera]}), check_files=False)

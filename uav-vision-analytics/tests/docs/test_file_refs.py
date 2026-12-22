@@ -56,8 +56,6 @@ def _tokens(md):
 
 
 def _files_named_in_the_guide_exist(md):
-    if any(part in str(md) for part in FOREIGN_GUIDES):
-        pytest.skip("guide for another product")
     missing = []
     for number, token, line in _tokens(md):
         if not token.removeprefix("./").startswith(ROOT_DIRS):
@@ -72,7 +70,7 @@ def _files_named_in_the_guide_exist(md):
 
 
 def test_files_named_in_the_guide_exist():
-    each(DOCS, _files_named_in_the_guide_exist)
+    each([md for md in DOCS if not any(part in str(md) for part in FOREIGN_GUIDES)], _files_named_in_the_guide_exist)
 
 
 # ── environment variables ─────────────────────────────────────────────────────
@@ -122,15 +120,14 @@ def _assigned_variables(md):
 
 
 def _environment_variables_named_in_the_guide_are_read_by_the_code(md):
-    if any(part in str(md) for part in FOREIGN_GUIDES + AGENT_FILES):
-        pytest.skip("not a guide for the shipped application")
     known = _known_variables() | GENERIC_ENV
     unknown = [f"line {n}: {v}" for n, v in _assigned_variables(md) if v not in known]
     assert not unknown, "set or tabulated in the guide, read by no compose file, script or backend:\n  " + "\n  ".join(unknown)
 
 
 def test_environment_variables_named_in_the_guide_are_read_by_the_code():
-    each(DOCS, _environment_variables_named_in_the_guide_are_read_by_the_code)
+    each([md for md in DOCS if not any(part in str(md) for part in FOREIGN_GUIDES + AGENT_FILES)],
+         _environment_variables_named_in_the_guide_are_read_by_the_code)
 
 
 # ── ports ─────────────────────────────────────────────────────────────────────

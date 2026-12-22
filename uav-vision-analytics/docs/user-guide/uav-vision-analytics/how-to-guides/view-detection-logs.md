@@ -57,13 +57,14 @@ and confidence scores.
 docker exec uav-va-dlstreamer-pipeline-server sh -c 'tail -n 1 /home/pipeline-server/resources/results.jsonl | jq .'
 
 # Show only frames where at least one object was detected
-docker exec uav-va-dlstreamer-pipeline-server sh -c "tail -n 200 /home/pipeline-server/resources/results.jsonl | jq -c 'select(.objects) | {ts: .timestamp, objects: [.objects[].detection.label]}'"
+docker exec uav-va-dlstreamer-pipeline-server sh -c "tail -n 200 /home/pipeline-server/resources/results.jsonl | jq -c 'select(any(.objects[]; .detection.confidence > 0)) | {ts: .timestamp, objects: [.objects[] | select(.detection.confidence > 0) | .detection.label]}'"
 ```
 
 > [!NOTE]
-> The log is written before the telemetry text is drawn, so `objects` holds only
-> detections, whether or not `overlay` is on. `jq` runs inside the container,
-> which already has it available. To run it from the host instead, see
+> `objects` also lists the telemetry text lines drawn on the frame (`Name`,
+> `Frame`, `ALT`, ...) with confidence `0`; the filter above skips them. `jq`
+> runs inside the container, which already has it available. To run it
+> from the host instead, see
 > [Troubleshooting — jq: command not found](../troubleshooting.md#jq-command-not-found).
 
 ### 3. Copy the log out for offline analysis

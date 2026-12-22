@@ -183,7 +183,7 @@ def test_benchmark_targets_the_same_container_names_and_nginx_as_the_compose_fil
 
 
 def test_benchmark_never_sends_a_metadata_path_outside_resources():
-    """P1: the benchmark starts pipelines through REST, so rc3's path validation applies to it as well."""
+    """P1: the benchmark starts pipelines through REST, so DLSPS 2.0's path validation applies to it as well."""
     text = open(BENCH, encoding="utf-8").read()
     import re
     for match in re.finditer(r'"metadata"\s*:\s*\{[^}]*"path"\s*:\s*"([^"]+)"', text):

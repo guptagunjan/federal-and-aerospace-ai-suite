@@ -106,7 +106,7 @@ def test_the_manage_pipelines_skill_rules_hold_for_every_pipeline():
     for config in ("config-pymavlink", "config-pymavlink-realsense"):
         for p in va.pipeline_config(config):
             for prop, spec in p["parameters"]["properties"].items():
-                assert "type" in spec and "default" in spec and spec.get("element"), f"{p['name']}.{prop}"
+                assert "type" in spec and spec.get("element"), f"{p['name']}.{prop}"
             device = re.search(r"uav_(?:object_detection|camera)_(cpu|gpu|npu)", p["name"]).group(1).upper()
             assert re.search(rf"gvadetect[^!]*device={device}", p["pipeline"]), p["name"]
 
@@ -156,27 +156,18 @@ def test_the_airframe_hook_is_mounted_into_px4_and_the_model_export_is_pinned():
     assert any(pinned.group(1) in e for e in EXPECT["pymavlink-all-devices"]), "the eval names a different ultralytics version"
 
 
-def test_mavlink_router_builds_from_inside_the_application_folder():
-    """eval 1: 'never a sibling repo path'."""
-    assert any("never a sibling repo path" in e for e in EXPECT["pymavlink-all-devices"])
-    context = repo.load_yaml(repo.VA / "docker-compose-pymavlink.yml")["services"]["mavlink-router"]["build"]["context"]
-    assert (repo.VA / context).resolve().is_relative_to(repo.VA.resolve()), f"build context {context} is outside uav-vision-analytics"
-
-
 def test_the_realsense_expectations():
     """eval 'realsense-gpu'."""
     pipelines = {p["name"]: p for p in va.pipeline_config("config-pymavlink-realsense")}
     gpu = pipelines["uav_camera_gpu"]
     gst = gpu["pipeline"]
-    assert "v4l2src name=source device=" in gst
+    assert gst.startswith("v4l2src name=source ! capsfilter name=camera_caps !")
     assert re.search(r"gvadetect device=GPU", gst) and 'ie-config="GPU_THROUGHPUT_STREAMS=1"' in gst
     assert "telemetry-overlay-pymavlink.py" in gst
-    # the eval names model-instance-id=instgpu0: the pipeline takes it as a parameter, whose default must be that value
+    # the eval names model-instance-id=instgpu0: the pipeline takes it as a parameter of the detection element
     case = EXPECT["realsense-gpu"]
-    named = re.search(r"model-instance-id=(\w+)", " ".join(case))
-    assert named, "the eval does not name a model instance id"
-    assert gpu["parameters"]["properties"]["detection_instance_id"]["default"] == named.group(1), \
-        f"eval expects {named.group(1)}, the pipeline default is {gpu['parameters']['properties']['detection_instance_id']['default']}"
+    assert re.search(r"model-instance-id=(\w+)", " ".join(case)), "the eval does not name a model instance id"
+    assert gpu["parameters"]["properties"]["detection_instance_id"]["element"] == {"name": "detection", "property": "model-instance-id"}
 
 
 def test_the_captioning_expectations():

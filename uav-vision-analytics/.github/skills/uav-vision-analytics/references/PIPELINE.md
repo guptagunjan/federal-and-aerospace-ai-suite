@@ -112,17 +112,17 @@ captioning-enabled camera.
 ... ! decodebin3 ! identity sync=true ! tee name=split allow-not-linked=true
 split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! video/x-raw,framerate=1/5 ! videoscale ! videoconvert
        ! video/x-raw,format=BGRA,width=[1,896],height=[1,448]
-       ! gvagenai name=captioner model-instance-id=instvlm_cpu model-path=.../ov_models/<cpu|gpu>/InternVL2-1B device=CPU|GPU
-                  prompt="..." chunk-size=1 generation-config="max_new_tokens=50,num_beams=1,do_sample=false,..." frame-rate=0 metrics=true
-       ! gvametaconvert add-empty-results=true ! gvametapublish name=mqtt_publisher method=mqtt address=broker:1883 ! fakesink sync=false
-split. ! queue ! gvadetect name=detection ... ! queue ! gvametaconvert name=metaconvert
-       ! gvametapublish name=destination method=file ! queue ! gvapython name=overlay ... ! gvafpscounter ! gvawatermark name=watermark displ-cfg=thickness=6
-       ! videoconvert ! vah264enc name=encoder bitrate=10000 rate-control=cbr ... (key-int-max comes from gop_size)
-       ! h264parse ! rtspclientsink name=rtsp_sink protocols=tcp location=rtsp://mediamtx:8555/<path>
+       ! gvagenai name=captioner device=CPU|GPU chunk-size=1 frame-rate=0 metrics=true
+       ! gvametaconvert add-empty-results=true ! gvametapublish name=mqtt_publisher method=mqtt max-connect-attempts=5 ! fakesink sync=false
+split. ! queue ! gvadetect name=detection ... ! gvapython name=overlay ... ! queue ! gvametaconvert name=metaconvert
+       ! gvametapublish name=destination method=file ! queue ! gvafpscounter ! gvawatermark name=watermark
+       ! videoconvert ! vah264enc name=encoder bitrate=10000 key-int-max=15 rate-control=cbr ... ! h264parse
+       ! rtspclientsink name=rtsp_sink protocols=tcp
 ```
 
 Every pipeline ends in its own encoder and `rtspclientsink` (no `appsink`): the image's built-in RTSP chain
-(`destination.frame`) cannot set the bitrate or the keyframe interval. The caption topic is the `mqtt_topic` parameter.
+(`destination.frame`) cannot set the bitrate or the keyframe interval. The model, prompt, topic, broker and stream location are
+parameters (one whole element property each), not part of the string.
 
 ---
 

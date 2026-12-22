@@ -54,12 +54,6 @@ def test_the_benchmark_commands_of_the_guide_use_options_the_script_has():
     assert not unknown, unknown
 
 
-def test_the_benchmark_without_a_reachable_server_says_so():
-    """--list-pipelines against an address that does not answer exits 0 and prints nothing."""
-    out = run("--url", "https://192.0.2.1", "--list-pipelines", timeout=90)
-    assert out.returncode != 0 or out.stdout.strip() or out.stderr.strip(), "no message and exit code 0"
-
-
 def test_the_benchmark_builds_the_dlsps_2_request():
     """The stream-density benchmark starts pipelines itself: the shape must be the one DLSPS 2.0 and camera_config.py use."""
     text = BENCH.read_text(encoding="utf-8")

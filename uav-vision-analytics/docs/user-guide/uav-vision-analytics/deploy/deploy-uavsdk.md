@@ -225,10 +225,13 @@ INSTANCE_ID=$(curl -k -s -X POST \
   -H "Content-Type: application/json" \
   -d '{
     "parameters": {
-      "rtsp_location": "rtsp://mediamtx:8555/uav-nadir-camera",
       "rtsp_url": "rtsp://host.docker.internal:8554/uav-1/nadir",
+      "detection_model": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
       "detection_instance_id": "instcpu_yolo11s",
-      "overlay_label": ["nadir-CPU"]
+      "overlay_label": ["nadir-CPU"],
+      "rtsp_location": "rtsp://mediamtx:8555/uav-nadir-camera",
+      "overlay_displ_cfg": "thickness=6",
+      "detection_log_path": "/dev/null"
     }
   }' | python3 -c "import sys,json; print(json.load(sys.stdin)['instance_id'])")
 echo "Instance ID: $INSTANCE_ID"

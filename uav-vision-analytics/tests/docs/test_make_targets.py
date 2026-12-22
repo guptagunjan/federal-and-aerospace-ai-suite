@@ -79,8 +79,6 @@ def _mentions(text, key):
 
 
 def _make_targets_in_the_guide_exist(md):
-    if any(part in str(md) for part in FOREIGN_GUIDES):
-        pytest.skip("guide for another product")
     own = _own_component(md)
     text = md.read_text(encoding="utf-8")
     known_here = _ROOT_TARGETS[own] | _nearest_makefile_targets(md)
@@ -114,13 +112,11 @@ def _make_targets_in_the_guide_exist(md):
 
 
 def test_make_targets_in_the_guide_exist():
-    each(DOCS, _make_targets_in_the_guide_exist)
+    each([md for md in DOCS if not any(part in str(md) for part in FOREIGN_GUIDES)], _make_targets_in_the_guide_exist)
 
 
 def _make_in_running_text_names_a_real_target(md):
     """Inline `make x` outside code blocks (tables, sentences)."""
-    if any(part in str(md) for part in FOREIGN_GUIDES):
-        pytest.skip("guide for another product")
     everywhere = set().union(*_ROOT_TARGETS.values()) | _nearest_makefile_targets(md)
     bad = []
     for number, line in enumerate(md.read_text(encoding="utf-8").splitlines(), 1):
@@ -133,4 +129,4 @@ def _make_in_running_text_names_a_real_target(md):
 
 
 def test_make_in_running_text_names_a_real_target():
-    each(DOCS, _make_in_running_text_names_a_real_target)
+    each([md for md in DOCS if not any(part in str(md) for part in FOREIGN_GUIDES)], _make_in_running_text_names_a_real_target)

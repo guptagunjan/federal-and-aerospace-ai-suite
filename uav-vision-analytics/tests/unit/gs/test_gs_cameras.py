@@ -44,7 +44,7 @@ def front_v2(**kw):
         "video": "/home/pipeline-server/resources/videos/uav_sample_front.avi",
         "detection_model": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
         "captioner_model_path": "/home/pipeline-server/resources/ov_models/gpu/InternVL2-1B",
-        "captioner_prompt": '"Describe what you see."',
+        "captioner_prompt": "Describe what you see.",
         "captioner_generation_config": "max_new_tokens=70,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1",
         "overlay_label": ["front-camera-NPU-GPU-Caption"]}, **kw)
 
@@ -74,11 +74,11 @@ def test_a_dlsps_2_camera_without_captions_has_no_topic(client, uav):
     assert cam["captioning"] is False and cam["mqtt_topic"] is None and cam["vlm_device"] is None
 
 
-def test_a_dlsps_2_live_camera_shows_its_size_and_rate(client, uav):
+def test_a_dlsps_2_live_camera_shows_its_size(client, uav):
     uav.instances.append(fakes.instance("uav_camera_npu", "uav-cam", v2=True, parameters={
         "device": "/dev/video0", "camera_caps": "video/x-raw,width=640,height=480,framerate=15/1", "overlay_label": ["cam-NPU"]}))
     cam = cameras(client)["cameras"][0]
-    assert cam["device"] == "/dev/video0" and cam["camera_size"] == "640x480" and cam["frame_rate"] == 15
+    assert cam["device"] == "/dev/video0" and cam["camera_size"] == "640x480"
 
 
 def test_a_dlsps_1_request_is_still_understood(client, uav):
@@ -132,9 +132,9 @@ def test_overlay_false_is_reported(client, uav):
     assert cameras(client)["cameras"][0]["overlay"] is False
 
 
-def test_overlay_false_is_reported_from_the_dlsps_2_parameter(client, uav):
-    uav.instances.append(fakes.instance("uav_object_detection_cpu", "uav-a", v2=True, parameters={"overlay": '{"overlay":false}'}))
-    uav.instances.append(fakes.instance("uav_object_detection_cpu", "uav-b", v2=True, parameters={"overlay_label": ["b"]}))
+def test_overlay_false_is_reported_from_the_dlsps_2_display_config(client, uav):
+    uav.instances.append(fakes.instance("uav_object_detection_cpu", "uav-a", v2=True, parameters={"overlay_displ_cfg": "thickness=6,show-roi=none"}))
+    uav.instances.append(fakes.instance("uav_object_detection_cpu", "uav-b", v2=True, parameters={"overlay_label": ["b"], "overlay_displ_cfg": "thickness=6"}))
     assert {c["camera"]: c["overlay"] for c in cameras(client)["cameras"]} == {"uav-a": False, "uav-b": True}
 
 

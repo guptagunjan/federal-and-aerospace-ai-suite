@@ -61,7 +61,7 @@ the DL Streamer Pipeline Server image. `--no-report` turns it off, `--report-dir
 
 | Folder | Tier | Answers |
 | --- | --- | --- |
-| `static/` | files only | Do compose files, ports, nginx, pipelines, Makefiles and tags agree with each other and with DLSPS rc3? |
+| `static/` | files only | Do compose files, ports, nginx, pipelines, Makefiles and tags agree with each other and with DLSPS 2.0? |
 | `docs/` | guides against code | Do links, make targets, file names, snippets, REST examples, ports and tags in the guides exist and work? |
 | `skills/` | agent skills | Do skills, their evals and the skills-validation script say what the code does? |
 | `unit/va`, `unit/gs` | code with fakes | Camera file parser, request builder, pipeline manager, overlay; ground-station backend (fake pipeline server and relay) |

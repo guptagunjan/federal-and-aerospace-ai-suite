@@ -21,26 +21,10 @@ class Regions(list):
         return list(self)
 
 
-class Buffer:
-    def __init__(self, meta=True):
-        self.meta, self.removed = (object() if meta else None), []
-
-    def get_meta(self, _api):
-        return self.meta
-
-    def remove_meta(self, meta):
-        self.removed.append(meta)
-        return True
-
-
 class Frame:
     def __init__(self, width=1920, height=1080):
         self.regions = Regions()
-        self._VideoFrame__buffer = Buffer()
         self._info = types.SimpleNamespace(width=width, height=height)
-
-    def remove_region(self, roi):
-        self.regions.remove(roi)
 
     def video_info(self):
         return self._info
@@ -52,9 +36,7 @@ class Frame:
 
 
 def _load(name, filename, monkeypatch, extra_modules=None):
-    gobject = types.SimpleNamespace(type_from_name=lambda name: name)
-    modules = {"gstgva": types.SimpleNamespace(VideoFrame=Frame), "gi": types.SimpleNamespace(),
-               "gi.repository": types.SimpleNamespace(GObject=gobject)}
+    modules = {"gstgva": types.SimpleNamespace(VideoFrame=Frame)}
     modules.update(extra_modules or {})
     for key, module in modules.items():
         monkeypatch.setitem(sys.modules, key, module)
@@ -185,22 +167,3 @@ def test_the_guide_describes_what_the_scripts_really_do():
                  "VFR_HUD", "GPS_RAW_INT"):
         assert name in guide, f"guide does not mention {name}"
         assert name in source, f"{name} is gone from the overlay script but the guide still describes it"
-
-
-@pytest.mark.parametrize("fixture,receiver", [("pymav", "MavlinkReceiver")])
-def test_overlay_false_hides_boxes_and_text_but_leaves_the_frame_otherwise_alone(request, monkeypatch, fixture, receiver):
-    """Runs after the detection log: the boxes (regions and the analytics meta gvawatermark draws) go, no text is added."""
-    module = request.getfixturevalue(fixture)
-    monkeypatch.setattr(getattr(module, receiver), "start", lambda self: None)
-    overlay = module.DrawDynamicText("cam", overlay=False)
-    frame = Frame()
-    frame.add_region(100, 100, 50, 50, "car")
-    meta = frame._VideoFrame__buffer.meta
-    assert overlay.process_frame(frame) is True
-    assert frame.regions == [] and frame._VideoFrame__buffer.removed == [meta]
-
-
-def test_both_overlay_scripts_take_the_overlay_switch():
-    for name in ("telemetry-overlay-pymavlink.py", "telemetry-overlay-uavsdk.py"):
-        text = (repo.VA / "gvapython" / name).read_text(encoding="utf-8")
-        assert "overlay=True):" in text and "if not self.overlay" in text and "remove_meta" in text, name

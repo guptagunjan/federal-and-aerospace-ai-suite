@@ -166,18 +166,24 @@ def instance_id(reply) -> str:
     return data["instance_id"] if isinstance(data, dict) else data
 
 
-def pipeline_body(*, path: str, video="uav_sample_front.avi", extra=None, destination_extra=None) -> dict:
+def pipeline_body(*, path: str, video="uav_sample_front.avi", extra=None) -> dict:
     """A start request for the file-source pipelines, in the shape the pipeline manager sends.
 
-    DLSPS 2.0 replaces the whole `location` property of the source, so the video needs its full path; the pipeline pushes
-    its own stream to `rtsp_location` (no destination.frame). `destination_extra` is only for a detection-log file."""
+    DLSPS 2.0 sets whole element properties and applies no schema defaults, so every parameter the pipeline needs is sent,
+    with full paths; the pipeline pushes its own stream to `rtsp_location` (no destination.frame)."""
     video = video if video.startswith("/") else f"{RESOURCES}/videos/{video}"
-    body = {"parameters": {"video": video, "rtsp_location": f"rtsp://mediamtx:8555/{path}", **(extra or {})}}
-    if destination_extra:
-        body["destination"] = destination_extra
-    return body
+    return {"parameters": {"video": video, "rtsp_location": f"rtsp://mediamtx:8555/{path}",
+                           "detection_model": f"{RESOURCES}/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
+                           "detection_instance_id": "insttest_yolo11s", "overlay_label": ["uav-test"],
+                           "overlay_displ_cfg": "thickness=6", "detection_log_path": "/dev/null", **(extra or {})}}
 
 
+def caption_extra(topic: str, device="cpu", max_new_tokens=30) -> dict:
+    """The extra parameters of a captioning pipeline (uav_object_detection_<det>_<cap>), as the pipeline manager sends them."""
+    return {"captioner_model_path": f"{RESOURCES}/ov_models/{device}/InternVL2-1B", "captioner_instance_id": f"insttest_vlm_{device}",
+            "captioner_prompt": "Describe the scene in one sentence.",
+            "captioner_generation_config": f"max_new_tokens={max_new_tokens},num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1",
+            "mqtt_topic": topic, "mqtt_address": "broker:1883"}
 def rtsp_probe(url: str, timeout=15):
     """{'codec_name', 'width', 'height'} of the first video stream, or None."""
     if not have("ffprobe"):

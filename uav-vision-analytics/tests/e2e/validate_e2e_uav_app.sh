@@ -201,10 +201,11 @@ if ! echo "${REGISTERED}" | grep -qw "${TARGET_PIPELINE}"; then
 fi
 MQTT_TOPIC="uav/caption/e2e_validation"
 
+# DLSPS 2.0 sets whole element properties and applies no schema defaults: every parameter is sent
 if [ -n "$CAP_DEVICE" ]; then
-    PAYLOAD='{"destination":{"frame":{"type":"rtsp","path":"uav-e2e-stream","encoding":"h264"},"metadata":{"type":"mqtt","topic":"'"${MQTT_TOPIC}"'"}},"parameters":{"video":"/home/pipeline-server/resources/videos/uav_sample_front.avi","overlay_label":["UAV_E2E_Validation"]}}'
+    PAYLOAD='{"parameters":{"video":"/home/pipeline-server/resources/videos/uav_sample_front.avi","detection_model":"/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml","detection_instance_id":"inste2e_yolo11s","overlay_label":["UAV_E2E_Validation"],"rtsp_location":"rtsp://mediamtx:8555/uav-e2e-stream","overlay_displ_cfg":"thickness=6","detection_log_path":"/dev/null","captioner_model_path":"/home/pipeline-server/resources/ov_models/'"${CAP_DEVICE}"'/InternVL2-1B","captioner_instance_id":"inste2e_vlm","captioner_prompt":"Describe the scene in one sentence.","captioner_generation_config":"max_new_tokens=30,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1","mqtt_topic":"'"${MQTT_TOPIC}"'","mqtt_address":"broker:1883"}}'
 else
-    PAYLOAD='{"destination":{"frame":{"type":"rtsp","path":"uav-e2e-stream","encoding":"h264"}},"parameters":{"video":"/home/pipeline-server/resources/videos/uav_sample_front.avi","overlay_label":["UAV_E2E_Validation"]}}'
+    PAYLOAD='{"parameters":{"video":"/home/pipeline-server/resources/videos/uav_sample_front.avi","detection_model":"/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml","detection_instance_id":"inste2e_yolo11s","overlay_label":["UAV_E2E_Validation"],"rtsp_location":"rtsp://mediamtx:8555/uav-e2e-stream","overlay_displ_cfg":"thickness=6","detection_log_path":"/dev/null"}}'
 fi
 
 INSTANCE_ID=$(curl -k -s --noproxy "*" -X POST "${BASE_URL}/pipelines/user_defined_pipelines/${TARGET_PIPELINE}" \

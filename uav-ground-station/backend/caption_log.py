@@ -102,9 +102,11 @@ class _Subscriber:
             return
         text = None
         if isinstance(payload, dict):
-            # 1.0 payload: {"metadata": {"result": ...}, "metrics": ...}; 2.0 (gvametapublish): {"result": ..., "metrics": ...}
+            # Real gvagenai/mqtt_publisher payloads look like:
+            #   {"metadata": {"result": "<caption text>"}, "metrics": {...}}
+            # and gvametapublish (DLSPS 2.0) sends {"result": "<caption text>", "metrics": {...}}.
             # Older/synthetic test payloads used flatter shapes; keep those as
-            # fallbacks so this stays compatible with both.
+            # fallbacks so this stays compatible with all of them.
             metadata = payload.get("metadata")
             if isinstance(metadata, dict):
                 text = metadata.get("result") or metadata.get("caption") or metadata.get("text")

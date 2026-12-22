@@ -65,7 +65,7 @@ def test_the_parameters_the_guide_lists_for_each_family_are_the_shipped_ones():
     cam = set(by_name(data, "uav_camera_npu")["parameters"]["properties"])
     for name in det | (vlm - det) | (cam - det):
         assert f"`{name}`" in section, f"the guide's parameter table does not name {name}"
-    assert vlm - det == {"captioner_model_path", "captioner_instance_id", "captioner_prompt", "captioner_generation_config", "mqtt_topic"}
+    assert vlm - det == {"captioner_model_path", "captioner_instance_id", "captioner_prompt", "captioner_generation_config", "mqtt_topic", "mqtt_address"}
     assert cam - det == {"device", "camera_caps"} and "video" not in cam
 
 

@@ -1,6 +1,4 @@
 #!/bin/bash
-# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
-# SPDX-License-Identifier: Apache-2.0
 # ==============================================================================
 # UAV Vision Analytics - Stream Density Benchmark
 #
@@ -188,9 +186,7 @@ api()        { curl -k -s --connect-timeout 5 --max-time 30 "$@"; }
 get_status() { api "${BASE_URL}/pipelines/status"; }
 
 if [ "${LIST_ONLY:-false}" == "true" ]; then
-    listing=$(api "${BASE_URL}/pipelines") && names=$(jq -r '.[].version' <<< "$listing" 2>/dev/null | sort)
-    if [ -z "$names" ]; then echo "[ERROR] No pipeline list from ${BASE_URL}: is the stack running? (--url / HOST_IP)"; exit 1; fi
-    echo "$names"
+    api "${BASE_URL}/pipelines" | jq -r '.[].version' | sort
     exit 0
 fi
 
@@ -623,9 +619,6 @@ stop_all_pipelines() {
     sleep 2   # let the devices release their resources
 }
 
-# DLSPS 2.0 request shape: every value sets one property of a named element of the pipeline (config-*.json), so the
-# video is the full path, the prompt is quoted, the generation-config is the whole string and the overlay label is a list.
-# The pipeline pushes its own RTSP stream (rtsp_location, to the mediamtx sidecar) and publishes captions to mqtt_topic.
 build_payload() {
     local x=$1 video=$2
     jq -n -c \
@@ -638,14 +631,16 @@ build_payload() {
         --argjson cap "$CAPTION_ENABLED" \
         --arg vlm "$VLM_PATH" \
         --arg vlm_inst "$VLM_INSTANCE_ID" \
-        --arg prompt "\"${CAP_PROMPT}\"" \
+        --arg prompt "$CAP_PROMPT" \
         --arg gen "max_new_tokens=${CAP_TOKENS},num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1" \
-        --arg topic "uav/caption/bench_${x}" '
+        --arg topic "uav/caption/bench_${x}" \
+        --arg mqtt "${MQTT_HOST:-broker}:${MQTT_PORT:-1883}" '
         {
           parameters: ({ video: $video, detection_model: $det_model, detection_instance_id: $inst,
-                         overlay_label: [$label], rtsp_location: $location, overlay_displ_cfg: $displ }
+                         overlay_label: [$label], rtsp_location: $location, overlay_displ_cfg: $displ,
+                         detection_log_path: "/dev/null" }
                        + (if $cap then { captioner_model_path: $vlm, captioner_instance_id: $vlm_inst, captioner_prompt: $prompt,
-                                         captioner_generation_config: $gen, mqtt_topic: $topic }
+                                         captioner_generation_config: $gen, mqtt_topic: $topic, mqtt_address: $mqtt }
                           else {} end))
         }'
 }
@@ -663,8 +658,7 @@ launch_streams() {
             echo "[ERROR] Stream #$x was rejected (HTTP $code): $body"
             return 1
         fi
-        id=$(jq -r 'if type == "object" then .instance_id else . end' <<< "$body" 2>/dev/null)
-        if [ -z "$id" ] || [ "$id" == "null" ]; then echo "[ERROR] Stream #$x: the reply has no instance id: $body"; return 1; fi
+        id=$(jq -r '.instance_id' <<< "$body")
         LAUNCHED_IDS+=("$id")
         sleep 0.2
     done
