@@ -111,7 +111,7 @@ The cameras come from [`configs/cameras-pymavlink.yaml`](configs/cameras-pymavli
 detect objects, whether a VLM writes scene captions (device, model, prompt) and whether detections are drawn on the stream.
 The shipped file has three cameras (`front_camera`, `bottom_camera`, `back_camera`), detection on the NPU and captions from
 the VLM on the GPU, so arming the vehicle is all that is needed. After editing the file, `make check-cameras` validates
-it, `make start-rtsp` (or disarm and arm again) applies it, and `make cameras-status` compares the file with what is
+it, `make start-rtsp` (stop the running one first; or disarm and arm again) applies it, and `make cameras-status` compares the file with what is
 running. See [Configure the Cameras](docs/user-guide/uav-vision-analytics/how-to-customize/camera-management/configure-cameras.md).
 
 Streams are published as `rtsp://<HOST_IP>:8555/uav-<camera>` (for example `uav-front-camera`) and the captions of a
