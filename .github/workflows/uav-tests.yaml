@@ -109,7 +109,7 @@ jobs:
           persist-credentials: false
 
       - name: Run the PR suite
-        run: make -C uav-vision-analytics/tests test-pr
+        run: make -C uav-vision-analytics/tests test
 
       - name: Upload the test report
         if: always()

@@ -118,6 +118,10 @@ Download and export the YOLO11s detection model to OpenVINO™ FP16 IR:
 make model
 ```
 
+If `make model` fails with a `torch.jit.trace` error (a package downloaded from a release tag without the `torch` pin), run
+`echo 'torch<2.16' >> resources/requirements.txt && rm -rf resources/venv` and then `make model` again; see
+[troubleshooting](../troubleshooting.md).
+
 Download and convert the VLM that writes the scene captions (InternVL2-1B, OpenVINO™ IR for the CPU and the GPU). The shipped `configs/cameras-pymavlink.yaml` turns captions on for two cameras, so this step is needed for the default setup:
 
 ```bash

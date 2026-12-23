@@ -22,13 +22,16 @@ heavy, disruptive or hardware-bound is opt-in and says why it skipped.
 
 | Tier | Folder | Tests | Runs on | Time |
 | --- | --- | --- | --- | --- |
-| static | `static/` | 343 | every change | seconds |
-| docs | `docs/` | 455 | every change | seconds |
-| skills | `skills/` | 109 | every change | seconds |
-| unit | `unit/` | 622 | every change | seconds |
-| live | `live/` | 137 | a deployed stack: before a release, after a change to compose, nginx, pipelines, manager or backend | about 30 s; with `UAV_TESTS_DISRUPTIVE=1` about 2 min |
-| customize | `customize/` | 199 | extra: after a change to a guide, the camera file, scripts or pipelines | about 40 s; heavy adds captions |
-| e2e | `e2e/` | 16 | release candidate, fresh machine | model export, image pulls and stack starts: long |
+| static | `static/` | 397 | `make test` (every change) | seconds |
+| docs | `docs/` | 373 | `make test` | seconds |
+| skills | `skills/` | 123 | `make test` | seconds |
+| unit | `unit/` | 768 | `make test` | seconds |
+| package | `package/` | 46 | `make test` | about 20 s (builds and unzips the ZIP) |
+| live | `live/` | 139 | `make test-live`: a deployed stack | under 4 min together with customize; no test takes more than 40 s |
+| customize | `customize/` | 202 | `make test-live` | see live |
+| e2e | `e2e/` | 17 | `make test-e2e`: release candidate, fresh machine | model export, image pulls and stack starts: long |
+
+`make test` runs about 1700 tests in under a minute. Every test has a 120 s limit (`pytest.ini`); the longest live wait is 100 s.
 
 Which tiers a change needs:
 
@@ -37,14 +40,14 @@ Which tiers a change needs:
 | any file | `make test` |
 | a guide or skill | `make test` (docs, skills) |
 | `docker-compose-*.yml`, `configs/nginx`, `.env.example`, `Makefile` | `make test`, then `make test-live` |
-| `scripts/camera_config.py`, `cameras-pymavlink.yaml`, `config-*.json` | `make test`, `make test-live`, `make test-customize` |
-| `scripts/mavlink_pipeline_manager.py` | `make test`, `make test-live-disruptive` |
+| `scripts/camera_config.py`, `cameras-pymavlink.yaml`, `config-*.json` | `make test`, `make test-live` |
+| `scripts/mavlink_pipeline_manager.py` | `make test`, `make test-live` |
 | `gvapython/telemetry-overlay-pymavlink.py` | `make test`, `make test-live` |
 | `uav-ground-station/backend` or compose | `make test`, `make test-live` |
-| a new DLSPS image tag | `make test-release` |
-| a release candidate | `make test-release`, then `make test-e2e` on a clean host |
+| a new DLSPS image tag | `make test-all` |
+| a release candidate | `make test-all`, then `make test-e2e` on a clean host |
 
-Customization tests are extra on purpose: they take longer, start pipelines and need the stack for their live part.
+The `customize` tests follow the customization guides on the running stack, so they run with `make test-live`.
 
 ## Scenario catalog
 
@@ -155,6 +158,32 @@ size and a running clock**, camera discovery, clean teardown. It writes each PAS
 come from `DET_DEVICE_CHOICE`, `CAPTIONING_CHOICE`, `GROUND_STATION_CHOICE`, `GS_VSS_DEVICE_CHOICE`, `E2E_KEEP_STACK`,
 `E2E_DASHBOARD_STREAM`, `E2E_PYTHON`.
 
+## The validation team's 88 manual cases
+
+| Cases | What | Covered by |
+| --- | --- | --- |
+| 1-4 | `make init`, `model`, `pymav-up`, `vlm-model` | `e2e/`, `unit/va/test_make_init.py`, `static/test_makefiles.py` |
+| 5-11, 22-30 | standalone Option A (managed RTSP) and B (REST) on CPU, GPU, NPU, looped file, RealSense | `live/test_live_va_manager.py`, `live/test_live_va_pipelines.py`, `customize/test_cust_live.py` (device matrix; GPU and NPU need those devices) |
+| 12-17, 31-36 | MAVSDK path on CPU, GPU, NPU | `static/test_uavsdk_mode.py` (CPU, GPU and NPU pipelines identical but for device; RTSP source; proxy variables), `unit/va/test_camera_matrix.py` (SDK cameras file) |
+| 18-21 | PTL platform, benchmarking | `customize/test_cust_scripts.py` (benchmark script); the platform itself is hardware |
+| 37, 40, 41 | search videos, flight summary, search tab | `live/test_live_gs.py` (search, summary PDF), `unit/gs/test_gs_vss_search.py`, `unit/gs/test_gs_vss_live_sync_reconcile.py`, `unit/gs/test_gs_summary.py` |
+| 38 | two UAV hosts at once | `unit/gs/test_gs_sessions.py`, `live/test_live_gs.py` |
+| 39 | ground-station guide and services | `docs/test_gs_guide_matches_compose.py`, `live/test_live_gs.py` (services running and healthy, 8 VSS containers) |
+| 42 | long runs | `customize/test_cust_live.py` (several pipelines, one log); not a 12 h run |
+| 43, 44 | camera file errors, `.env` changes | `unit/va/test_camera_config_*.py`, `unit/va/test_camera_config_main.py`, `static/test_hygiene.py` |
+| 45-47 | live captioning on three platforms | `live/test_live_va_pipelines.py` (caption on MQTT), `unit/gs/test_gs_naming_and_captions.py`; the platforms are hardware |
+| 48-80 | each of front, bottom, back camera: enabled, overlay, video, device, captioning on/off, caption device, tokens, prompt | `unit/va/test_camera_matrix.py` (every setting, every camera, and that no other camera changes), `customize/test_cust_cameras.py`, `customize/test_cust_live.py` |
+| 81-83 | SDK nadir, forward, rear cameras | `unit/va/test_camera_matrix.py`, `static/test_uavsdk_mode.py` |
+| 84, 85 | edgepack blueprint, open network | outside this repository |
+| 86 | RealSense camera | `static/test_pipeline_contract.py` (RealSense pipelines); the camera is hardware (`needs_camera`) |
+| 87 | documentation | `docs/` (links, files, snippets, targets, REST examples, ground-station guide) |
+| 88 | objects detected in the UI | `customize/test_cust_live.py::test_objects_are_detected_in_each_sample_video`, `e2e/` (dashboard in a browser) |
+
+Cases 12, 15, 39, 41, 49, 87 and 88 were reported failed. What was found: case 12 and 15 could not be reproduced without the SDK; the
+MAVSDK CPU pipeline runs at about 28 fps on a test RTSP stream. A pipeline server behind a proxy crashes with a segmentation fault when the
+RTSP host is not in `no_proxy`; this is now in the troubleshooting guide and a test keeps the compose file's `no_proxy` right. Cases 39, 41,
+87, 88 and 49 pass in the suite with the ground station started with `make up-vss`; the exact failing step was not given.
+
 ## Report
 
 Each run writes `report.html`, `report.md`, `report.json` and `junit.xml` (see [README.md](README.md)): per test its
@@ -174,11 +203,7 @@ Also fixed after running the live and customize tiers on this branch: `calc_stre
 unreachable server (now an error, exit 1); a second pipeline manager aborted the running cameras (one manager per container, a second
 one refuses to start); the guide and two skills said a pattern violation is answered with `400` (the pipeline server answers `500 Unexpected error`).
 
-Expected to fail, not fixed here:
-
-| Test | Finding |
-| --- | --- |
-| `static/test_compose.py::test_build_contexts_stay_inside_the_application_folder`, `skills/test_skill_rules.py::test_mavlink_router_builds_from_inside_the_application_folder` (`xfail`, strict) | `docker-compose-pymavlink.yml` builds `mavlink-router` from `../uav-mission-compute-sdk/...`. Removing the SDK folder breaks `make pymav-up`. The tests start failing loudly when the dependency is removed. |
+Also fixed: `docker-compose-pymavlink.yml` built `mavlink-router` from `../uav-mission-compute-sdk/...`, so deleting the SDK folder broke `make pymav-up`. The app now builds it from its own `configs/mavlink-router/Dockerfile`; the two tests that tracked this (`xfail`) pass.
 
 Not tested because not possible on every machine: real camera input (`needs_camera`), NPU/GPU on hosts without them,
 Gemma and other model downloads (`heavy`), the e2e script in the PR run on a GPU/NPU host (CI runs it CPU-only on a hosted runner).

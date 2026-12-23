@@ -29,7 +29,7 @@ def running(cleanup_pipelines):
     reply = cleanup_pipelines.start(CPU, stack.pipeline_body(path=stream))
     assert reply.status_code == 200, reply.text
     instance = reply.json()
-    assert cleanup_pipelines.wait_running(instance, 120), cleanup_pipelines.state(instance)
+    assert cleanup_pipelines.wait_running(instance, 90), cleanup_pipelines.state(instance)
     return cleanup_pipelines, instance, stream
 
 
@@ -88,7 +88,7 @@ def test_two_pipelines_run_side_by_side_on_different_paths(cleanup_pipelines):
         ids.append(reply.json())
     assert len(set(ids)) == 2
     for instance in ids:
-        assert cleanup_pipelines.wait_running(instance, 120), cleanup_pipelines.state(instance)
+        assert cleanup_pipelines.wait_running(instance, 90), cleanup_pipelines.state(instance)
 
 
 def test_a_second_start_on_a_used_stream_path_ends_in_error(cleanup_pipelines):
@@ -96,7 +96,7 @@ def test_a_second_start_on_a_used_stream_path_ends_in_error(cleanup_pipelines):
     (camera_config rejects duplicates) and nobody should POST a camera twice."""
     stream = path()
     first = cleanup_pipelines.start(CPU, stack.pipeline_body(path=stream)).json()
-    assert cleanup_pipelines.wait_running(first, 120)
+    assert cleanup_pipelines.wait_running(first, 90)
     second = cleanup_pipelines.start(CPU, stack.pipeline_body(path=stream))
     if second.status_code == 200:
         end = cleanup_pipelines.wait_state(second.json(), {"ERROR", "ABORTED"}, 60)
@@ -130,7 +130,7 @@ def test_a_metadata_path_below_the_resources_folder_is_accepted(cleanup_pipeline
     try:
         reply = cleanup_pipelines.start(CPU, body)
         assert reply.status_code == 200, reply.text
-        assert cleanup_pipelines.wait_running(reply.json(), 120)
+        assert cleanup_pipelines.wait_running(reply.json(), 90)
         cleanup_pipelines.stop(reply.json())
     finally:
         stack.docker_exec(stack.DLSPS_CONTAINER, "rm", "-f", log)
@@ -195,14 +195,14 @@ def test_a_second_pipeline_on_the_npu_name_is_known_even_without_an_npu(dlsps):
 def test_the_gpu_pipeline_runs(cleanup_pipelines):
     reply = cleanup_pipelines.start("uav_object_detection_gpu", stack.pipeline_body(path=path(), extra={"detection_instance_id": "instgpu_test"}))
     assert reply.status_code == 200, reply.text
-    assert cleanup_pipelines.wait_running(reply.json(), 180), "no RUNNING within 180 s"
+    assert cleanup_pipelines.wait_running(reply.json(), 90), "no RUNNING within 90 s"
 
 
 @pytest.mark.needs_npu
 def test_the_npu_pipeline_runs(cleanup_pipelines):
     reply = cleanup_pipelines.start("uav_object_detection_npu", stack.pipeline_body(path=path(), extra={"detection_instance_id": "instnpu_test"}))
     assert reply.status_code == 200, reply.text
-    assert cleanup_pipelines.wait_running(reply.json(), 240), "no RUNNING within 240 s"
+    assert cleanup_pipelines.wait_running(reply.json(), 90), "no RUNNING within 90 s"
 
 
 # ── captioning (needs the VLM) ───────────────────────────────────────────────
@@ -213,8 +213,8 @@ def test_a_caption_reaches_mqtt_on_the_requested_topic(cleanup_pipelines, host_i
     body = stack.pipeline_body(path=path(), extra={"mqtt_topic": topic, "captioner_max_new_tokens": 30})
     reply = cleanup_pipelines.start("uav_object_detection_cpu_cpu", body)
     assert reply.status_code == 200, reply.text
-    assert cleanup_pipelines.wait_running(reply.json(), 300)
-    message = stack.mqtt_first_message(host_ip, topic, timeout=240)
+    assert cleanup_pipelines.wait_running(reply.json(), 90)
+    message = stack.mqtt_first_message(host_ip, topic, timeout=90)
     assert message, "no caption within 240 s"
     assert message[1].strip(), "empty caption"
 

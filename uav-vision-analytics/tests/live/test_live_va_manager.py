@@ -12,8 +12,7 @@ import pytest
 
 from lib import repo, stack, va
 
-# The tests wait up to 420 s for every camera (VLM loads one after the other), more than the default 120 s.
-pytestmark = [pytest.mark.needs_docker, pytest.mark.timeout(600)]
+pytestmark = [pytest.mark.needs_docker]
 CAMERAS_FILE = repo.VA / "configs/cameras-pymavlink.yaml"
 MANAGER = "/home/pipeline-server/scripts/pipeline_manager.py"
 
@@ -42,7 +41,7 @@ def _all_running(dlsps, plans):
 def _stop_everything(dlsps):
     stack.docker_exec(stack.DLSPS_CONTAINER, "pkill", "-f", "pipeline_manager.py")
     # the manager stops its cameras before it exits and holds the single-instance lock until then
-    stack.wait_for(lambda: stack.docker_exec(stack.DLSPS_CONTAINER, "pgrep", "-f", "pipeline_manager.py").returncode != 0 or None, 180, 2)
+    stack.wait_for(lambda: stack.docker_exec(stack.DLSPS_CONTAINER, "pgrep", "-f", "pipeline_manager.py").returncode != 0 or None, 60, 2)
     for inst in dlsps.status():
         if inst.get("state") in ("RUNNING", "QUEUED", "STARTING"):
             dlsps.stop(inst["id"])
@@ -69,7 +68,7 @@ def manager_started(dlsps):
 def test_start_now_runs_every_enabled_camera_with_the_pipeline_the_file_selects(dlsps, manager_started):
     plans = manager_started
     assert plans, "the camera file enables no camera"
-    running = stack.wait_for(lambda: _all_running(dlsps, plans), 420, 3)
+    running = stack.wait_for(lambda: _all_running(dlsps, plans), 100, 3)
     assert running, f"not all started: {sorted(_paths_running(dlsps))} of {[p.rtsp_path for p in plans]}"
     for plan in plans:
         info = dlsps.instance(running[plan.rtsp_path]["id"])
@@ -81,7 +80,7 @@ def test_start_now_runs_every_enabled_camera_with_the_pipeline_the_file_selects(
 @pytest.mark.disruptive
 def test_cameras_status_reports_every_camera_as_matching(dlsps, manager_started):
     plans = manager_started
-    stack.wait_for(lambda: _all_running(dlsps, plans), 420, 3)
+    stack.wait_for(lambda: _all_running(dlsps, plans), 100, 3)
     time.sleep(5)
     out = stack.docker_exec(stack.DLSPS_CONTAINER, "python3", MANAGER, "--status", timeout=90)
     assert out.returncode == 0, out.stdout + out.stderr
@@ -94,7 +93,7 @@ def test_cameras_status_reports_every_camera_as_matching(dlsps, manager_started)
 @pytest.mark.disruptive
 def test_a_second_start_now_does_not_break_the_running_streams(dlsps, manager_started):
     plans = manager_started
-    first = stack.wait_for(lambda: _all_running(dlsps, plans), 420, 3)
+    first = stack.wait_for(lambda: _all_running(dlsps, plans), 100, 3)
     assert first
     ids = {p.rtsp_path: first[p.rtsp_path]["id"] for p in plans}
     stack.docker("exec", "-d", stack.DLSPS_CONTAINER, "python3", MANAGER, "--start-now")
@@ -106,7 +105,7 @@ def test_a_second_start_now_does_not_break_the_running_streams(dlsps, manager_st
 @pytest.mark.disruptive
 def test_stopping_the_manager_stops_the_cameras(dlsps, manager_started):
     plans = manager_started
-    assert stack.wait_for(lambda: _all_running(dlsps, plans), 420, 3)
+    assert stack.wait_for(lambda: _all_running(dlsps, plans), 100, 3)
     stack.docker_exec(stack.DLSPS_CONTAINER, "pkill", "-TERM", "-f", "pipeline_manager.py")
     gone = stack.wait_for(lambda: not [p for p in plans if p.rtsp_path in _paths_running(dlsps)], 90, 3)
     assert gone, "cameras were still running 90 s after the manager got SIGTERM"

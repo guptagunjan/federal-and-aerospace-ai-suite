@@ -3,7 +3,7 @@
 """CU-01..: customization of cameras (configure-cameras guide): every choice a user can make in cameras-pymavlink.yaml
 produces a start request that the registered pipeline accepts. Needs no stack and no hardware.
 
-Customization tests are extra: they run with `make test-customize`, not on every change.
+Customization tests run with `make test-live`, against the running stack.
 """
 import itertools
 import json

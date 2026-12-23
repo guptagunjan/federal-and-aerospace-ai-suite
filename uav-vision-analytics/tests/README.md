@@ -9,18 +9,17 @@ This suite checks the standalone applications: the Vision Analytics stack (`uav-
 Station (`uav-ground-station`), their guides, customization guides and agent skills. It never edits application
 files, and nothing here is shipped: the top-level `Makefile` leaves `uav-vision-analytics/tests/` out of the ZIPs.
 
-The UAV Mission Compute SDK is not tested here, and no test depends on it. One test fails because of that
-dependency on purpose: the standalone compose file still builds `mavlink-router` from the SDK folder.
+The UAV Mission Compute SDK is not tested here, and no test depends on it (`mavlink-router` is built from `uav-vision-analytics/configs/mavlink-router`).
 
 ## Run
 
 ```bash
 cd uav-vision-analytics/tests
-make test              # every change: static + docs + skills + unit + package (about 25 s)
-make test-pr           # what CI runs on a pull request (same, minus heavy/disruptive tests)
-make test-live         # stacks running: make pymav-up here, make up (or up-vss) in the ground station
-make test-customize    # customization guides (extra)
-make report            # where the last report is
+make test         # offline, under a minute: static + docs + skills + unit + package. What a pull request runs
+make test-live    # stacks running (make pymav-up here, make up-vss in the ground station): REST, RTSP, MQTT, search, guide scenarios
+make test-e2e     # a fresh install as the guides say; replaces both stacks
+make test-all     # make test, then make test-live
+make report       # where the last report is
 ```
 
 `make help` lists every target. Pass pytest options with `ARGS`, for example `make test ARGS="-k camera -x"`.
@@ -29,16 +28,16 @@ The first run creates `.venv` and installs `requirements.txt`.
 | Target | What it covers | Needs |
 | --- | --- | --- |
 | `test` | static, docs, skills, unit, package | `make`, `zip`, `unzip` (Docker only for `docker compose config`) |
-| `test-package` | the ZIP of the guides: build, contents, unzip, `make init`; the release URL (needs Internet, skips offline) | `make`, `zip`, `unzip` |
-| `test-coverage` | line + branch coverage of the Python code the unit tests run (camera parser, pipeline manager, overlay, listener, ground-station backend); HTML in `reports/coverage/` | as `test` |
-| `test-pr` | the pull-request set (see CI below) | as `test` |
-| `test-static` / `-docs` / `-skills` / `-unit` | one tier | nothing |
-| `test-live` | running stacks: REST, nginx, RTSP, MQTT, pipelines, manager, ground station, search | `make pymav-up`; ground station `make up` |
-| `test-live-disruptive` | also starts and stops the real cameras with the pipeline manager | same, and nothing streaming |
-| `test-customize` | cameras file, own video, pipelines file, scripts, detection log, device matrix | live part: the stack |
-| `test-customize-heavy` | also captions (VLM models) | VLM models, GPU/NPU where asked |
-| `test-e2e` | runs `e2e/validate_e2e_uav_app.sh` and reports each of its checks | Docker, Internet, models; **starts and stops both stacks** |
-| `test-release` | every tier except e2e and package | as above |
+| `test-static` / `-docs` / `-skills` / `-unit` / `-package` | one tier of `test` | as `test` |
+| `test-live` | `live/` and `customize/` on the running stacks: nginx, REST, RTSP, MQTT, pipelines, manager, ground station, search, the guides' scenarios. **Starts and stops the cameras** | stacks up; `make up-vss` for the search tests; VLM models for the caption tests |
+| `test-e2e` | a fresh install: unzip, `make init`, `make model`, deploy, pipeline, ground station, dashboard in a browser | Docker, Internet; **replaces both stacks** |
+| `test-all` | `test`, then `test-live` | as both |
+| `test-coverage` | line + branch coverage of the Python code the unit tests run; HTML in `reports/coverage/` | as `test` |
+
+How `live`, `customize` and `e2e` differ: `live` checks single behaviours of a stack that is already running (an API answers, a
+stream is H.264, a bad value is refused). `customize` follows the customization guides step by step on that stack (edit the camera
+file, change a model, use your own video). `e2e` is the first-time user: nothing is installed yet, it builds the models and brings
+both stacks up from the ZIP.
 
 Tests that need GPU, NPU, a camera, Docker, Internet, heavy models or permission to stop cameras skip themselves
 and say why (`UAV_TESTS_HEAVY=1`, `UAV_TESTS_DISRUPTIVE=1`, `UAV_TEST_CAMERA_DEVICE=/dev/...`). Nothing is skipped
@@ -53,7 +52,7 @@ then Docker's port map. A different checkout than this one is tested with `UAV_S
 
 | Job | Runs |
 | --- | --- |
-| `pr-suite` | `make test-pr` (stable, offline tests plus the ZIP package tests) |
+| `pr-suite` | `make test` (offline tests plus the ZIP package tests) |
 | `e2e` | builds the ZIP, unzips it, then `e2e/validate_e2e_uav_app.sh` against the unzipped tree: `make init`, build, deploy, run a pipeline, and check, in a real browser (Playwright), that the camera plays on the ground-station dashboard (`E2E_DASHBOARD_STREAM=require`) |
 | `gate` | always runs; fails unless the two jobs above passed (passes when no UAV file changed) |
 

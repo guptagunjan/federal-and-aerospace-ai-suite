@@ -49,7 +49,7 @@ def test_the_request_the_camera_file_builds_runs_on_the_chosen_devices(cleanup_p
     pipeline, request = plan_request(det, vlm)
     reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
     assert reply.status_code == 200, reply.text
-    state = cleanup_pipelines.wait_running(reply.json(), 300 if vlm or det == "npu" else 120)
+    state = cleanup_pipelines.wait_running(reply.json(), 105)
     assert state, f"{pipeline} did not reach RUNNING"
     assert state["avg_fps"] >= 0
 
@@ -61,7 +61,7 @@ def test_the_stream_is_served_with_the_overlay_on_and_off(cleanup_pipelines, hos
     pipeline, request = plan_request("cpu", overlay=overlay)
     reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
     assert reply.status_code == 200, reply.text
-    assert cleanup_pipelines.wait_running(reply.json(), 120)
+    assert cleanup_pipelines.wait_running(reply.json(), 90)
     if not stack.have("ffprobe"):
         pytest.skip("ffprobe is not installed")
     video = stack.wait_for(lambda: stack.rtsp_probe(f"rtsp://{host_ip}:8555/{request['destination']['frame']['path']}", timeout=8), 40, 1)
@@ -98,7 +98,7 @@ def test_a_converted_own_video_runs_as_a_camera_source(cleanup_pipelines, own_vi
     reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
     assert reply.status_code == 200, reply.text
     instance = reply.json()
-    assert cleanup_pipelines.wait_running(instance, 120)
+    assert cleanup_pipelines.wait_running(instance, 90)
     assert stack.wait_for(lambda: cleanup_pipelines.state(instance).get("frame_fps", 0) > 0, 30, 1)
 
 
@@ -162,8 +162,8 @@ def test_a_custom_prompt_and_caption_length_reach_the_caption(cleanup_pipelines,
     request["parameters"]["mqtt_topic"] = topic = f"uav/caption/cu_{int(time.time()) % 100000}"
     reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
     assert reply.status_code == 200, reply.text
-    assert cleanup_pipelines.wait_running(reply.json(), 300)
-    message = stack.mqtt_first_message(host_ip, topic, timeout=240)
+    assert cleanup_pipelines.wait_running(reply.json(), 90)
+    message = stack.mqtt_first_message(host_ip, topic, timeout=90)
     assert message and message[1].strip()
     assert len(message[1].split()) < 120, "a 12-token limit gave a long text"
 
@@ -184,7 +184,7 @@ def test_the_detection_log_is_written_as_json_lines_and_can_be_copied_out(cleanu
     reply = cleanup_pipelines.start("uav_object_detection_cpu", body)
     assert reply.status_code == 200, reply.text
     instance = reply.json()
-    assert cleanup_pipelines.wait_running(instance, 120)
+    assert cleanup_pipelines.wait_running(instance, 90)
     assert stack.wait_for(lambda: stack.docker_exec(stack.DLSPS_CONTAINER, "sh", "-c", f"wc -l < {log_file}").stdout.strip().isdigit()
                           and int(stack.docker_exec(stack.DLSPS_CONTAINER, "sh", "-c", f"wc -l < {log_file}").stdout.strip()) >= 5, 60, 2)
     cleanup_pipelines.stop(instance)
@@ -202,13 +202,38 @@ def test_the_detection_log_is_written_as_json_lines_and_can_be_copied_out(cleanu
 def test_telemetry_lines_in_the_log_have_confidence_0_as_the_guide_says(cleanup_pipelines, log_file):
     body = stack.pipeline_body(path=stream(), destination_extra={"metadata": {"type": "file", "path": log_file, "format": "json-lines"}})
     instance = cleanup_pipelines.start("uav_object_detection_cpu", body).json()
-    assert cleanup_pipelines.wait_running(instance, 120)
+    assert cleanup_pipelines.wait_running(instance, 90)
     time.sleep(6)
     cleanup_pipelines.stop(instance)
     text = stack.docker_exec(stack.DLSPS_CONTAINER, "sh", "-c", f"head -n 20 {log_file}").stdout
     objects = [o for line in text.splitlines() if line.strip() for o in json.loads(line)["objects"]]
     telemetry = [o for o in objects if o["detection"]["label"].split(":")[0].strip() in ("Name", "Frame", "ALT", "HDG")]
     assert telemetry and all(o["detection"]["confidence"] == 0 for o in telemetry)
+
+
+@pytest.mark.parametrize("video", ["uav_sample_front.avi", "uav_sample_bottom.avi", "uav_sample_back.avi"])
+def test_objects_are_detected_in_each_sample_video(cleanup_pipelines, log_file, video):
+    """Case 88: the detections the dashboard draws exist: real labels, confidence above the pipeline threshold, boxes inside the frame."""
+    body = stack.pipeline_body(path=stream(), video=video,
+                               destination_extra={"metadata": {"type": "file", "path": log_file, "format": "json-lines"}})
+    instance = cleanup_pipelines.start("uav_object_detection_cpu", body).json()
+    assert cleanup_pipelines.wait_running(instance, 90)
+    assert stack.wait_for(lambda: int(stack.docker_exec(stack.DLSPS_CONTAINER, "sh", "-c", f"wc -l < {log_file} 2>/dev/null || echo 0").stdout.strip() or 0) >= 60, 60, 2)
+    cleanup_pipelines.stop(instance)
+    rows = [json.loads(line) for line in stack.docker_exec(stack.DLSPS_CONTAINER, "sh", "-c", f"cat {log_file}").stdout.splitlines() if line.strip()]
+    telemetry = ("Name", "Frame", "ALT", "SPD", "HDG", "LAT", "LON", "SATS")
+    found = []
+    for row in rows:
+        for obj in row["objects"]:
+            detection = obj["detection"]
+            if detection["label"].split(":")[0].strip() in telemetry:
+                continue
+            found.append(detection)
+            box = detection["bounding_box"]
+            assert 0 <= box["x_min"] < box["x_max"] <= 1 and 0 <= box["y_min"] < box["y_max"] <= 1, box
+    assert found, f"no object detected in {video}"
+    assert all(d["confidence"] >= 0.4 for d in found), "a detection below the pipeline threshold was published"
+    assert all(d["label"].strip() for d in found)
 
 
 def test_several_pipelines_may_append_to_one_log_file(cleanup_pipelines, log_file):
@@ -219,7 +244,7 @@ def test_several_pipelines_may_append_to_one_log_file(cleanup_pipelines, log_fil
         assert reply.status_code == 200, reply.text
         ids.append(reply.json())
     for instance in ids:
-        assert cleanup_pipelines.wait_running(instance, 120)
+        assert cleanup_pipelines.wait_running(instance, 90)
     time.sleep(5)
     for instance in ids:
         cleanup_pipelines.stop(instance)

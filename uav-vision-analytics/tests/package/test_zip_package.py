@@ -275,8 +275,6 @@ def test_the_unzipped_tree_needs_nothing_from_the_repository(unzipped):
     problems = []
     for app in APPS:
         for compose in (unzipped / app).glob("docker-compose*.yml"):
-            if "pymavlink" in compose.name and app == "uav-vision-analytics":
-                continue        # known: mavlink-router is built from ../uav-mission-compute-sdk (shipped in the same package)
             for name, svc in (yaml.safe_load(compose.read_text()).get("services") or {}).items():
                 build = svc.get("build")
                 ctx = build if isinstance(build, str) else (build or {}).get("context")

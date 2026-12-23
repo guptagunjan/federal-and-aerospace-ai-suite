@@ -61,6 +61,26 @@ def test_the_relay_sidecar_is_running_and_answers(host_ip):
     assert running
 
 
+def test_every_service_the_ground_station_guide_names_is_running_and_not_unhealthy():
+    """Case 39: the guide lists the viewer, the relay and (with search) the 8 uav-gs-vss-* containers."""
+    names = ["uav-gs-backend", "uav-gs-mediamtx"]
+    problems = []
+    for name in names:
+        running, health = stack.container_state(name)
+        if not running or health in ("unhealthy", "starting"):
+            problems.append(f"{name}: running={running} health={health}")
+    assert not problems, problems
+
+
+def test_with_search_on_exactly_the_documented_vss_containers_run_healthy(gs, gs_url):
+    if not get(gs, gs_url, "/api/search/status").json().get("enabled"):
+        pytest.skip("video search is not enabled (make up-vss)")
+    listed = stack.docker("ps", "--filter", "name=uav-gs-vss-", "--format", "{{.Names}}").stdout.split()
+    assert len(listed) == 8, listed
+    bad = [n for n in listed if stack.container_state(n)[1] in ("unhealthy", "starting")]
+    assert not bad, bad
+
+
 def test_the_backend_container_runs_as_a_non_root_user():
     result = stack.docker("exec", "uav-gs-backend", "id", "-u")
     assert result.returncode == 0 and result.stdout.strip() != "0", result.stdout
