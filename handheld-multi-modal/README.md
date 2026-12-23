@@ -48,7 +48,7 @@ third-party-components.spdx  Software bill of materials of third-party component
 ## Stack
 
 | Service | Image | Role |
-|---------|-------|------|
+| ------- | ----- | ---- |
 | DL Streamer Pipeline Server | `intel/dlstreamer-pipeline-server` | Detection, tracking, annotated WebRTC, MQTT, crops |
 | Chat Q&A Core | `intel/chatqna` (OpenVINO runtime) | Mission documents and answers |
 | Audio Analyzer | `intel/audio-analyzer` | Speech-to-text (Whisper-medium, GPU) |
@@ -68,13 +68,13 @@ Open Edge Platform services use unmodified published container images. Exact ima
 
 [![Architecture diagram](docs/user-guide/_assets/architecture.svg)](docs/user-guide/_assets/architecture.svg)
 
-The Backend is never in the video path. The running application also serves an interactive
-architecture page at `/architecture.html`.
+The running application also serves an interactive architecture page at `/architecture.html`,
+where you can follow the live video, alert, voice, and mission document flows.
 
 ## Prerequisites
 
 | Requirement | Notes |
-|-------------|-------|
+| ----------- | ----- |
 | Intel® GPU and NPU | `/dev/dri/renderD128` and `/dev/accel/accel0` with the Intel GPU and NPU drivers installed. |
 | Docker Engine and Docker Compose 2.24.4 or later | [Install guide](https://docs.docker.com/engine/install/). Use `docker compose` (space). |
 | GNU Make, Python 3.11 or later, curl, OpenSSL | Used by the Make lifecycle. |
@@ -101,7 +101,7 @@ make               # list all commands (status, stop, check, tests, ...)
 
 `make up` and `make demo-up` end with the total startup time. Add `TIMING=yes` to also write a
 per-service timing report, `ASSET_ROOT/startup-timings/latest/report.md`. See
-[Startup Timing Reports](docs/user-guide/multi-modal/application-operations.md#startup-timing-reports);
+[Startup Timing Reports](docs/user-guide/multi-modal/lifecycle-and-troubleshooting.md#startup-timing-reports);
 the engine is documented in [`tools/startup-timing`](tools/startup-timing/README.md) and
 Handheld's optional titles and log rules are in [`startup-timing.toml`](startup-timing.toml).
 
@@ -111,7 +111,7 @@ accept without the question.
 
 Open <https://localhost:8443/> on the device and trust `config/tls/server.crt`. For offline
 installs, see
-[Copy to Another Device](docs/user-guide/multi-modal/application-operations.md#copy-to-another-device-offline).
+[Copy to Another Device](docs/user-guide/multi-modal/lifecycle-and-troubleshooting.md#copy-to-another-device-offline).
 
 ## Endpoints
 
@@ -120,7 +120,7 @@ access, use an SSH tunnel as described in
 [Access Application User Interface](docs/user-guide/multi-modal/access-application.md#remote-access-through-an-ssh-tunnel).
 
 | Service | URL | Notes |
-|---------|-----|-------|
+| ------- | --- | ----- |
 | Operator console | https://localhost:8443 | Through the NGINX TLS reverse proxy |
 | Architecture page | https://localhost:8443/architecture.html | Interactive service diagram |
 | TURN relay | `127.0.0.1:3478` (TCP) | Live video for tunneled browsers |
@@ -152,9 +152,11 @@ make test-live                  Tests against the running application (after up 
 - [User Guide](docs/user-guide/index.md)
 - [Deploy the Application](docs/user-guide/multi-modal/install-multimodal.md)
 - [Access Application User Interface](docs/user-guide/multi-modal/access-application.md)
-- [Operator Guide](docs/user-guide/multi-modal/operator-guide.md)
-- [Application Operations](docs/user-guide/multi-modal/application-operations.md)
+- [How to Use](docs/user-guide/multi-modal/how-to-use.md)
+- [Lifecycle and Troubleshooting](docs/user-guide/multi-modal/lifecycle-and-troubleshooting.md)
+- [How to Customize](docs/user-guide/multi-modal/how-to-customize.md)
 - [Release Notes](docs/user-guide/release-notes.md)
 
-Demo videos: intel-iot-devkit sample (CC BY 4.0) and Pexels video 34622113 (Pexels License).
+Demo videos: intel-iot-devkit sample (CC BY 4.0) and the Xiph.org `pedestrian_area` test
+sequence from Wikimedia Commons (CC0).
 The mission packet in `examples/` is synthetic.

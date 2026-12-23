@@ -16,7 +16,7 @@ hide_directive-->
   <a class="icon_document" href="https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/blob/main/deterministic-threat-detection/README.md">
      Readme
   </a>
-  <a class="icon_download" href="https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/releases/download/fedaero-latest/deterministic-threat-detection.zip">
+  <a class="icon_download" href="https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/releases">
      Download Package
   </a>
 </div>
@@ -42,22 +42,33 @@ with it on, they are unaffected.
 
 ![Dashboard: use case 2](./_assets/uc2-tracking-video.gif)
 
+## Components
+
+The application uses these Open Edge Platform (OEP) components.
+
+| Component | Role | API | KPIs |
+| --------- | ---- | --- | ---- |
+| [DL Streamer Pipeline Server](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer-pipeline-server/index.html) | Runs the camera inference pipelines and publishes the detections over MQTT | [API](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer-pipeline-server/api-reference.html) | One-way network latency per message (use case 1), shown on the dashboard |
+| [DL Streamer](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/index.html) | GStreamer-based video analytics that the pipelines use for inference | [API](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/dlstreamer/api_ref/api_reference.html) | Pipeline throughput and latency: [Edge Workloads and Benchmarks](../benchmarking/run-edge-benchmarks.md) |
+| [SceneScape](https://docs.openedgeplatform.intel.com/dev/scenescape/index.html) | Fuses the two camera views into tracked people (use case 2); its [Scene Controller](https://docs.openedgeplatform.intel.com/dev/scenescape/microservices/controller/controller.html) combines and tracks the detections | [API](https://docs.openedgeplatform.intel.com/dev/scenescape/api-reference.html) | HOTA score or tracker rate (use case 2), shown on the dashboard |
+| [Metrics Manager](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/metrics-manager/index.html) | Collects the hardware utilization of the machines | [API](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/metrics-manager/api-reference.html) | CPU, GPU, and NPU utilization: [Edge Workloads and Benchmarks](../benchmarking/run-edge-benchmarks.md) |
+| [Agent Skills](https://docs.openedgeplatform.intel.com/dev/OEP-articles/agent-skills/index.html) | Lets a coding agent deploy and tune the application from natural-language prompts; see [Agent SKILLs](../agents.md) | — | — |
+
 ## Learn More
 
-- [System requirements](./system-requirements.md)
-- [First-time setup](./first-time-setup.md)
+- [System requirements](../infrastructure/system-requirements.md)
 - [Get started](./get-started.md)
+  - [First-time setup](./get-started/first-time-setup.md)
 - [How-to guides](./how-to-guides.md)
 - [Release notes](./release-notes.md)
+- [Edge Workloads and Benchmarks](../benchmarking/run-edge-benchmarks.md)
 
 <!--hide_directive
 :::{toctree}
 :hidden:
 
-system-requirements
-first-time-setup
-get-started
-how-to-guides
+./get-started.md
+./how-to-guides.md
 Release Notes <./release-notes.md>
 
 :::

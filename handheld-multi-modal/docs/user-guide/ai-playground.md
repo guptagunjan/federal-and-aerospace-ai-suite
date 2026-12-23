@@ -6,7 +6,7 @@ powered by your PC’s Intel® Core™ Ultra with built-in Intel® Arc™ GPU or
 GPU Series A or B with 8GB+ of vRAM.
 
 **Open Edge Platform Infrastructure software** images ship with GPU, NPU, and compute-runtime
-drivers pre-installed. This guide covers how to install and run AI Playground on an 
+drivers pre-installed. This guide covers how to install and run AI Playground on a
 system that is configured according to [infrastructure setup](./infrastructure-setup.md).
 
 For more information about AI Playground features, see
@@ -37,7 +37,7 @@ For GPU driver requirements on standalone Ubuntu, see
 
 **Before installing AI Playground, add** UV proxy environment variables to `/etc/environment`
 (see §2) — required for the Python backend installer to reach PyPI and HuggingFace. Any other
-missing system packages (e.g. `python3-venv`, `libfuse2t64`) are detected and prompted by the
+missing system packages (e.g., `python3-venv`, `libfuse2t64`) are detected and prompted by the
 AI Playground UI on first run.
 
 **Minimum specs:**
@@ -258,7 +258,7 @@ Models are stored at `~/.local/share/ai-playground/resources/models/`.
 
 ### GPU utilization not visible
 
-**Symptom:** GPU monitoring tools (e.g. `intel_gpu_top`) show no data or fail to start.
+**Symptom:** GPU monitoring tools (e.g., `intel_gpu_top`) show no data or fail to start.
 
 **Cause:** ICT uses the `xe` kernel driver (not `i915`). `intel_gpu_top` does not support
 `xe`.

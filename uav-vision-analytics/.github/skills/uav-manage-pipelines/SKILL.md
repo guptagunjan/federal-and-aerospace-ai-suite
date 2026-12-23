@@ -121,8 +121,8 @@ payload.
   For non-interactive use, start the manager with
   `docker exec -d -e HOST_IP="$HOST_IP" uav-va-dlstreamer-pipeline-server python3
   /home/pipeline-server/scripts/pipeline_manager.py --start-now` instead (no
-  vehicle arming required — see `uav-vision-analytics/docs/user-guide/uav-vision-analytics/how-to-customize/camera-management/configure-cameras.md`), and confirm with
-  `make cameras-status`, not by trusting the launch command's own exit code.
+  vehicle arming required — see `../uav-vision-analytics/references/CAMERAS.md`), and confirm
+  with `make cameras-status`, not by trusting the launch command's own exit code.
 - Report exact REST calls and file edits made; never run
   `make pymav-down`/`make uavsdk-down` without the user's confirmation, since
   it drops every currently-streaming camera.

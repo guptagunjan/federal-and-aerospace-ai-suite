@@ -8,7 +8,7 @@
   <a class="icon_document" href="https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/blob/main/uav-ground-station/README.md">
      Readme
   </a>
-  <a class="icon_download" href="https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/releases/tag/fedaero-latest">
+  <a class="icon_download" href="https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/releases">
      Download Package
   </a>
 </div>
@@ -23,9 +23,22 @@ Pair it with a UAV host running the
 [UAV Vision Analytics](../uav-vision-analytics/index.md)
 application.
 
+## Components
+
+The ground station uses these Open Edge Platform (OEP) components.
+
+| Component | Role | API | KPIs |
+| --------- | ---- | --- | ---- |
+| [Metrics Manager](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/metrics-manager/index.html) | Reports the utilization of the ground-station machine | [API](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/metrics-manager/api-reference.html) | CPU, GPU, and NPU utilization charts in the dashboard |
+| [Video Search and Summarization](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/video-search-and-summarization/index.html) | Live Natural Language Search over the camera footage | [API](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/video-search-and-summarization/api-reference.html) | — |
+| [Multimodal Embedding Serving](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-embedding-serving/index.html) | Creates the embeddings for search (search overlay) | [API](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-embedding-serving/api-reference.html) | — |
+| [Multimodal Data Preparation](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-data-preparation/index.html) | Prepares the frames for indexing (search overlay) | [API](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/multimodal-data-preparation/api-reference.html) | — |
+| [Vector Retriever](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/vector-retriever/index.html) | Retrieves matching footage from the vector database (search overlay) | [API](https://docs.openedgeplatform.intel.com/dev/edge-ai-libraries/vector-retriever/api-reference.html) | — |
+| [Agent Skills](https://docs.openedgeplatform.intel.com/dev/OEP-articles/agent-skills/index.html) | Lets a coding agent deploy and tune the application from natural-language prompts; see [Agent SKILLs](../agents.md) | — | — |
+
 ## Documentation
 
-- [Installation on Ubuntu](./installation-on-ubuntu.md): install and start the ground station on Ubuntu 24.04
+- [Installation on Ubuntu](../infrastructure/uav-ground-station/installation-on-ubuntu.md): install and start the ground station on Ubuntu 24.04
   with the OEP CLI Installer.
 - [Get Started](./get-started.md): deploy the ground station, connect a UAV host, and use VSS search,
   multiple UAVs, and Flight Summary.
@@ -36,7 +49,6 @@ application.
 :::{toctree}
 :hidden:
 
-Installation on Ubuntu <./installation-on-ubuntu.md>
 Get Started <./get-started.md>
 Configuration <./configuration.md>
 Release Notes <./release-notes.md>

@@ -99,9 +99,9 @@ change between releases; do not hardcode a remembered value.
      NPU > CPU from what `make init` already detected) — only ask about the
      three devices independently if the user explicitly wants a mixed
      setup (e.g. ingest on GPU, query on CPU).
-3. Read `README.md`/`uav-vision-analytics/docs/user-guide/uav-ground-station/get-started.md`/`uav-vision-analytics/docs/user-guide/uav-ground-station/configuration.md`/
-   `.env.example` for the exact current variable names and defaults before
-   writing `.env`.
+3. Read `README.md`/`uav-vision-analytics/docs/user-guide/uav-ground-station/get-started.md`/
+   `uav-vision-analytics/docs/user-guide/uav-ground-station/configuration.md`/`.env.example`
+   for the exact current variable names and defaults before writing `.env`.
 4. Run `make init` (auto-generates VSS credentials and auto-detects host
    IP/GPU/NPU; for the VSS models it prints the two Hugging Face model names
    plus their license pages and asks `Pre-fill .env with these default models

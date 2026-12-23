@@ -2,7 +2,7 @@
 
 The UAV Vision Analytics application is an AI-powered UAV object detection application with live telemetry overlay, optimized for Intel® edge hardware. It processes video from a UAV-mounted camera (or a simulated video file), runs YOLO11s inference across 80 object classes, and overlays correlated MAVLink telemetry (GPS, altitude, speed, heading) on the output RTSP stream. The stream is consumable by any capable client, such as QGroundControl (QGC), VLC, and ffplay.
 
-The application is built on Intel DL Streamer Pipeline Server and supports two deployment modes: a self-contained **Standalone (pymavlink)** mode using Gazebo/PX4 Software-in-the-Loop (SITL) simulation, and a **UAV Mission Compute SDK** mode that integrates with a running instance of the UAV Mission Compute SDK for full mission control and multi-camera pipeline management. Both modes are deployed on top of the Open Edge Platform Infrastructure software - an edge computing platform, which enables hardware acceleration capabilities. See [Installation on Ubuntu](docs/user-guide/uav-vision-analytics/installation-on-ubuntu.md) or [Customized Image](docs/user-guide/infrastructure/customized-image.md) for installation and provisioning steps.
+The application is built on Intel DL Streamer Pipeline Server and supports two deployment modes: a self-contained **Standalone (pymavlink)** mode using Gazebo/PX4 Software-in-the-Loop (SITL) simulation, and a **UAV Mission Compute SDK** mode that integrates with a running instance of the UAV Mission Compute SDK for full mission control and multi-camera pipeline management. Both modes are deployed on top of the Open Edge Platform Infrastructure software - an edge computing platform, which enables hardware acceleration capabilities. See [Installation on Ubuntu](docs/user-guide/infrastructure/uav-vision-analytics/installation-on-ubuntu.md) or [Customized Image](docs/user-guide/infrastructure/uav-vision-analytics/customized-image.md) for installation and provisioning steps.
 
 ![UAV Vision Analytics application architecture](docs/user-guide/_assets/uav-application-architecture.svg)
 
@@ -37,8 +37,8 @@ Container names use the prefix `uav-va-` (vision analytics), for example `uav-va
 | `broker` | `eclipse-mosquitto:2.0.22` | MQTT broker for telemetry and pipeline events |
 | `px4` | `px4io/px4-sitl:v1.18.0-beta1-660-g61907962c9` | PX4 SITL flight controller simulation |
 | `mavlink-router` | Built from `configs/mavlink-router/Dockerfile` | Routes MAVLink telemetry between PX4 and the pipeline server; publishes UDP `14551` for a remote QGroundControl |
-| `dlstreamer-pipeline-server` | `intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24-rc4` (+ `pymavlink`) | Core inference engine — YOLO11s detection and telemetry overlay |
-| `metrics-manager` | `intel/metrics-manager:2026.3.0-rc2` | Host platform (CPU/GPU) metrics |
+| `dlstreamer-pipeline-server` | `intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24` (+ `pymavlink`) | Core inference engine — YOLO11s detection and telemetry overlay |
+| `metrics-manager` | `intel/metrics-manager:2026.3.0` | Host platform (CPU/GPU) metrics |
 | `nginx` | `nginx:1.27-alpine` | Reverse proxy for HTTPS, RTSP and MQTT |
 
 All services share the `app_network` Docker network and are defined in [`docker-compose-pymavlink.yml`](docker-compose-pymavlink.yml). Only `nginx` (HTTPS, RTSP, MQTT) and `mavlink-router` (MAVLink UDP `14551`, for a remote QGroundControl) publish ports to the host; `dlstreamer-pipeline-server` and `metrics-manager` are reachable exclusively through `nginx`.
@@ -47,7 +47,7 @@ All services share the `app_network` Docker network and are defined in [`docker-
 
 | Service | Image | Role |
 | ------- | ----- | ---- |
-| `dlstreamer-pipeline-server` | `intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24-rc4` | Core inference engine — YOLO11s detection and telemetry overlay; connects to an externally running UAV Mission Compute SDK stack |
+| `dlstreamer-pipeline-server` | `intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24` | Core inference engine — YOLO11s detection and telemetry overlay; connects to an externally running UAV Mission Compute SDK stack |
 | `nginx` | `nginx:1.27-alpine` | Reverse proxy — the only service that publishes ports to the host |
 
 Defined in [`docker-compose-uavsdk.yml`](docker-compose-uavsdk.yml). Requires the
@@ -55,7 +55,7 @@ Defined in [`docker-compose-uavsdk.yml`](docker-compose-uavsdk.yml). Requires th
 
 ## Prerequisites
 
-See [System Requirements](docs/user-guide/get-started/system-requirements.md) for the
+See [System Requirements](docs/user-guide/infrastructure/uav-vision-analytics/system-requirements.md) for the
 authoritative, versioned list of OS, Docker, Python, and hardware requirements — not
 duplicated here to avoid the two drifting out of sync. In addition to those:
 
@@ -70,7 +70,7 @@ Run `make init` after cloning to create `.env` from `.env.example`, auto-detect 
 ## Quick Start
 
 To install and run the application on Ubuntu 24.04 with the OEP CLI Installer instead, see
-[Installation on Ubuntu](docs/user-guide/uav-vision-analytics/installation-on-ubuntu.md).
+[Installation on Ubuntu](docs/user-guide/infrastructure/uav-vision-analytics/installation-on-ubuntu.md).
 
 Run the commands from the `uav-vision-analytics` directory (`cd federal-and-aerospace-ai-suite/uav-vision-analytics` after `git clone https://github.com/open-edge-platform/federal-and-aerospace-ai-suite.git`, or the directory of the downloaded ZIP; see [Get Started](docs/user-guide/uav-vision-analytics/deploy/deploy-standalone.md)).
 
@@ -198,7 +198,8 @@ make build          Alias: start the default pymavlink stack
 ## Related Documentation
 
 - [User Guide](docs/user-guide/index.md) — Full deployment, configuration, and how-to guides.
-- [Installation on Ubuntu](docs/user-guide/uav-vision-analytics/installation-on-ubuntu.md) — Install and start the application with the OEP CLI Installer.
-- [Customized Image](docs/user-guide/infrastructure/customized-image.md) — Build a customized Ubuntu image for deployment at scale.
+- [Installation on Ubuntu](docs/user-guide/infrastructure/uav-vision-analytics/installation-on-ubuntu.md) — Install and start the application with the OEP CLI Installer.
+- [Customized Image](docs/user-guide/infrastructure/uav-vision-analytics/customized-image.md) — Build a customized Ubuntu image for deployment at scale.
 - [Benchmarks](docs/user-guide/benchmark.md) — Measure stream density and hardware utilization.
 - [Agent SKILLs](docs/user-guide/agents.md) — AI agent skills for platform automation and DL Streamer pipeline generation.
+- [Troubleshooting](./docs/user-guide/uav-vision-analytics/troubleshooting.md)

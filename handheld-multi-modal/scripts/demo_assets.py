@@ -41,9 +41,8 @@ SOURCE = "c2cdea0ef9b137986b14e6bbeebcb80dbde4c0e9"
 EXPORT_SCRIPT = "4d22f42ffe1df79800dc2ef1749f7e37f3d47bf1"
 VIDEO_URL = f"https://raw.githubusercontent.com/open-edge-platform/edge-ai-libraries/{SOURCE}/microservices/dlstreamer-pipeline-server/resources/videos/classroom.avi"
 VIDEO_SHA = "ca6d1b53d54a40ffda9d4ca1d0ab0cc43f744583324aaf97146c820e2b62a2fa"
-# (file name, source URLs tried in order, sha256). Make re-encodes the mp4 clips to <stem>.maxN.ts
+# (file name, source URLs tried in order, sha256). Make re-encodes the camera clips to <stem>.maxN.ts
 # for the camera publishers; classroom.avi backs test_crops.py --live.
-# Pexels items are used under the Pexels License.
 VIDEOS = (
     ("classroom.avi", (VIDEO_URL,), VIDEO_SHA),
     # cam1: intel-iot-devkit/sample-videos (CC BY 4.0), H.264 768x432 12 fps, 53.9 s.
@@ -51,12 +50,11 @@ VIDEOS = (
      ("https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/"
       "57978890822836f2b4743852f04f62fc511757e4/person-bicycle-car-detection.mp4",),
      "452b11b7e0efbd019f1d9570d0c790e90416ad4ad29eec6003872d08443140ef"),
-    # cam2: Pexels video 34622113, H.264 1920x1080 59.94 fps, 20.0 s. The direct file
-    # link comes first; the download page may answer scripts with a Cloudflare challenge.
-    ("pexels-34622113.mp4",
-     ("https://videos.pexels.com/video-files/34622113/14672977_1920_1080_60fps.mp4",
-      "https://www.pexels.com/download/video/34622113/?w=1920&h=1080"),
-     "ef856e96a33f035b9ab8d6ecbd0c6006c8e9dd98c177af1e7ea0bd0702d7172f"),
+    # cam2: Xiph.org derf "pedestrian_area" by Taurus Media Technik via Wikimedia Commons (CC0),
+    # VP8 1920x1080 25 fps, 15.1 s.
+    ("pedestrian-area-1080p25.webm",
+     ("https://upload.wikimedia.org/wikipedia/commons/a/ae/Video_Codec_Test_pedestrian_area_1080p25.y4m.webm",),
+     "bfadaa62cccb42db875d50bb842aa0964fbf72040432e4097c1df59e043e0c26"),
 )
 APPROVED_HASHES = tuple(json.loads(
     (REPO / "config/dlsps/detector-profile.json").read_text())["artifact_sets"])
@@ -146,7 +144,7 @@ def download_model(root, timeout):
 
 def fetch_verified(url, staged, digest):
     """Download `url` to `staged`; return an error message, or None when the sha256 matches."""
-    # Pexels rejects urllib's default User-Agent with 403.
+    # Wikimedia's User-Agent policy rejects urllib's default User-Agent.
     request = urllib.request.Request(url, headers={"User-Agent": "handheld-demo-assets/1.0"})
     try:
         # Pinned https URLs only; the download is sha256-verified below.
@@ -157,11 +155,50 @@ def fetch_verified(url, staged, digest):
     return None if sha(staged) == digest else "checksum mismatch"
 
 
+def substitute_record(target):
+    return target.with_name(target.name + ".substitute.sha256")
+
+
+def video_verified(target, digest):
+    """True when `target` is the pinned clip or the substitute the user accepted."""
+    actual = sha(target)
+    record = substitute_record(target)
+    return actual == digest or (record.is_file() and record.read_text().strip() == actual)
+
+
+def ask_for_local_copy(name, staged, digest):
+    """Prompt for a local copy of `name`; return its sha256 if it is a confirmed substitute,
+    the pinned digest if it matches, or None when skipped."""
+    if not sys.stdin.isatty():
+        return None
+    while True:
+        try:
+            answer = input(f"Path to a local copy of {name} or another video (Enter to skip): ").strip()
+        except EOFError:
+            return None
+        if not answer:
+            return None
+        source = Path(answer).expanduser()
+        if not source.is_file():
+            print(f"Not a file: {source}")
+            continue
+        shutil.copyfile(source, staged)
+        actual = sha(staged)
+        if actual == digest:
+            return digest
+        try:
+            confirm = input(f"{source} is not the pinned {name}. Use it anyway? [y/N] ").strip().lower()
+        except EOFError:
+            return None
+        if confirm in {"y", "yes"}:
+            return actual
+
+
 def download_video(root):
     for name, urls, digest in VIDEOS:
         target = root / "data/dlsps/demo-video" / name
         if target.exists():
-            if sha(target) != digest:
+            if not video_verified(target, digest):
                 raise ValueError(f"Demo video checksum mismatch: {target}; refusing to overwrite")
             print(f"Verified cached demo video: {target}")
             cached("video_download", name, "demo-cameras")
@@ -183,7 +220,22 @@ def download_video(root):
                 failures.append(f"{url}: {problem}")
                 print(f"Demo video source failed, trying the next one: {failures[-1]}")
             else:
-                raise RuntimeError(f"Could not download demo video {name}: " + "; ".join(failures))
+                problem = f"Could not download demo video {name}: " + "; ".join(failures)
+                print(problem)
+                accepted = ask_for_local_copy(name, staged, digest)
+                if accepted is None:
+                    raise RuntimeError(
+                        f"{problem}. Place the pinned file at {target} and retry, "
+                        "or start without demo cameras: make up")
+                if accepted != digest:
+                    substitute_record(target).write_text(accepted + "\n")
+                    # Camera clips re-encoded from an earlier file would otherwise be reused.
+                    for stale in target.parent.glob(f"{target.stem}.max*.ts"):
+                        stale.unlink()
+                staged.rename(target)
+                kind = "pinned demo video" if accepted == digest else "substitute demo video"
+                print(f"Installed {kind} from local copy: {target}")
+                continue
         print(f"Downloaded pinned demo video: {target}")
 
 
@@ -200,7 +252,7 @@ MISSION_DEMO_LINES = [
     "",
     "LOCATIONS",
     "Sector 1 (camera 1): the car park, viewed from above.",
-    "Sector 2 (camera 2): the tree-lined park avenue with benches.",
+    "Sector 2 (camera 2): the pedestrian area, viewed at street level.",
     "",
     "PEOPLE AND UNITS",
     "One handheld operator. The range warden on duty is the safety officer.",
@@ -216,7 +268,7 @@ MISSION_DEMO_LINES = [
     "The watch starts only when both cameras report a live feed.",
     "",
     "RISKS",
-    "Crowds on the park avenue can hide people; moving vehicles in the car park.",
+    "Crowds in the pedestrian area can hide people; moving vehicles in the car park.",
 ]
 
 
@@ -318,7 +370,7 @@ def check(root, clips):
     video = root / "data/dlsps/demo-video"
     for name, _, digest in VIDEOS:
         path = video / name
-        problem = None if path.is_file() and sha(path) == digest else (
+        problem = None if path.is_file() and video_verified(path, digest) else (
             "checksum mismatch" if path.is_file() else "not downloaded")
         demo.append((f"demo video {name}", problem, "make demo-prereq (only make demo-up needs it)"))
     for clip in clips:
