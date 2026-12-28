@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """Shared fixtures, the tier markers (from the folder a test is in), the automatic skips and the run report."""
+
 import glob
 import os
 import sys
@@ -13,7 +14,7 @@ import requests
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from lib import repo, report, stack  # noqa: E402
+from lib import devices, repo, report, stack  # noqa: E402
 
 TIERS = ("static", "docs", "skills", "unit", "package", "live", "customize", "e2e")
 COMPONENT_DIRS = ("va", "gs")
@@ -31,6 +32,7 @@ def _docker_ok() -> bool:
 @lru_cache(maxsize=1)
 def _network_ok() -> bool:
     import requests
+
     try:
         return requests.head("https://github.com", timeout=6).status_code < 500
     except requests.RequestException:
@@ -46,9 +48,10 @@ def _camera_device():
 
 
 CAPABILITIES = {
-    "needs_gpu": (lambda: bool(glob.glob("/dev/dri/renderD*")), "no Intel GPU render node"),
-    "needs_npu": (lambda: bool(glob.glob("/dev/accel/accel*")), "no Intel NPU"),
+    "needs_gpu": (lambda: devices.usable("gpu"), "no usable Intel GPU (node, driver or UAV_TEST_DEVICES)"),
+    "needs_npu": (lambda: devices.usable("npu"), "no usable Intel NPU (node, driver or UAV_TEST_DEVICES)"),
     "needs_camera": (lambda: _camera_device() is not None, "no live camera (set UAV_TEST_CAMERA_DEVICE)"),
+    "needs_vlm": (lambda: devices.vlm_exported(), "the captioning model is not exported (make vlm-model)"),
     "needs_docker": (_docker_ok, "Docker is not available"),
     "needs_network": (_network_ok, "no Internet access"),
 }
@@ -70,8 +73,10 @@ def pytest_configure(config):
         directory = Path(chosen)
     else:
         directory = report.default_directory(HERE / "reports", tiers if len(tiers) < 40 else "all")
-    info = {"capabilities": ", ".join(f"{n[6:]}={'yes' if c() else 'no'}" for n, (c, _) in CAPABILITIES.items() if n != "needs_network"),
-            "dlsps_image": _env_value("DLSTREAMER_PIPELINE_SERVER_IMAGE")}
+    info = {
+        "capabilities": ", ".join(f"{n[6:]}={'yes' if c() else 'no'}" for n, (c, _) in CAPABILITIES.items() if n != "needs_network"),
+        "dlsps_image": _env_value("DLSTREAMER_PIPELINE_SERVER_IMAGE"),
+    }
     plugin = report.ReportPlugin(directory, repo.ROOT, info)
     plugin.args = ["pytest", *config.invocation_params.args]
     config.pluginmanager.register(plugin, "uav-report")
@@ -98,6 +103,8 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(getattr(pytest.mark, parts[0]))
         if len(parts) > 2 and parts[0] == "unit" and parts[1] in COMPONENT_DIRS:
             item.add_marker(getattr(pytest.mark, parts[1]))
+        if "search_on" in getattr(item, "fixturenames", ()):
+            item.add_marker(pytest.mark.vss)
 
 
 def pytest_runtest_setup(item):
@@ -108,6 +115,34 @@ def pytest_runtest_setup(item):
         pytest.skip("heavy test: set UAV_TESTS_HEAVY=1")
     if item.get_closest_marker("disruptive") and not _flag("UAV_TESTS_DISRUPTIVE"):
         pytest.skip("disruptive test (stops cameras or restarts containers): set UAV_TESTS_DISRUPTIVE=1")
+
+
+def _tracked_state() -> dict:
+    """(size, mtime) of every tracked file of the applications; {} when the tree is not a git checkout."""
+    if not stack.have("git"):
+        return {}
+    listing = stack.run("git", "-C", str(repo.ROOT), "ls-files", "-z", "uav-vision-analytics", "uav-ground-station", timeout=30)
+    state = {}
+    for name in filter(None, (listing.stdout if listing.returncode == 0 else "").split("\0")):
+        try:
+            info = (repo.ROOT / name).stat()
+        except OSError:
+            continue
+        state[name] = (info.st_size, info.st_mtime_ns)
+    return state
+
+
+def pytest_sessionstart(session):
+    session.config._tracked_before = _tracked_state()
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """A test that edits a tracked file (a cameras file, a config) leaves the checkout dirty, which stops the installer."""
+    before = getattr(session.config, "_tracked_before", {})
+    changed = sorted(n for n, v in _tracked_state().items() if n in before and before[n] != v)
+    if changed:
+        print("\nuav-tests: the run changed tracked files: " + ", ".join(changed[:10]), file=sys.stderr)
+        session.exitstatus = 1
 
 
 @pytest.fixture(scope="session")
@@ -127,10 +162,11 @@ def host_ip() -> str:
 
 # ── fixtures of tests that use the running stack (live, customize, e2e) ──────────
 
+
 @pytest.fixture(scope="session")
 def dlsps(host_ip):
     client = stack.Dlsps(host_ip)
-    if not client.healthy(timeout=15):
+    if not stack.wait_for(lambda: client.healthy(timeout=5), 30, 2):  # the REST server needs a few seconds after `make pymav-up`
         pytest.skip(f"the Vision Analytics stack is not running at https://{host_ip} (make pymav-up, or set HOST_IP)")
     return client
 

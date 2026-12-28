@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """VA-04: the cameras files that ship with the application are valid for the pipelines that ship with it."""
+
 import pytest
 
 from lib import repo, va

@@ -38,22 +38,6 @@ sudo apt install python3-venv
 make model
 ```
 
-### `make model` fails on a fresh install — `torch.jit.trace` / export error
-
-**Cause:** `ultralytics` pulls the newest `torch`. `torch` 2.16 has no `torch.jit.trace`, which the OpenVINO exporter needs. Packages
-downloaded from a release tag or the `fedaero-latest` ZIP before the pin was added in `resources/requirements.txt` do not hold `torch` back.
-
-**Resolution:** add the pin to `resources/requirements.txt`, remove the virtual environment that `make model` created and run it again:
-
-```bash
-cd uav-vision-analytics
-echo 'torch<2.16' >> resources/requirements.txt
-rm -rf resources/venv
-make model
-```
-
-A fresh install then resolves `torch` 2.15 with a matching `torchvision`. A clone of the `release-2026.3.0` branch already has the pin.
-
 ### `make pymav-up` fails — pip install cannot reach PyPI
 
 **Symptom:**

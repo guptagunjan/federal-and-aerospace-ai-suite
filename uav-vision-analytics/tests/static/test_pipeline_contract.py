@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """ST-09..12: the DLSPS pipeline definitions are well formed, agree with the camera parser, and keep to the rc3 contract (P1, P5)."""
+
 import itertools
 import re
 
@@ -111,20 +112,29 @@ def test_metadata_is_not_written_to_a_user_path(key, name):
     assert "{parameters[" not in re.search(r"gvametapublish[^!]*", gst).group(0), "metadata path must not be a parameter"
 
 
-@pytest.mark.parametrize("key,name", [c for c in CASES if NAME.match(c[1]).group(3)], ids=[i for c, i in zip(CASES, IDS) if NAME.match(c[1]).group(3)])
+@pytest.mark.parametrize(
+    "key,name", [c for c in CASES if NAME.match(c[1]).group(3)], ids=[i for c, i in zip(CASES, IDS, strict=True) if NAME.match(c[1]).group(3)]
+)
 def test_captioning_pipelines_publish_to_mqtt_with_the_documented_parameters(key, name):
     p = _get(key, name)
     gst = p["pipeline"]
-    for needed in ("gvagenai name=captioner", "class=MQTTPublisher", "{parameters[mqtt_topic]}",
-                   "max_new_tokens={parameters[captioner_max_new_tokens]}", "model-path={parameters[captioner_model_path]}",
-                   "model-instance-id={parameters[captioner_instance_id]}"):
+    for needed in (
+        "gvagenai name=captioner",
+        "class=MQTTPublisher",
+        "{parameters[mqtt_topic]}",
+        "max_new_tokens={parameters[captioner_max_new_tokens]}",
+        "model-path={parameters[captioner_model_path]}",
+        "model-instance-id={parameters[captioner_instance_id]}",
+    ):
         assert needed in gst, f"missing {needed}"
     props = p["parameters"]["properties"]
     assert props["mqtt_topic"]["pattern"] == r"^uav/caption/[A-Za-z0-9_-]+$"
     assert props["captioner_model_path"]["pattern"].startswith(f"^{RES}/ov_models/")
 
 
-@pytest.mark.parametrize("key,name", [c for c in CASES if NAME.match(c[1]).group(3)], ids=[i for c, i in zip(CASES, IDS) if NAME.match(c[1]).group(3)])
+@pytest.mark.parametrize(
+    "key,name", [c for c in CASES if NAME.match(c[1]).group(3)], ids=[i for c, i in zip(CASES, IDS, strict=True) if NAME.match(c[1]).group(3)]
+)
 def test_the_caption_branch_is_throttled_so_the_vlm_keeps_up(key, name):
     """uav-manage-pipelines skill: the videorate throttle (framerate=1/5) stays unless a different cadence is wanted."""
     gst = _get(key, name)["pipeline"]
@@ -154,12 +164,13 @@ def test_no_start_request_in_the_repository_sends_a_metadata_path_outside_resour
                 continue
             for match in pattern.finditer(text):
                 if not match.group(1).startswith(RES + "/"):
-                    line = text[:match.start()].count("\n") + 1
+                    line = text[: match.start()].count("\n") + 1
                     bad.append(f"{path.relative_to(repo.ROOT)}:{line}: metadata path {match.group(1)}")
     assert not bad, "DLSPS rc3 rejects these:\n  " + "\n  ".join(bad)
 
 
 # ── the camera parser and the schemas must accept and reject the same values (P5) ─────────────────────────────
+
 
 def _schema(key, prop, pipeline=None):
     pipelines = _pipelines(key)
@@ -172,29 +183,69 @@ def _accepts(pattern, value):
 
 
 VALID_LABELS = ["front-CPU", "a", "A_1-b", "x" * 48]
-INVALID_LABELS = ["", "has space", "semi;colon", "x" * 49, "quo\"te", "a/b"]
-VIDEOS = [("uav_sample_front.avi", True), ("a.mp4", True), ("b-c_d.mkv", True), ("clip.ts", True),
-          ("a.mov", False), ("dir/a.avi", False), ("a b.avi", False), ("a.avi;rm", False), (".avi", False)]
-TOPICS = [("uav/caption/front", True), ("uav/caption/a_b-1", True), ("uav/caption/", False), ("uav/other/x", False),
-          ("uav/caption/a b", False), ("uav/caption/" + "x" * 49, False), ("uav/caption/a/b", False)]
-PROMPTS = [("Describe what you see in the scene.", True), ("What's there? Yes, here - ok.", True),
-           ("bad \"quote\"", False), ("semi;colon", False), ("$(rm)", False), ("new\nline", False), ("", False)]
-DEVICES = [("/dev/video0", True), ("/dev/video12", True), ("/dev/v4l/by-id/usb-Intel_RealSense-video-index0", True),
-           ("/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1:1.0-video-index0", True), ("/dev/null", False),
-           ("/dev/video", False), ("/dev/video1234", False), ("/dev/v4l/by-id/a b", False), ("/etc/passwd", False)]
-REL_MODELS = [("yolo11s/yolo11s_openvino_model/yolo11s.xml", True), ("m.xml", True), ("a/b.bin", False),
-              ("a b.xml", False), ("a;b.xml", False), ("a/b.xml.bak", False)]
-VLM_FOLDERS = [("InternVL2-1B", True), ("gemma-4-E4B-it-int8-ov", True), ("a.b_c", True), ("a b", False),
-               ("a;b", False), ("a$b", False)]
+INVALID_LABELS = ["", "has space", "semi;colon", "x" * 49, 'quo"te', "a/b"]
+VIDEOS = [
+    ("uav_sample_front.avi", True),
+    ("a.mp4", True),
+    ("b-c_d.mkv", True),
+    ("clip.ts", True),
+    ("a.mov", False),
+    ("dir/a.avi", False),
+    ("a b.avi", False),
+    ("a.avi;rm", False),
+    (".avi", False),
+]
+TOPICS = [
+    ("uav/caption/front", True),
+    ("uav/caption/a_b-1", True),
+    ("uav/caption/", False),
+    ("uav/other/x", False),
+    ("uav/caption/a b", False),
+    ("uav/caption/" + "x" * 49, False),
+    ("uav/caption/a/b", False),
+]
+PROMPTS = [
+    ("Describe what you see in the scene.", True),
+    ("What's there? Yes, here - ok.", True),
+    ('bad "quote"', False),
+    ("semi;colon", False),
+    ("$(rm)", False),
+    ("new\nline", False),
+    ("", False),
+]
+DEVICES = [
+    ("/dev/video0", True),
+    ("/dev/video12", True),
+    ("/dev/v4l/by-id/usb-Intel_RealSense-video-index0", True),
+    ("/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1:1.0-video-index0", True),
+    ("/dev/null", False),
+    ("/dev/video", False),
+    ("/dev/video1234", False),
+    ("/dev/v4l/by-id/a b", False),
+    ("/etc/passwd", False),
+]
+REL_MODELS = [
+    ("yolo11s/yolo11s_openvino_model/yolo11s.xml", True),
+    ("m.xml", True),
+    ("a/b.bin", False),
+    ("a b.xml", False),
+    ("a;b.xml", False),
+    ("a/b.xml.bak", False),
+]
+VLM_FOLDERS = [("InternVL2-1B", True), ("gemma-4-E4B-it-int8-ov", True), ("a.b_c", True), ("a b", False), ("a;b", False), ("a$b", False)]
 
 
-@pytest.mark.parametrize("prop,parser,samples", [
-    ("overlay_label", "_PATH", [(v, True) for v in VALID_LABELS] + [(v, False) for v in INVALID_LABELS]),
-    ("video", "_VIDEO", VIDEOS),
-    ("mqtt_topic", "_TOPIC", TOPICS),
-    ("captioner_prompt", "_PROMPT", PROMPTS),
-    ("device", "_DEVICE", DEVICES),
-], ids=["overlay_label", "video", "mqtt_topic", "captioner_prompt", "device"])
+@pytest.mark.parametrize(
+    "prop,parser,samples",
+    [
+        ("overlay_label", "_PATH", [(v, True) for v in VALID_LABELS] + [(v, False) for v in INVALID_LABELS]),
+        ("video", "_VIDEO", VIDEOS),
+        ("mqtt_topic", "_TOPIC", TOPICS),
+        ("captioner_prompt", "_PROMPT", PROMPTS),
+        ("device", "_DEVICE", DEVICES),
+    ],
+    ids=["overlay_label", "video", "mqtt_topic", "captioner_prompt", "device"],
+)
 def test_schema_pattern_and_parser_pattern_agree(prop, parser, samples):
     cc = va.camera_config()
     schemas = [("pymavlink", _schema("pymavlink", prop) if prop != "device" else _schema("realsense", prop))]
@@ -240,10 +291,15 @@ def _bounds(model, field):
     return found
 
 
-@pytest.mark.parametrize("prop,model,field", [
-    ("camera_width", "Camera", "width"), ("camera_height", "Camera", "height"), ("camera_fps", "Camera", "fps"),
-    ("captioner_max_new_tokens", "Captioning", "max_new_tokens"),
-])
+@pytest.mark.parametrize(
+    "prop,model,field",
+    [
+        ("camera_width", "Camera", "width"),
+        ("camera_height", "Camera", "height"),
+        ("camera_fps", "Camera", "fps"),
+        ("captioner_max_new_tokens", "Captioning", "max_new_tokens"),
+    ],
+)
 def test_numeric_limits_agree_with_the_parser(prop, model, field):
     cc = va.camera_config()
     bounds = _bounds(getattr(cc, model), field)

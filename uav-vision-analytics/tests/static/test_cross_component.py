@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """ST-13: the three components agree on names, topics, stream paths and the arm trigger."""
+
 import re
 
 import pytest

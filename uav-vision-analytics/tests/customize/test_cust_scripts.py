@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """CU-50..: the benchmark script and the other helper scripts the guides tell users to run: their command lines."""
+
 import os
 import subprocess
 
@@ -24,13 +25,38 @@ def test_the_script_is_valid_bash(script):
 def test_the_benchmark_help_lists_every_option_the_guides_use():
     out = run("--help")
     assert out.returncode == 0
-    for option in ("--det-device", "--captioning", "--cap-device", "--cap-tokens", "--pipeline", "--target-fps", "--min-streams",
-                   "--max-streams", "--streams", "--window", "--warmup", "--url", "--list-pipelines", "--no-hw-metrics"):
+    for option in (
+        "--det-device",
+        "--captioning",
+        "--cap-device",
+        "--cap-tokens",
+        "--pipeline",
+        "--target-fps",
+        "--min-streams",
+        "--max-streams",
+        "--streams",
+        "--window",
+        "--warmup",
+        "--url",
+        "--list-pipelines",
+        "--no-hw-metrics",
+    ):
         assert option in out.stdout, option
 
 
-@pytest.mark.parametrize("args", [["--bogus"], ["--target-fps"], ["--target-fps", "fast"], ["--min-streams", "-1"], ["--max-streams", "x"],
-                                  ["--window", "1.5"], ["--warmup", "abc"], ["--metrics-interval", "soon"]])
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--bogus"],
+        ["--target-fps"],
+        ["--target-fps", "fast"],
+        ["--min-streams", "-1"],
+        ["--max-streams", "x"],
+        ["--window", "1.5"],
+        ["--warmup", "abc"],
+        ["--metrics-interval", "soon"],
+    ],
+)
 def test_a_wrong_command_line_is_refused_with_a_message_and_starts_nothing(args):
     out = run(*args)
     assert out.returncode != 0
@@ -44,12 +70,19 @@ def test_the_device_choices_in_the_help_are_the_ones_the_application_supports(op
 
 def test_the_benchmark_commands_of_the_guide_use_options_the_script_has():
     import re
+
     guide = (repo.VA / "docs/user-guide/benchmarking/run-uav-benchmarks.md").read_text(encoding="utf-8")
     commands = re.findall(r"^\./calc_stream_density\.sh(.*)$", guide, re.M)
     assert len(commands) >= 6, "the guide shows few benchmark commands"
     script = BENCH.read_text(encoding="utf-8")
-    unknown = sorted({o for c in commands for o in re.findall(r"(?<!\S)(-{1,2}[A-Za-z][A-Za-z-]*)", c)
-                      if not re.search(rf"(?:^|\|)\s*{re.escape(o)}(?:\||\))", script, re.M)})
+    unknown = sorted(
+        {
+            o
+            for c in commands
+            for o in re.findall(r"(?<!\S)(-{1,2}[A-Za-z][A-Za-z-]*)", c)
+            if not re.search(rf"(?:^|\|)\s*{re.escape(o)}(?:\||\))", script, re.M)
+        }
+    )
     assert not unknown, unknown
 
 

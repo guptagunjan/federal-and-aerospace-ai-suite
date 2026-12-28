@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """LV-01..: the deployed Vision Analytics stack: containers, nginx, exposed ports, registered pipelines, MQTT."""
+
 import re
-import ssl
 import socket
+import ssl
 import uuid
 
 import pytest
@@ -49,6 +50,7 @@ def test_tls_1_2_is_served_and_tls_1_0_is_not(host_ip):
         context.minimum_version = context.maximum_version = version
         with socket.create_connection((host_ip, 443), timeout=8) as raw, context.wrap_socket(raw) as tls:
             return tls.version()
+
     assert handshake(ssl.TLSVersion.TLSv1_2) == "TLSv1.2"
     with pytest.raises((ssl.SSLError, OSError)):
         handshake(ssl.TLSVersion.TLSv1)
@@ -115,6 +117,7 @@ def test_the_cameras_file_is_mounted_as_a_folder_so_edits_are_seen(dlsps):
 
 
 # ── MQTT through nginx ────────────────────────────────────────────────────────
+
 
 def test_mqtt_round_trip_through_nginx(host_ip):
     import paho.mqtt.client as mqtt

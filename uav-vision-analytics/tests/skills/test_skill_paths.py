@@ -8,8 +8,8 @@ uav-vision-analytics/ and uav-ground-station/, also the root of the unzipped pac
 `docs/user-guide/how-to-guides/troubleshooting.md` names no file from there; it used to pass because the guide test treated
 "how-to-customize" as a user's own file ("custom").
 """
+
 import re
-from pathlib import Path
 
 import pytest
 
@@ -21,8 +21,10 @@ SUFFIXES = (".md", ".py", ".sh", ".yaml", ".yml", ".json", ".conf", ".html", ".j
 APP_FOLDERS = ("uav-vision-analytics/", "uav-ground-station/", "uav-mission-compute-sdk/")
 # Relative to the skill's own folder.
 SKILL_PARTS = ("references/", "example-prompts/", "evals/", "assets/")
-TOKEN = re.compile(r"(?<![\w/.~$-])((?:\.\./)*(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+(?:" + "|".join(re.escape(s) for s in SUFFIXES) + r"))"
-                   r"(#[A-Za-z0-9_-]+)?(?![\w/-])")
+TOKEN = re.compile(
+    r"(?<![\w/.~$-])((?:\.\./)*(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+(?:" + "|".join(re.escape(s) for s in SUFFIXES) + r"))"
+    r"(#[A-Za-z0-9_-]+)?(?![\w/-])"
+)
 
 
 def _text_files(skill_dir):
@@ -42,7 +44,7 @@ def _resolve(token, source, skill_dir):
         return repo.ROOT / token
     if token.startswith(SKILL_PARTS):
         return skill_dir / token
-    return None          # app-relative (configs/..., scripts/...): see _app_relative
+    return None  # app-relative (configs/..., scripts/...): see _app_relative
 
 
 def _app_relative(token, skill_dir):
@@ -65,8 +67,9 @@ def _problems(skill_dir):
         where = f"{docs.relative(source)}:{number}"
         bare = token.removeprefix("./")
         if bare.startswith("docs/user-guide/"):
-            problems.append(f"{where}: `{token}` names no file from the repository root; start it with the application folder "
-                            f"(uav-vision-analytics/docs/user-guide/...)")
+            problems.append(
+                f"{where}: `{token}` names no file from the repository root; start it with the application folder (uav-vision-analytics/docs/user-guide/...)"
+            )
             continue
         target = _resolve(token, source, skill_dir)
         if target is None:
@@ -92,9 +95,11 @@ def test_the_path_check_is_not_blind_to_the_old_wrong_paths(tmp_path):
     """Negative: the shape that used to slip through is reported (docs/... without the application folder, a missing anchor)."""
     skill = tmp_path / "uav-vision-analytics" / ".github" / "skills" / "demo"
     skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text("`docs/user-guide/how-to-customize/pipeline-management/manage-pipelines.md`\n"
-                                    "`uav-vision-analytics/docs/user-guide/uav-vision-analytics/troubleshooting.md#no-such-heading`\n"
-                                    "`uav-vision-analytics/docs/user-guide/uav-vision-analytics/no-such-guide.md`\n")
+    (skill / "SKILL.md").write_text(
+        "`docs/user-guide/how-to-customize/pipeline-management/manage-pipelines.md`\n"
+        "`uav-vision-analytics/docs/user-guide/uav-vision-analytics/troubleshooting.md#no-such-heading`\n"
+        "`uav-vision-analytics/docs/user-guide/uav-vision-analytics/no-such-guide.md`\n"
+    )
     problems = _problems(skill)
     assert len(problems) == 3, problems
     assert "names no file" in problems[0] and "no such heading" in problems[1] and "does not exist" in problems[2]

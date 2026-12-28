@@ -5,5 +5,7 @@ branch = True
 omit =
     */tests/*
     */static/*
-    *uavsdk*
     */__pycache__/*
+
+[report]
+skip_covered = True

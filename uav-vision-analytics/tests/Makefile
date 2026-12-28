@@ -13,7 +13,7 @@ PYTEST := $(PY) -m pytest
 
 .DEFAULT_GOAL := help
 
-.PHONY: help deps test test-static test-docs test-skills test-unit test-package test-live test-e2e test-all test-coverage report clean
+.PHONY: help deps lint fmt test test-static test-docs test-skills test-unit test-package test-live test-e2e test-all test-coverage report clean
 
 help: ## Show the targets
 	@awk 'BEGIN{FS=":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -25,6 +25,19 @@ $(VENV)/.installed: requirements.txt
 	touch $@
 
 deps: $(VENV)/.installed ## Create the virtual environment and install the test dependencies
+
+PY_PATHS := $(HERE)../scripts $(HERE)../gvapython $(HERE). $(HERE)../../uav-ground-station/backend
+RUFF := $(VENV)/bin/ruff --config $(HERE)ruff.toml
+
+lint: deps ## Style checks CI runs: ruff (lint + format) on the Python, shellcheck on the scripts, actionlint on the workflows
+	$(RUFF) check $(PY_PATHS)
+	$(RUFF) format --check $(PY_PATHS)
+	$(VENV)/bin/shellcheck -S warning $$(find $(HERE).. $(HERE)../../uav-ground-station/scripts -name '*.sh' -not -path '*/venv/*' -not -path '*/.venv/*' -not -path '*/resources/*')
+	$(VENV)/bin/actionlint $(HERE)../../.github/workflows/uav-*.yaml
+
+fmt: deps ## Fix what lint reports automatically: ruff import order, safe fixes and formatting
+	$(RUFF) check --fix $(PY_PATHS)
+	$(RUFF) format $(PY_PATHS)
 
 test: deps ## Offline, under a minute, what a pull request runs: static + docs + skills + unit + package (needs make, zip, unzip)
 	cd $(HERE) && $(PYTEST) static docs skills unit package $(ARGS)

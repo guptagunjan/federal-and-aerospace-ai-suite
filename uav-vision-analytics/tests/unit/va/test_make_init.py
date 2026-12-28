@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """VA-10: `make init` in a scratch copy of the application folder (the first command of every guide)."""
+
 import os
 import re
 import shutil
@@ -93,3 +94,11 @@ def test_init_never_writes_a_secret_or_a_proxy_into_env(app):
     init(app)
     text = (app / ".env").read_text()
     assert not re.search(r"(?i)password|secret|token|proxy", text)
+
+
+def test_a_host_without_a_gpu_or_npu_gets_null_devices_so_compose_can_start(app, tmp_path):
+    result = init(app, stub_dir(tmp_path, ls=""))
+    assert result.returncode == 0, result.stderr
+    values = repo.env_keys(app / ".env")
+    assert [values[k] for k in ("GPU_DEVICE", "GPU_RENDER_DEVICE", "NPU_DEVICE", "CAMERA_DEVICE_1")] == ["/dev/null"] * 4
+    assert "No Intel GPU found" in result.stdout

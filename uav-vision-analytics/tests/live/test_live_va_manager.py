@@ -5,21 +5,35 @@
 Disruptive: `--start-now` starts the real camera pipelines (the streams uav-front-camera ... of the file) and the
 test stops them again. Run on a stack with nothing streaming: UAV_TESTS_DISRUPTIVE=1 make test-live
 """
-import glob
+
+import os
 import time
 
 import pytest
+import yaml
 
-from lib import repo, stack, va
+from lib import devices, repo, stack, va
 
 pytestmark = [pytest.mark.needs_docker]
 CAMERAS_FILE = repo.VA / "configs/cameras-pymavlink.yaml"
 MANAGER = "/home/pipeline-server/scripts/pipeline_manager.py"
 
 
-def _plans():
+@pytest.fixture(scope="module")
+def cameras_file():
+    """The shipped cameras file lowered to the devices this host can use (a CPU runner has no GPU or NPU), under /tmp, which the container shares."""
+    raw, notes = devices.lowered(yaml.safe_load(CAMERAS_FILE.read_text(encoding="utf-8")))
+    path = f"/tmp/uav-test-cameras-{os.getpid()}.yaml"
+    with open(path, "w", encoding="utf-8") as handle:
+        yaml.safe_dump(raw, handle)
+    print("cameras used:", notes or "as shipped")
+    yield path
+    os.unlink(path)
+
+
+def _plans(path):
     cc = va.camera_config()
-    return cc.build_plan(cc.load_config(str(CAMERAS_FILE)), check_files=False)
+    return cc.build_plan(cc.load_config(path), check_files=False)
 
 
 def _paths_running(dlsps):
@@ -49,17 +63,12 @@ def _stop_everything(dlsps):
 
 
 @pytest.fixture
-def manager_started(dlsps):
-    plans = _plans()
-    needs = {p.pipeline for p in plans}
-    if any("_npu" in n for n in needs) and not glob.glob("/dev/accel/accel*"):
-        pytest.skip("the camera file asks for an NPU that this host does not have")
-    if any(n.endswith("_gpu") or "_gpu" in n for n in needs) and not glob.glob("/dev/dri/renderD*"):
-        pytest.skip("the camera file asks for a GPU that this host does not have")
+def manager_started(dlsps, cameras_file):
+    plans = _plans(cameras_file)
     busy = [p.rtsp_path for p in plans if p.rtsp_path in _paths_running(dlsps)]
     if busy:
         pytest.skip(f"streams already running: {busy} (stop them first)")
-    stack.docker("exec", "-d", stack.DLSPS_CONTAINER, "python3", MANAGER, "--start-now")
+    stack.docker("exec", "-d", stack.DLSPS_CONTAINER, "python3", MANAGER, "--start-now", "--config", cameras_file)
     yield plans
     _stop_everything(dlsps)
 
@@ -78,11 +87,11 @@ def test_start_now_runs_every_enabled_camera_with_the_pipeline_the_file_selects(
 
 
 @pytest.mark.disruptive
-def test_cameras_status_reports_every_camera_as_matching(dlsps, manager_started):
+def test_cameras_status_reports_every_camera_as_matching(dlsps, manager_started, cameras_file):
     plans = manager_started
     stack.wait_for(lambda: _all_running(dlsps, plans), 100, 3)
     time.sleep(5)
-    out = stack.docker_exec(stack.DLSPS_CONTAINER, "python3", MANAGER, "--status", timeout=90)
+    out = stack.docker_exec(stack.DLSPS_CONTAINER, "python3", MANAGER, "--status", "--config", cameras_file, timeout=90)
     assert out.returncode == 0, out.stdout + out.stderr
     text = out.stdout + out.stderr
     assert "not running" not in text and "NO: restart" not in text, text
@@ -91,12 +100,12 @@ def test_cameras_status_reports_every_camera_as_matching(dlsps, manager_started)
 
 
 @pytest.mark.disruptive
-def test_a_second_start_now_does_not_break_the_running_streams(dlsps, manager_started):
+def test_a_second_start_now_does_not_break_the_running_streams(dlsps, manager_started, cameras_file):
     plans = manager_started
     first = stack.wait_for(lambda: _all_running(dlsps, plans), 100, 3)
     assert first
     ids = {p.rtsp_path: first[p.rtsp_path]["id"] for p in plans}
-    stack.docker("exec", "-d", stack.DLSPS_CONTAINER, "python3", MANAGER, "--start-now")
+    stack.docker("exec", "-d", stack.DLSPS_CONTAINER, "python3", MANAGER, "--start-now", "--config", cameras_file)
     time.sleep(30)
     for path, instance in ids.items():
         assert dlsps.state(instance).get("state") == "RUNNING", f"{path} was stopped by the second manager"
@@ -111,10 +120,10 @@ def test_stopping_the_manager_stops_the_cameras(dlsps, manager_started):
     assert gone, "cameras were still running 90 s after the manager got SIGTERM"
 
 
-def test_status_with_nothing_running_lists_the_cameras_as_not_running(dlsps):
+def test_status_with_nothing_running_lists_the_cameras_as_not_running(dlsps, cameras_file):
     if _paths_running(dlsps):
         pytest.skip("something is streaming")
-    out = stack.docker_exec(stack.DLSPS_CONTAINER, "python3", MANAGER, "--status", timeout=90)
+    out = stack.docker_exec(stack.DLSPS_CONTAINER, "python3", MANAGER, "--status", "--config", cameras_file, timeout=90)
     assert out.returncode == 0, out.stdout + out.stderr
     assert "not running" in out.stdout + out.stderr
 
@@ -125,7 +134,7 @@ def test_the_manager_rejects_a_config_file_with_an_error(dlsps):
     assert "Traceback" not in out.stdout + out.stderr
 
 
-def test_check_cameras_validates_the_file_inside_the_container(dlsps):
-    out = stack.docker_exec(stack.DLSPS_CONTAINER, "python3", "/home/pipeline-server/scripts/camera_config.py", "check", timeout=60)
+def test_check_cameras_validates_the_file_inside_the_container(dlsps, cameras_file):
+    out = stack.docker_exec(stack.DLSPS_CONTAINER, "python3", "/home/pipeline-server/scripts/camera_config.py", "check", cameras_file, timeout=60)
     assert out.returncode == 0, out.stdout + out.stderr
     assert "Traceback" not in out.stdout + out.stderr

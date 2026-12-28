@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """Helpers for tests against a running stack: REST (always without the corporate proxy), RTSP, MQTT, Docker."""
+
 import json
 import os
 import re
@@ -86,7 +87,7 @@ class Dlsps:
         self.host = host
         self.base = f"https://{host}" + ("" if port == 443 else f":{port}")
         self.http = requests.Session()
-        self.http.trust_env = False      # a proxy answers 504 for these addresses
+        self.http.trust_env = False  # a proxy answers 504 for these addresses
         self.http.verify = False
 
     def get(self, path, timeout=30, **kw):
@@ -133,6 +134,7 @@ class Dlsps:
         def reached():
             state = self.state(instance_id)
             return state if state.get("state") in states else None
+
         return wait_for(reached, timeout)
 
     def wait_running(self, instance_id: str, timeout=180):
@@ -164,8 +166,7 @@ class Dlsps:
 def pipeline_body(*, path: str, video="uav_sample_front.avi", extra=None, destination_extra=None, frame_extra=None) -> dict:
     """A start request for the file-source pipelines, in the shape the pipeline manager sends."""
     frame = {"type": "rtsp", "path": path, "encoding": "h264", **(frame_extra or {})}
-    body = {"destination": {"frame": frame, **(destination_extra or {})},
-            "parameters": {"video": video, **(extra or {})}}
+    body = {"destination": {"frame": frame, **(destination_extra or {})}, "parameters": {"video": video, **(extra or {})}}
     return body
 
 
@@ -173,8 +174,22 @@ def rtsp_probe(url: str, timeout=15):
     """{'codec_name', 'width', 'height'} of the first video stream, or None."""
     if not have("ffprobe"):
         return None
-    cmd = ["ffprobe", "-v", "error", "-rtsp_transport", "tcp", "-select_streams", "v:0",
-           "-show_entries", "stream=codec_name,width,height", "-of", "json", "-timeout", str(timeout * 1_000_000), url]
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-rtsp_transport",
+        "tcp",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=codec_name,width,height",
+        "-of",
+        "json",
+        "-timeout",
+        str(timeout * 1_000_000),
+        url,
+    ]
     try:
         result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5, check=False)
     except subprocess.TimeoutExpired:
@@ -207,6 +222,7 @@ def mqtt_first_message(host: str, topic: str, timeout=60, port=1883):
 
 def tcp_open(host: str, port: int, timeout=3) -> bool:
     import socket
+
     try:
         with socket.create_connection((host, port), timeout=timeout):
             return True

@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """Loads the VA scripts as modules (they live in a folder that is mounted into the container, not in a package)."""
+
 import importlib.util
 import os
 import sys

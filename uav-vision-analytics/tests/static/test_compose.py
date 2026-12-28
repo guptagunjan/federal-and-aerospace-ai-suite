@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """ST-04, ST-05: compose files are valid, bind published ports to HOST_IP, and use only variables that are defined."""
+
 import json
 import os
 import re
@@ -46,9 +47,9 @@ def test_compose_has_services(component, name):
 @pytest.mark.parametrize("component,name", CASES, ids=IDS)
 def test_published_ports_are_bound_to_an_address(component, name):
     """Published ports bind ${HOST_IP}/${VIZ_HOST_IP} (or loopback); a bare 'PORT:PORT' would open all interfaces."""
-    unbound = [f"{svc}: {hip or '(none)'}:{hp}->{cp}/{proto}"
-               for svc, hip, hp, cp, proto in repo.published_ports(_path(component, name))
-               if hip in ("", "0.0.0.0")]
+    unbound = [
+        f"{svc}: {hip or '(none)'}:{hp}->{cp}/{proto}" for svc, hip, hp, cp, proto in repo.published_ports(_path(component, name)) if hip in ("", "0.0.0.0")
+    ]
     assert not unbound, "published on all interfaces: " + "; ".join(unbound)
 
 
@@ -198,8 +199,14 @@ def _compose_config(component, files, extra_env):
         pytest.skip("docker not installed")
     base = repo.COMPONENTS[component]
     # `make` exports names such as "-*-command-variables-*-" and MAKEFLAGS; compose cannot read them from an env file
-    env = {k: v for k, v in os.environ.items() if k.lower() not in ("http_proxy", "https_proxy", "no_proxy")
-           and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k) and "\n" not in v and not k.startswith(("MAKE", "MFLAGS"))}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.lower() not in ("http_proxy", "https_proxy", "no_proxy")
+        and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k)
+        and "\n" not in v
+        and not k.startswith(("MAKE", "MFLAGS"))
+    }
     env.update(_compose_env(component, files))
     env.update(extra_env)
     cmd = ["docker", "compose"]
@@ -208,8 +215,14 @@ def _compose_config(component, files, extra_env):
     with tempfile.TemporaryDirectory() as tmp:
         env_file = Path(tmp) / "env"
         env_file.write_text("\n".join(f"{k}={v}" for k, v in env.items()))
-        result = subprocess.run(cmd[:2] + ["--env-file", str(env_file)] + cmd[2:] + ["--profile", "*", "config", "--format", "json"],
-                                capture_output=True, text=True, env=env, cwd=base, timeout=60)
+        result = subprocess.run(
+            cmd[:2] + ["--env-file", str(env_file)] + cmd[2:] + ["--profile", "*", "config", "--format", "json"],
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=base,
+            timeout=60,
+        )
     assert result.returncode == 0, result.stderr.strip()[:600]
     return json.loads(result.stdout)
 

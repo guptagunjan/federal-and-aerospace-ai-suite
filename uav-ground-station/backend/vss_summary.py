@@ -52,12 +52,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
+import caption_log
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
-
-import caption_log
 from pdf_writer import PdfReport
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger("viz-backend.vss-summary")
 
@@ -77,10 +76,55 @@ MAX_HIGHLIGHTS_CAP = 100
 TOP_KEYWORDS = 10
 
 _STOPWORDS = {
-    "a", "an", "the", "is", "are", "was", "were", "be", "been", "being", "of", "in", "on", "at",
-    "to", "for", "and", "or", "with", "it", "its", "this", "that", "there", "here", "over", "near",
-    "as", "by", "from", "into", "onto", "than", "then", "also", "while", "which", "appears", "seems",
-    "visible", "shows", "showing", "shown", "scene", "image", "frame", "video", "appear", "appearing",
+    "a",
+    "an",
+    "the",
+    "is",
+    "are",
+    "was",
+    "were",
+    "be",
+    "been",
+    "being",
+    "of",
+    "in",
+    "on",
+    "at",
+    "to",
+    "for",
+    "and",
+    "or",
+    "with",
+    "it",
+    "its",
+    "this",
+    "that",
+    "there",
+    "here",
+    "over",
+    "near",
+    "as",
+    "by",
+    "from",
+    "into",
+    "onto",
+    "than",
+    "then",
+    "also",
+    "while",
+    "which",
+    "appears",
+    "seems",
+    "visible",
+    "shows",
+    "showing",
+    "shown",
+    "scene",
+    "image",
+    "frame",
+    "video",
+    "appear",
+    "appearing",
 }
 _WORD_RE = re.compile(r"[a-zA-Z][a-zA-Z'-]{2,}")
 
@@ -202,10 +246,14 @@ class SummaryRequest(BaseModel):
         return self.cameras
 
 
-def build_summary(host: str, cameras: list, window_minutes: int,
-                   max_highlights: int = DEFAULT_MAX_HIGHLIGHTS,
-                   search_context: Optional[SearchContext] = None,
-                   now: Optional[float] = None) -> dict:
+def build_summary(
+    host: str,
+    cameras: list,
+    window_minutes: int,
+    max_highlights: int = DEFAULT_MAX_HIGHLIGHTS,
+    search_context: Optional[SearchContext] = None,
+    now: Optional[float] = None,
+) -> dict:
     """Pure (apart from reading caption_log's buffers) report builder --
     the part of this module worth unit testing directly.
 
@@ -272,10 +320,7 @@ def build_summary(host: str, cameras: list, window_minutes: int,
     else:
         span_desc = f"{window_minutes} minute" + ("s" if window_minutes != 1 else "")
         camera_desc = cameras[0] if len(cameras) == 1 else f"{len(cameras)} cameras ({', '.join(cameras)})"
-        overview = (
-            f"Over the last {span_desc}, {camera_desc} produced {total_captions} scene caption(s), "
-            f"condensed into {total_scenes} distinct scene(s)."
-        )
+        overview = f"Over the last {span_desc}, {camera_desc} produced {total_captions} scene caption(s), condensed into {total_scenes} distinct scene(s)."
         if top_keywords:
             overview += f" Recurring subjects: {', '.join(top_keywords)}."
 
@@ -406,7 +451,7 @@ async def summary_pdf(
         pdf_bytes = _render_pdf(report)
     except Exception:
         logger.exception("summary.pdf: render failed")
-        raise HTTPException(status_code=500, detail="Failed to render PDF report")
+        raise HTTPException(status_code=500, detail="Failed to render PDF report") from None
     safe_cameras = "-".join(re.sub(r"[^A-Za-z0-9_-]", "_", c) for c in camera_list)
     filename = f"uav-summary-{host}-{safe_cameras}.pdf"
     return Response(

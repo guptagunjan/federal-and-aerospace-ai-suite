@@ -4,6 +4,7 @@
 
 A change to one camera must show up in that camera's start request and in no other camera's.
 """
+
 import copy
 
 import pytest
@@ -13,8 +14,7 @@ from lib import repo, va
 
 cc = va.camera_config()
 FILES = {"cameras-pymavlink.yaml": "config-pymavlink", "cameras-uavsdk.yaml": "config-uavsdk"}
-CASES = [(f, c["id"]) for f in FILES for c in yaml.safe_load((repo.VA / "configs" / f).read_text(encoding="utf-8"))["cameras"]
-         if c.get("enabled", True)]
+CASES = [(f, c["id"]) for f in FILES for c in yaml.safe_load((repo.VA / "configs" / f).read_text(encoding="utf-8"))["cameras"] if c.get("enabled", True)]
 IDS = [f"{f.split('.')[0].split('-')[1]}-{cam}" for f, cam in CASES]
 
 
@@ -102,21 +102,28 @@ def test_captioning_device_selects_the_vlm_suffix(name, cam, device):
 @pytest.mark.parametrize("name,cam", CASES, ids=IDS)
 def test_max_new_tokens_and_prompt_reach_the_request(name, cam):
     def edit(camera):
-        camera["captioning"] = {**camera.get("captioning", {}), "enabled": True, "device": "gpu",
-                                "max_new_tokens": 33, "prompt": "Count the cars, please."}
+        camera["captioning"] = {**camera.get("captioning", {}), "enabled": True, "device": "gpu", "max_new_tokens": 33, "prompt": "Count the cars, please."}
 
     _, after = _changed(name, cam, edit)
     params = after[cam].request["parameters"]
     assert params["captioner_max_new_tokens"] == 33 and params["captioner_prompt"] == "Count the cars, please."
 
 
-@pytest.mark.parametrize("bad", [0, -1, 100000, "many", 1.5])
+@pytest.mark.parametrize("bad", [0, -1, 4097, 100000, "many", 1.5])
 @pytest.mark.parametrize("name,cam", CASES[:1], ids=IDS[:1])
 def test_a_bad_max_new_tokens_is_refused(name, cam, bad):
     raw = copy.deepcopy(_raw(name))
     _camera(raw, cam).setdefault("captioning", {}).update(enabled=True, device="gpu", max_new_tokens=bad)
     with pytest.raises(cc.ConfigError):
         cc.parse_config(raw)
+
+
+@pytest.mark.parametrize("name,cam", CASES[:1], ids=IDS[:1])
+@pytest.mark.parametrize("good", [1, 4096])
+def test_the_max_new_tokens_limits_themselves_are_accepted(name, cam, good):
+    raw = copy.deepcopy(_raw(name))
+    _camera(raw, cam).setdefault("captioning", {}).update(enabled=True, device="gpu", max_new_tokens=good)
+    assert cc.parse_config(raw)
 
 
 @pytest.mark.parametrize("bad", ["$(reboot)", "a;b", "line\nbreak", "{parameters[x]}"])

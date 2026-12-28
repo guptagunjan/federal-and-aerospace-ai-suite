@@ -41,6 +41,7 @@ set -o pipefail
 # Three folders up: tests/e2e -> tests -> uav-vision-analytics -> repository root
 # E2E_APP_ROOT points the run at another tree, e.g. an unzipped uav-mission-apps.zip (it has no tests/ folder).
 E2E_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VA_COMPOSE=()   # set for a host without a GPU, see below
 SUITE_ROOT="${E2E_APP_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 UVA_DIR="${SUITE_ROOT}/uav-vision-analytics"
 UGS_DIR="${SUITE_ROOT}/uav-ground-station"
@@ -99,7 +100,7 @@ cleanup() {
     if [ "${E2E_KEEP_STACK:-0}" != "1" ]; then
         if [ "${GS_VSS_UP}" = "1" ]; then ( cd "${UGS_DIR}" && make down-vss >/dev/null 2>&1 ) || true
         elif [ "${GS_UP}" = "1" ]; then ( cd "${UGS_DIR}" && make down >/dev/null 2>&1 ) || true; fi
-        [ "${VA_UP}" = "1" ] && { ( cd "${UVA_DIR}" && make pymav-down >/dev/null 2>&1 ) || true; }
+        [ "${VA_UP}" = "1" ] && { ( cd "${UVA_DIR}" && make pymav-down ${VA_COMPOSE[@]+"${VA_COMPOSE[@]}"} >/dev/null 2>&1 ) || true; }
     fi
     exit "${exit_code}"
 }
@@ -118,6 +119,12 @@ if [ ! -f .env ]; then
     make init </dev/null
 fi
 log_pass ".env present."
+
+# make init sets GPU_DEVICE=/dev/null on a host without a GPU; compose still maps /dev/dri for the privileged metrics-manager.
+if grep -q '^GPU_DEVICE=/dev/null' .env; then
+    VA_COMPOSE=(COMPOSE_PYMAV="docker-compose-pymavlink.yml -f ${E2E_DIR}/docker-compose-no-gpu.yml")
+    log_info "No GPU (GPU_DEVICE=/dev/null): starting the stack without the /dev/dri mapping of the metrics-manager."
+fi
 
 HOST_IP="$(grep -E '^HOST_IP=' .env | cut -d= -f2)"
 [ -z "${HOST_IP}" ] && HOST_IP="127.0.0.1"
@@ -171,7 +178,7 @@ fi
 # ==============================================================================
 echo "== STAGE 3: UAV Vision Analytics stack, nginx, pipelines"
 # ==============================================================================
-make pymav-up
+make pymav-up ${VA_COMPOSE[@]+"${VA_COMPOSE[@]}"}
 VA_UP=1
 
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
@@ -190,7 +197,7 @@ log_pass "Nginx (${NGINX_CONTAINER}) -> DLSPS reverse proxy is healthy (HTTP 200
 REGISTERED=$(docker exec "${DLSPS_CONTAINER}" python3 -c \
     "import json; print(' '.join(p['name'] for p in json.load(open('/home/pipeline-server/config.json'))['config']['pipelines']))")
 log_pass "Registered pipelines: ${REGISTERED}"
-echo "${REGISTERED}" | grep -q "uav_object_detection_${DET_DEVICE}" \
+grep -q "uav_object_detection_${DET_DEVICE}" <<<"${REGISTERED}" \
     && log_pass "A uav_object_detection_${DET_DEVICE}* pipeline is registered." \
     || log_warn "Expected a uav_object_detection_${DET_DEVICE}* pipeline name; the matrix may have changed."
 
@@ -220,7 +227,7 @@ log_pass "Camera configuration is valid."
 
 if [ -n "$CAP_DEVICE" ]; then TARGET_PIPELINE="uav_object_detection_${DET_DEVICE}_${CAP_DEVICE}"
 else TARGET_PIPELINE="uav_object_detection_${DET_DEVICE}"; fi
-if ! echo "${REGISTERED}" | grep -qw "${TARGET_PIPELINE}"; then
+if ! grep -qw "${TARGET_PIPELINE}" <<<"${REGISTERED}"; then
     log_warn "${TARGET_PIPELINE} not registered; falling back to a CPU pipeline."
     if [ -n "$CAP_DEVICE" ]; then TARGET_PIPELINE="uav_object_detection_cpu_cpu"; else TARGET_PIPELINE="uav_object_detection_cpu"; fi
 fi
@@ -234,7 +241,7 @@ fi
 
 INSTANCE_ID=$(curl -k -s --noproxy "*" -X POST "${BASE_URL}/pipelines/user_defined_pipelines/${TARGET_PIPELINE}" \
     -H "Content-Type: application/json" -d "${PAYLOAD}" | tr -d '"' | tr -d ' \n\r')
-if [ -z "$INSTANCE_ID" ] || echo "$INSTANCE_ID" | grep -qi "error"; then
+if [ -z "$INSTANCE_ID" ] || grep -qi "error" <<<"$INSTANCE_ID"; then
     log_fail "Failed to launch pipeline ${TARGET_PIPELINE}: ${INSTANCE_ID}"
 fi
 log_pass "Launched pipeline ${TARGET_PIPELINE}, instance ${INSTANCE_ID}."
@@ -278,7 +285,7 @@ MANAGER_STARTED=1
 sleep 15
 CAMERAS_STATUS="$(make cameras-status ${CAMERAS_ARG:+CAMERAS=${CAMERAS_ARG}})"
 echo "${CAMERAS_STATUS}"
-if echo "${CAMERAS_STATUS}" | grep -q "not running"; then
+if grep -q "not running" <<<"${CAMERAS_STATUS}"; then
     log_warn "At least one enabled camera is not running yet; it may still be starting."
 else
     log_pass "Every enabled camera in ${CAMERAS_LABEL} is RUNNING via the pipeline manager."
@@ -329,7 +336,7 @@ else
         done
         [ "$GS_CODE" = "200" ] || log_fail "Ground-station dashboard did not become reachable (HTTP $GS_CODE)."
         log_pass "Ground-station dashboard (${GS_BACKEND_CONTAINER}) is healthy at http://${GS_HOST_IP}:${GS_PORT}/."
-        docker ps --format '{{.Names}}' | grep -qx "${GS_MEDIAMTX_CONTAINER}" \
+        grep -qx "${GS_MEDIAMTX_CONTAINER}" < <(docker ps --format '{{.Names}}') \
             && log_pass "H.264 relay sidecar (${GS_MEDIAMTX_CONTAINER}) is running." || log_warn "${GS_MEDIAMTX_CONTAINER} not found running."
         RELAY_CODE=$(curl -s --noproxy "*" -X POST -o /dev/null -w "%{http_code}" \
             "http://${GS_HOST_IP}:${GS_PORT}/api/relay-path?host=${HOST_IP}&camera=uav-front-camera" || echo "000")
@@ -343,7 +350,7 @@ else
                 -H "Content-Type: application/json" \
                 -d '{"destination":{"frame":{"type":"rtsp","path":"uav-e2e-dash","encoding":"h264"}},"parameters":{"video":"uav_sample_front.avi","overlay_label":"UAV_E2E_Dashboard"}}' \
                 | tr -d '"' | tr -d ' \n\r')
-            if [ -z "${DASH_ID}" ] || echo "${DASH_ID}" | grep -qi "error"; then
+            if [ -z "${DASH_ID}" ] || grep -qi "error" <<<"${DASH_ID}"; then
                 dash_fail "Could not start the stream for the dashboard check: ${DASH_ID}"
             else
                 # A real browser, as a user would: connect the UAV on the dashboard and check the camera's video plays.
@@ -360,7 +367,7 @@ else
         [ "${DETECT}" -ge 1 ] 2>/dev/null && log_pass "Ground station sees ${DETECT} running camera(s) on ${HOST_IP}." \
                                           || log_warn "Ground station sees no running camera on ${HOST_IP} (detect-pipelines gave ${DETECT})."
         if [ "$GS_VSS_UP" = "1" ]; then
-            docker ps --format '{{.Names}}' | grep -qx "uav-gs-vss-pipeline-manager" \
+            grep -qx "uav-gs-vss-pipeline-manager" < <(docker ps --format '{{.Names}}') \
                 && log_pass "VSS pipeline-manager is running; Live Natural Language Search is enabled." \
                 || log_warn "uav-gs-vss-pipeline-manager not running yet (first-run model download can take minutes)."
         fi
@@ -389,7 +396,7 @@ if [ "${E2E_KEEP_STACK:-0}" = "1" ]; then
 else
     if [ "$GS_VSS_UP" = "1" ]; then ( cd "${UGS_DIR}" && make down-vss ); GS_VSS_UP=0; GS_UP=0
     elif [ "$GS_UP" = "1" ]; then ( cd "${UGS_DIR}" && make down ); GS_UP=0; fi
-    make pymav-down
+    make pymav-down ${VA_COMPOSE[@]+"${VA_COMPOSE[@]}"}
     VA_UP=0
     log_pass "Stack torn down cleanly."
 fi

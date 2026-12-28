@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """DC-08..10: files, environment variables and ports named in the guides exist in the code."""
+
 import re
 from functools import lru_cache
-from pathlib import Path
 
 import pytest
 
@@ -14,16 +14,33 @@ IDS = [docs.relative(p) for p in DOCS]
 # Guides of other products are left out here, not skipped at run time.
 GUIDES = [p for p in DOCS if not docs.is_foreign(p)]
 GUIDE_IDS = [docs.relative(p) for p in GUIDES]
-ROOT_DIRS = ("configs/", "scripts/", "gvapython/", "benchmark/", "benchmarks/", "backend/", "infra/", "sample-apps/",
-             "mcp-server/", "skills/", "docs/", "resources/", "docker-compose", "uav-vision-analytics/", "uav-ground-station/")
+ROOT_DIRS = (
+    "configs/",
+    "scripts/",
+    "gvapython/",
+    "benchmark/",
+    "benchmarks/",
+    "backend/",
+    "infra/",
+    "sample-apps/",
+    "mcp-server/",
+    "skills/",
+    "docs/",
+    "resources/",
+    "docker-compose",
+    "uav-vision-analytics/",
+    "uav-ground-station/",
+)
 FOREIGN_GUIDES = docs.FOREIGN_GUIDES
 # Prompts and instructions for coding agents describe the apps an agent generates, not the shipped one.
 AGENT_FILES = ("/.github/", "/.claude/", "/skills/", "CLAUDE.md")
 # A block introduced as a future or optional feature may name variables that do not exist yet.
 SHIPPED_GUIDES = [p for p in GUIDES if not any(part in str(p) for part in AGENT_FILES)]
 PROPOSED = re.compile(r"future|coming soon|if using|planned|proposed|not implemented", re.I)
-TOKEN = re.compile(r"(?<![\w/.~$-])((?:\./)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.(?:py|sh|yaml|yml|json|conf|md|post|txt|avi|html|js|css)"
-                   r"|docker-compose[A-Za-z0-9_.-]*\.ya?ml)(?![\w/-])")
+TOKEN = re.compile(
+    r"(?<![\w/.~$-])((?:\./)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.(?:py|sh|yaml|yml|json|conf|md|post|txt|avi|html|js|css)"
+    r"|docker-compose[A-Za-z0-9_.-]*\.ya?ml)(?![\w/-])"
+)
 
 
 def _own(md):
@@ -41,8 +58,6 @@ def _candidates(md, token):
 def _tokens(md):
     text = md.read_text(encoding="utf-8")
     found = []
-    for number, line in enumerate(docs.prose(text).splitlines(), 1):       # prose() blanks inline code, so use raw lines
-        pass
     for number, line in enumerate(text.splitlines(), 1):
         for span in re.findall(r"`([^`\n]+)`", line):
             found += [(number, m.group(1), line) for m in TOKEN.finditer(span)]
@@ -63,7 +78,7 @@ def test_files_named_in_the_guide_exist(md):
         if docs.is_user_or_generated(token):
             continue
         if re.search(r"\b(cp|touch|mv|tee|>|>>)\s", line) and not re.search(r"\b(cat|less|nano|vi|vim|cd|source|\./)", line):
-            continue                                                # the guide creates this file
+            continue  # the guide creates this file
         if not any(c.exists() for c in _candidates(md, token)):
             missing.append(f"line {number}: {token}")
     assert not missing, "named but not in the repository:\n  " + "\n  ".join(dict.fromkeys(missing))
@@ -71,13 +86,46 @@ def test_files_named_in_the_guide_exist(md):
 
 # ── environment variables ─────────────────────────────────────────────────────
 
-GENERIC_ENV = {"PATH", "HOME", "USER", "LD_LIBRARY_PATH", "DISPLAY", "SHELL", "PWD", "LANG", "TERM", "DEBIAN_FRONTEND",
-               "PYTHONPATH", "VIRTUAL_ENV", "XDG_RUNTIME_DIR", "DOCKER_HOST", "COMPOSE_PROJECT_NAME", "COMPOSE_FILE",
-               "GST_PLUGIN_PATH", "GST_DEBUG", "HF_TOKEN", "HF_ENDPOINT", "HF_HUB_OFFLINE", "REQUESTS_CA_BUNDLE",
-               "SSL_CERT_FILE", "CURL_CA_BUNDLE", "OPENVINO_LOG_LEVEL", "ACCEPT_LICENSE", "INSTANCE_ID", "DEVICE",
-               "CAMERAS", "FC_IP", "VENV", "SHA", "TAG", "VERSION", "LIBVA_DRIVER_NAME", "ZE_ENABLE_ALT_DRIVERS",
-               # read by the download_models.sh that `make vlm-model` fetches from the LVC app, not by this repository
-               "MODEL_DOWNLOAD_EPHEMERAL_SCRIPT_URL"}
+GENERIC_ENV = {
+    "PATH",
+    "HOME",
+    "USER",
+    "LD_LIBRARY_PATH",
+    "DISPLAY",
+    "SHELL",
+    "PWD",
+    "LANG",
+    "TERM",
+    "DEBIAN_FRONTEND",
+    "PYTHONPATH",
+    "VIRTUAL_ENV",
+    "XDG_RUNTIME_DIR",
+    "DOCKER_HOST",
+    "COMPOSE_PROJECT_NAME",
+    "COMPOSE_FILE",
+    "GST_PLUGIN_PATH",
+    "GST_DEBUG",
+    "HF_TOKEN",
+    "HF_ENDPOINT",
+    "HF_HUB_OFFLINE",
+    "REQUESTS_CA_BUNDLE",
+    "SSL_CERT_FILE",
+    "CURL_CA_BUNDLE",
+    "OPENVINO_LOG_LEVEL",
+    "ACCEPT_LICENSE",
+    "INSTANCE_ID",
+    "DEVICE",
+    "CAMERAS",
+    "FC_IP",
+    "VENV",
+    "SHA",
+    "TAG",
+    "VERSION",
+    "LIBVA_DRIVER_NAME",
+    "ZE_ENABLE_ALT_DRIVERS",
+    # read by the download_models.sh that `make vlm-model` fetches from the LVC app, not by this repository
+    "MODEL_DOWNLOAD_EPHEMERAL_SCRIPT_URL",
+}
 
 
 @lru_cache(maxsize=1)
@@ -102,7 +150,7 @@ def _assigned_variables(md):
     found = []
     lines = text.splitlines()
     for fence in docs.fences(text):
-        context = "\n".join(lines[max(0, fence.line - 5):fence.line + 2])
+        context = "\n".join(lines[max(0, fence.line - 5) : fence.line + 2])
         if PROPOSED.search(context):
             continue
         for offset, line in enumerate(fence.body.splitlines(), 1):
@@ -125,6 +173,7 @@ def test_environment_variables_named_in_the_guide_are_read_by_the_code(md):
 
 # ── ports ─────────────────────────────────────────────────────────────────────
 
+
 def test_ground_station_guide_ports_match_the_env_example():
     env = repo.env_keys(repo.GS / ".env.example")
     text = (repo.VA / "docs/user-guide/uav-ground-station/configuration.md").read_text(encoding="utf-8")
@@ -135,6 +184,7 @@ def test_ground_station_guide_ports_match_the_env_example():
 
 
 # ── shipped helpers are documented ────────────────────────────────────────────
+
 
 def test_every_shipped_script_is_mentioned_in_a_guide():
     """A script nobody can find in the guides is dead weight (or a missing guide)."""

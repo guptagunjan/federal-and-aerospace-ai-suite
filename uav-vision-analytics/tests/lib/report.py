@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """Run report: which tests ran, their status, duration and reason, as HTML, JSON and Markdown (no extra dependencies)."""
+
 import html
 import json
 import os
@@ -148,11 +149,18 @@ class ReportPlugin:
 
     def _markdown(self, data):
         t = data["totals"]
-        lines = [f"# {data['title']}", "", f"**Result: {data['result']}** — {t['tests']} tests in {data['duration_seconds']} s "
-                 f"({data['started']})", "",
-                 "| passed | failed | error | skipped | xfailed | xpassed |", "|---|---|---|---|---|---|",
-                 f"| {t['passed']} | {t['failed']} | {t['error']} | {t['skipped']} | {t['xfailed']} | {t['xpassed']} |", "",
-                 "## Environment", ""]
+        lines = [
+            f"# {data['title']}",
+            "",
+            f"**Result: {data['result']}** — {t['tests']} tests in {data['duration_seconds']} s ({data['started']})",
+            "",
+            "| passed | failed | error | skipped | xfailed | xpassed |",
+            "|---|---|---|---|---|---|",
+            f"| {t['passed']} | {t['failed']} | {t['error']} | {t['skipped']} | {t['xfailed']} | {t['xpassed']} |",
+            "",
+            "## Environment",
+            "",
+        ]
         lines += [f"- **{k}**: {v}" for k, v in data["environment"].items() if v != ""]
         lines += ["", "## By tier", "", "| tier | passed | failed | error | skipped |", "|---|---|---|---|---|"]
         for tier, c in data["by_tier"].items():
@@ -171,15 +179,18 @@ class ReportPlugin:
         rows = []
         for r in sorted(data["tests"], key=lambda r: (STATUS_ORDER.index(r["status"]) if r["status"] in STATUS_ORDER else 9, r["id"])):
             detail = f"<details><summary>{e(r['reason'])}</summary><pre>{e(r.get('detail', ''))}</pre></details>" if r.get("detail") else e(r["reason"])
-            rows.append(f"<tr class='{r['status']}' data-status='{r['status']}' data-tier='{e(r['tier'])}'>"
-                        f"<td><span class='badge {r['status']}'>{r['status']}</span></td><td>{e(r['tier'])}</td>"
-                        f"<td class='id'>{e(r['file'])}<br><b>{e(r['name'])}</b><div class='desc'>{e(r['description'])}</div></td>"
-                        f"<td>{r['duration']:.3f}</td><td>{detail}</td><td class='mk'>{e(', '.join(r['markers']))}</td></tr>")
+            rows.append(
+                f"<tr class='{r['status']}' data-status='{r['status']}' data-tier='{e(r['tier'])}'>"
+                f"<td><span class='badge {r['status']}'>{r['status']}</span></td><td>{e(r['tier'])}</td>"
+                f"<td class='id'>{e(r['file'])}<br><b>{e(r['name'])}</b><div class='desc'>{e(r['description'])}</div></td>"
+                f"<td>{r['duration']:.3f}</td><td>{detail}</td><td class='mk'>{e(', '.join(r['markers']))}</td></tr>"
+            )
         tier_rows = "".join(
             f"<tr><td>{e(tier)}</td>" + "".join(f"<td>{c.get(s, 0)}</td>" for s in ("passed", "failed", "error", "skipped", "xfailed", "xpassed")) + "</tr>"
-            for tier, c in data["by_tier"].items())
+            for tier, c in data["by_tier"].items()
+        )
         env_rows = "".join(f"<tr><td>{e(k)}</td><td>{e(str(v))}</td></tr>" for k, v in data["environment"].items() if v != "")
-        return f"""<!doctype html><html><head><meta charset="utf-8"><title>{e(data['title'])}</title><style>
+        return f"""<!doctype html><html><head><meta charset="utf-8"><title>{e(data["title"])}</title><style>
 body{{font:14px system-ui,sans-serif;margin:24px;color:#1b1f24}}h1{{margin:0 0 4px}}table{{border-collapse:collapse;width:100%;margin:8px 0 24px}}
 td,th{{border:1px solid #d0d7de;padding:5px 8px;vertical-align:top;text-align:left}}th{{background:#f6f8fa}}.cards{{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}}
 .card{{padding:10px 16px;border-radius:8px;color:#fff;min-width:90px}}.card b{{font-size:22px;display:block}}
@@ -188,14 +199,14 @@ td,th{{border:1px solid #d0d7de;padding:5px 8px;vertical-align:top;text-align:le
 .id{{font-family:ui-monospace,monospace;font-size:12px}}.desc{{font:12px system-ui;color:#57606a}}.mk{{font-size:11px;color:#57606a}}pre{{white-space:pre-wrap;font-size:12px}}
 button{{margin:2px;padding:4px 10px;border:1px solid #d0d7de;border-radius:6px;background:#fff;cursor:pointer}}button.on{{background:#0969da;color:#fff}}
 </style></head><body>
-<h1>{e(data['title'])}</h1><div><b>{data['result']}</b> — {t['tests']} tests, {data['duration_seconds']} s, started {e(data['started'])}</div>
-<div class="cards"><div class="card tests"><b>{t['tests']}</b>tests</div><div class="card passed"><b>{t['passed']}</b>passed</div>
-<div class="card failed"><b>{t['failed'] + t['error']}</b>failed</div><div class="card skipped"><b>{t['skipped']}</b>skipped</div>
-<div class="card xfailed"><b>{t['xfailed']}</b>xfailed</div></div>
+<h1>{e(data["title"])}</h1><div><b>{data["result"]}</b> — {t["tests"]} tests, {data["duration_seconds"]} s, started {e(data["started"])}</div>
+<div class="cards"><div class="card tests"><b>{t["tests"]}</b>tests</div><div class="card passed"><b>{t["passed"]}</b>passed</div>
+<div class="card failed"><b>{t["failed"] + t["error"]}</b>failed</div><div class="card skipped"><b>{t["skipped"]}</b>skipped</div>
+<div class="card xfailed"><b>{t["xfailed"]}</b>xfailed</div></div>
 <h2>By tier</h2><table><tr><th>tier</th><th>passed</th><th>failed</th><th>error</th><th>skipped</th><th>xfailed</th><th>xpassed</th></tr>{tier_rows}</table>
 <h2>Environment</h2><table>{env_rows}</table>
-<h2>Tests</h2><div id="f">{''.join(f"<button data-s='{s}' class='on'>{s}</button>" for s in STATUS_ORDER)}</div>
-<table id="t"><tr><th>status</th><th>tier</th><th>test</th><th>seconds</th><th>reason / failure</th><th>markers</th></tr>{''.join(rows)}</table>
+<h2>Tests</h2><div id="f">{"".join(f"<button data-s='{s}' class='on'>{s}</button>" for s in STATUS_ORDER)}</div>
+<table id="t"><tr><th>status</th><th>tier</th><th>test</th><th>seconds</th><th>reason / failure</th><th>markers</th></tr>{"".join(rows)}</table>
 <script>const on=new Set({json.dumps(STATUS_ORDER)});document.querySelectorAll('#f button').forEach(b=>b.onclick=()=>{{const s=b.dataset.s;
 on.has(s)?on.delete(s):on.add(s);b.classList.toggle('on');document.querySelectorAll('#t tr[data-status]').forEach(r=>r.style.display=on.has(r.dataset.status)?'':'none')}});</script>
 </body></html>"""

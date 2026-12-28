@@ -34,16 +34,15 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional
 
+import caption_log
 import httpx
 import paho.mqtt.client as mqtt
+import uav_naming
+import vss_live_sync
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-
-import caption_log
-import uav_naming
-import vss_live_sync
 from vss_search import router as vss_search_router
 from vss_summary import router as vss_summary_router
 
@@ -65,8 +64,7 @@ def _remote_tls_verify():
     set, otherwise the system CAs.
     """
     if os.environ.get("REMOTE_TLS_VERIFY", "false").strip().lower() not in ("1", "true", "yes", "on"):
-        logging.getLogger("viz-backend").warning(
-            "REMOTE_TLS_VERIFY is off: UAV host TLS certificates are not verified")
+        logging.getLogger("viz-backend").warning("REMOTE_TLS_VERIFY is off: UAV host TLS certificates are not verified")
         return False
     ca_bundle = os.environ.get("REMOTE_TLS_CA_BUNDLE", "").strip()
     if ca_bundle:
@@ -509,7 +507,7 @@ async def metrics_stream_multi(hosts: str = Query(...)):
                                 if not line.startswith("data:"):
                                     continue
                                 try:
-                                    payload = json.loads(line[len("data:"):].strip())
+                                    payload = json.loads(line[len("data:") :].strip())
                                 except json.JSONDecodeError:
                                     continue
                                 payload["host"] = host
@@ -591,7 +589,7 @@ async def _captions_stream_impl(host: str, topics: list):
         # stall every other request while a broker is unreachable.
         await loop.run_in_executor(None, lambda: client.connect(host, REMOTE_MQTT_PORT, keepalive=30))
     except OSError as exc:
-        raise HTTPException(status_code=502, detail=f"Cannot reach MQTT broker at {host}:{REMOTE_MQTT_PORT}: {exc}")
+        raise HTTPException(status_code=502, detail=f"Cannot reach MQTT broker at {host}:{REMOTE_MQTT_PORT}: {exc}") from exc
 
     client.loop_start()
 
@@ -650,7 +648,7 @@ async def relay_path(host: str = Query(..., pattern=HOST_PATTERN), camera: str =
             resp.raise_for_status()
     except httpx.HTTPError as exc:
         logger.warning("relay-path config failed for host=%s camera=%s: %s", host, camera, exc)
-        raise HTTPException(status_code=502, detail=f"Cannot configure local mediamtx relay: {exc}")
+        raise HTTPException(status_code=502, detail=f"Cannot configure local mediamtx relay: {exc}") from exc
     return {"path": path_name}
 
 
@@ -672,7 +670,7 @@ async def relay_status(host: str = Query(..., pattern=HOST_PATTERN), camera: str
             data = resp.json()
     except httpx.HTTPError as exc:
         logger.warning("relay-status check failed for host=%s camera=%s: %s", host, camera, exc)
-        raise HTTPException(status_code=502, detail=f"Cannot reach local mediamtx: {exc}")
+        raise HTTPException(status_code=502, detail=f"Cannot reach local mediamtx: {exc}") from exc
     return {"path": path_name, "exists": True, "ready": bool(data.get("ready"))}
 
 

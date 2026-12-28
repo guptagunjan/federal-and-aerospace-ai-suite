@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """DC-02: every `make <target>` a guide tells the reader to run exists in a Makefile of the product it describes."""
+
 import re
 import shlex
 from pathlib import Path
@@ -17,8 +18,7 @@ GUIDE_IDS = [docs.relative(p) for p in GUIDES]
 NAMES = {"va": "uav-vision-analytics", "gs": "uav-ground-station"}
 SHELL_LANGS = {"bash", "sh", "shell", "console", "zsh", ""}
 # Guides about other products (the Edge AI packages) run their own Makefiles.
-FOREIGN_GUIDES = ("docs/user-guide/infrastructure/", "benchmarking/run-edge-benchmarks.md", "install-oep-sdks.md",
-                  "infrastructure-setup.md")
+FOREIGN_GUIDES = ("docs/user-guide/infrastructure/", "benchmarking/run-edge-benchmarks.md", "install-oep-sdks.md", "infrastructure-setup.md")
 
 # Targets of the UAV Mission Compute SDK and of the application's SDK mode, which are being removed.
 SDK_MODE_TARGETS = re.compile(r"^(up|down)-(sim|usb|realsense|ethernet)(-.*)?$|^uavsdk-(up|down)$|^logs-infra$|^apps(-.*)?$")
@@ -52,14 +52,14 @@ def _make_calls(command):
     command = re.sub(r"\s+#.*$", "", command)
     for segment in re.split(r"\s*(?:&&|\|\||;|\|)\s*", command):
         segment = segment.strip()
-        segment = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+", "", segment)       # FOO=bar make x
+        segment = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+", "", segment)  # FOO=bar make x
         if not re.match(r"^(?:sudo\s+)?make(\s|$)", segment):
             continue
         try:
             tokens = shlex.split(segment)
         except ValueError:
             tokens = segment.split()
-        tokens = tokens[tokens.index("make") + 1:]
+        tokens = tokens[tokens.index("make") + 1 :]
         targets, directory, skip = [], None, False
         for i, token in enumerate(tokens):
             if skip:
@@ -95,8 +95,12 @@ def test_make_targets_in_the_guide_exist(md):
             cd = re.match(r"^cd\s+(\S+)", command)
             if cd:
                 where = cd.group(1)
-                foreign = not (where in (".", "..", "~") or where.startswith(("..", "$")) or
-                               any(name in where for name in NAMES.values()) or "federal-and-aerospace" in where)
+                foreign = not (
+                    where in (".", "..", "~")
+                    or where.startswith(("..", "$"))
+                    or any(name in where for name in NAMES.values())
+                    or "federal-and-aerospace" in where
+                )
                 continue
             if foreign:
                 continue
@@ -109,8 +113,7 @@ def test_make_targets_in_the_guide_exist(md):
                     elif target not in known_here:
                         owners = [k for k in NAMES if target in _ROOT_TARGETS[k]]
                         if not any(_mentions(text, k) for k in owners):
-                            bad.append(f"line {fence.line}: `make {target}` belongs to {NAMES[owners[0]]} but the guide "
-                                       f"never says so")
+                            bad.append(f"line {fence.line}: `make {target}` belongs to {NAMES[owners[0]]} but the guide never says so")
     assert not bad, "\n".join(bad)
 
 
@@ -122,7 +125,7 @@ def test_make_in_running_text_names_a_real_target(md):
     for number, line in enumerate(md.read_text(encoding="utf-8").splitlines(), 1):
         for match in re.finditer(r"`make ([a-z][\w-]*)(?:[^`]*)`", line):
             target = match.group(1)
-            if target.endswith("-") or target in everywhere or SDK_MODE_TARGETS.match(target):      # `make up-<profile>` is a pattern, not a target
+            if target.endswith("-") or target in everywhere or SDK_MODE_TARGETS.match(target):  # `make up-<profile>` is a pattern, not a target
                 continue
             bad.append(f"line {number}: `make {target}` is not a target of any Makefile")
     assert not bad, "\n".join(bad)

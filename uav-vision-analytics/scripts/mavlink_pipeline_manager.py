@@ -34,40 +34,39 @@ import time
 # received a MAVLink 2 packet, which breaks the camera protocol's extension fields.
 os.environ.setdefault("MAVLINK20", "1")
 
-import requests  # noqa: E402  pylint: disable=wrong-import-position
-
 import camera_config  # noqa: E402  pylint: disable=wrong-import-position
+import requests  # noqa: E402  pylint: disable=wrong-import-position
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
-CONNECTION_STRING   = os.getenv("MAVLINK_CONNECTION", "udpin:0.0.0.0:14541")
+CONNECTION_STRING = os.getenv("MAVLINK_CONNECTION", "udpin:0.0.0.0:14541")
 PIPELINE_SERVER_URL = os.getenv("PIPELINE_SERVER_URL", "http://localhost:8081").rstrip("/")
-PIPELINE_BASE_URL   = f"{PIPELINE_SERVER_URL}/pipelines/user_defined_pipelines"
+PIPELINE_BASE_URL = f"{PIPELINE_SERVER_URL}/pipelines/user_defined_pipelines"
 PIPELINE_DELETE_URL = f"{PIPELINE_SERVER_URL}/pipelines/{{instance_id}}"
 PIPELINE_STATUS_URL = f"{PIPELINE_SERVER_URL}/pipelines/{{instance_id}}/status"
-PIPELINE_INFO_URL   = f"{PIPELINE_SERVER_URL}/pipelines/{{instance_id}}"
-ALL_STATUS_URL      = f"{PIPELINE_SERVER_URL}/pipelines/status"
+PIPELINE_INFO_URL = f"{PIPELINE_SERVER_URL}/pipelines/{{instance_id}}"
+ALL_STATUS_URL = f"{PIPELINE_SERVER_URL}/pipelines/status"
 # Loading models (GPU/NPU compile, VLM) can take a while after a (re)start, so the
 # start request and the wait for RUNNING get generous timeouts.
 START_REQUEST_TIMEOUT = 60
-START_READY_TIMEOUT   = 180
+START_READY_TIMEOUT = 180
 # DELETE returns before the pipeline has fully stopped, and its RTSP stream path stays registered until then.
 # A new pipeline on that path fails with "RTSP Stream ... already exists", so wait for the stop and retry.
-STOP_WAIT_TIMEOUT     = 45
-STREAM_RELEASE_DELAY = 8      # the RTSP stream paths are released some seconds after the pipelines report stopped
-START_ATTEMPTS        = 4
-START_RETRY_DELAY     = 6
+STOP_WAIT_TIMEOUT = 45
+STREAM_RELEASE_DELAY = 8  # the RTSP stream paths are released some seconds after the pipelines report stopped
+START_ATTEMPTS = 4
+START_RETRY_DELAY = 6
 # Detection-box line thickness (1-10, gvawatermark's own default is 2).
 BBOX_THICKNESS = os.getenv("BBOX_THICKNESS", "6").strip()
-ARM_SOURCE     = os.getenv("ARM_SOURCE", "mavlink").lower()          # mavlink | mqtt
-MQTT_BROKER    = os.getenv("MQTT_BROKER_HOST", "host.docker.internal")
-MQTT_PORT      = int(os.getenv("MQTT_BROKER_PORT", "1883"))
+ARM_SOURCE = os.getenv("ARM_SOURCE", "mavlink").lower()  # mavlink | mqtt
+MQTT_BROKER = os.getenv("MQTT_BROKER_HOST", "host.docker.internal")
+MQTT_PORT = int(os.getenv("MQTT_BROKER_PORT", "1883"))
 RTSP_PROBE_RETRIES = 3
 RTSP_PROBE_TIMEOUT = 5
-HOST_IP        = os.getenv("HOST_IP", "127.0.0.1")
-RTSP_PORT      = os.getenv("RTSP_PORT", "8555")
+HOST_IP = os.getenv("HOST_IP", "127.0.0.1")
+RTSP_PORT = os.getenv("RTSP_PORT", "8555")
 # One manager per container: a second one POSTs the same stream paths and the pipeline server aborts the running cameras.
-LOCK_FILE      = os.getenv("PIPELINE_MANAGER_LOCK", "/tmp/pipeline_manager.lock")
+LOCK_FILE = os.getenv("PIPELINE_MANAGER_LOCK", "/tmp/pipeline_manager.lock")
 
 
 def _single_instance_lock():
@@ -87,8 +86,10 @@ def log(message: str) -> None:
 
 def _install_signal_handlers() -> None:
     """Ctrl+C and `docker stop` (SIGTERM) both lead to one clean shutdown."""
+
     def _stop(_signum, _frame):
         raise KeyboardInterrupt
+
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
 
@@ -102,6 +103,7 @@ def _shutdown() -> None:
 
 
 # ── Configuration (reloaded from the file, never replaced by a broken one) ─────
+
 
 class ActiveConfig:
     """The last good plan, refreshed from the file when it changes or on demand."""
@@ -126,11 +128,9 @@ class ActiveConfig:
         try:
             config = camera_config.load_config(self.path)
             unavailable = []
-            plans = camera_config.build_plan(config, thickness=BBOX_THICKNESS, unavailable=unavailable,
-                                            pipelines=camera_config.load_pipeline_names())
+            plans = camera_config.build_plan(config, thickness=BBOX_THICKNESS, unavailable=unavailable, pipelines=camera_config.load_pipeline_names())
         except camera_config.ConfigError as exc:
-            log(f"[config] {self.path} has errors, "
-                + ("keeping the previous configuration:" if self.plans else "nothing to start:"))
+            log(f"[config] {self.path} has errors, " + ("keeping the previous configuration:" if self.plans else "nothing to start:"))
             for line in str(exc).splitlines():
                 log(f"[config]   {line}")
             return False
@@ -147,7 +147,7 @@ class ActiveConfig:
 
 # ── Pipeline lifecycle ────────────────────────────────────────────────────────
 
-running_instances: dict[str, str] = {}      # camera id -> pipeline instance id
+running_instances: dict[str, str] = {}  # camera id -> pipeline instance id
 
 
 def _wait_until_running(name: str, instance_id: str) -> bool:
@@ -175,8 +175,9 @@ def _start_one(plan) -> bool:
     """Start one camera's pipeline; True once it is RUNNING. Retries, because a stream path may still be held."""
     for attempt in range(1, START_ATTEMPTS + 1):
         try:
-            resp = requests.post(f"{PIPELINE_BASE_URL}/{plan.pipeline}", json=plan.request,
-                                 headers={"Content-Type": "application/json"}, timeout=START_REQUEST_TIMEOUT)
+            resp = requests.post(
+                f"{PIPELINE_BASE_URL}/{plan.pipeline}", json=plan.request, headers={"Content-Type": "application/json"}, timeout=START_REQUEST_TIMEOUT
+            )
         except requests.RequestException as exc:
             log(f"[pipeline] Failed to start camera '{plan.camera_id}' ({plan.pipeline}): {exc}")
             return False
@@ -202,8 +203,22 @@ def _start_one(plan) -> bool:
 
 def rtsp_available(url: str) -> bool:
     """True if ffprobe can read a video stream from the RTSP url (retried a few times)."""
-    cmd = ["ffprobe", "-v", "error", "-rtsp_transport", "tcp", "-select_streams", "v:0", "-show_entries", "stream=codec_type",
-           "-of", "default=noprint_wrappers=1", "-timeout", str(RTSP_PROBE_TIMEOUT * 1_000_000), url]
+    cmd = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-rtsp_transport",
+        "tcp",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=codec_type",
+        "-of",
+        "default=noprint_wrappers=1",
+        "-timeout",
+        str(RTSP_PROBE_TIMEOUT * 1_000_000),
+        url,
+    ]
     for attempt in range(1, RTSP_PROBE_RETRIES + 1):
         try:
             result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=RTSP_PROBE_TIMEOUT + 2, check=False)
@@ -281,11 +296,13 @@ def print_stream_urls(plans: list) -> None:
 
 # ── Status: what the file asks for next to what runs ───────────────────────────
 
+
 def show_status(path: str) -> int:
     try:
         unavailable = []
-        plans = camera_config.build_plan(camera_config.load_config(path), thickness=BBOX_THICKNESS, unavailable=unavailable,
-                                            pipelines=camera_config.load_pipeline_names())
+        plans = camera_config.build_plan(
+            camera_config.load_config(path), thickness=BBOX_THICKNESS, unavailable=unavailable, pipelines=camera_config.load_pipeline_names()
+        )
     except camera_config.ConfigError as exc:
         log(f"{path} has errors:\n" + "\n".join("  " + line for line in str(exc).splitlines()))
         return 1
@@ -305,8 +322,7 @@ def show_status(path: str) -> int:
                 # request.pipeline.name is always the generic group "user_defined_pipelines"; the pipeline that
                 # was started is request.pipeline.version
                 pipeline = (info.get("request") or {}).get("pipeline") or {}
-                by_path[frame["path"]] = (inst, pipeline.get("version") or pipeline.get("name"),
-                                          (info.get("request") or {}).get("parameters") or {}, frame)
+                by_path[frame["path"]] = (inst, pipeline.get("version") or pipeline.get("name"), (info.get("request") or {}).get("parameters") or {}, frame)
         except (requests.RequestException, ValueError):
             continue
     rows = [("camera", "asked for (file)", "running", "state", "fps", "matches")]
@@ -317,11 +333,21 @@ def show_status(path: str) -> int:
             continue
         inst, name, params, frame = found
         wanted_frame = plan.request["destination"]["frame"]
-        same = (name == plan.pipeline
-                and all(params.get(k) == v for k, v in plan.request["parameters"].items())
-                and (frame.get("overlay", True) is not False) == (wanted_frame.get("overlay", True) is not False))
-        rows.append((plan.camera_id, plan.pipeline, name or "?", inst.get("state", "?"),
-                     f"{inst.get('avg_fps') or 0:.1f}", "yes" if same else "NO: restart to apply the file"))
+        same = (
+            name == plan.pipeline
+            and all(params.get(k) == v for k, v in plan.request["parameters"].items())
+            and (frame.get("overlay", True) is not False) == (wanted_frame.get("overlay", True) is not False)
+        )
+        rows.append(
+            (
+                plan.camera_id,
+                plan.pipeline,
+                name or "?",
+                inst.get("state", "?"),
+                f"{inst.get('avg_fps') or 0:.1f}",
+                "yes" if same else "NO: restart to apply the file",
+            )
+        )
     widths = [max(len(str(r[i])) for r in rows) for i in range(len(rows[0]))]
     for row in rows:
         log("  ".join(str(cell).ljust(widths[i]) for i, cell in enumerate(row)).rstrip())
@@ -332,6 +358,7 @@ def show_status(path: str) -> int:
 
 # ── Vehicle ───────────────────────────────────────────────────────────────────
 
+
 def _is_vehicle_heartbeat(msg, mavutil) -> bool:
     """True for a heartbeat sent by the vehicle's autopilot.
 
@@ -340,8 +367,7 @@ def _is_vehicle_heartbeat(msg, mavutil) -> bool:
     those would flip the armed state every heartbeat and start/stop the pipelines in a loop
     once a remote QGroundControl connects.
     """
-    return (msg.type != mavutil.mavlink.MAV_TYPE_GCS
-            and msg.autopilot != mavutil.mavlink.MAV_AUTOPILOT_INVALID)
+    return msg.type != mavutil.mavlink.MAV_TYPE_GCS and msg.autopilot != mavutil.mavlink.MAV_AUTOPILOT_INVALID
 
 
 def monitor_vehicle(active: ActiveConfig) -> None:
@@ -401,7 +427,7 @@ def monitor_mqtt(active: ActiveConfig) -> None:
     client.on_connect = lambda c, userdata, flags, rc: (log(f"Connected to {MQTT_BROKER}:{MQTT_PORT} (result {rc}), watching {topic}"), c.subscribe(topic))
     client.on_message = lambda c, userdata, msg: (lambda armed: armed is None or states.put(armed))(armed_from_payload(msg.payload))
     client.connect(MQTT_BROKER, MQTT_PORT, 60)
-    client.loop_start()     # the pipelines start in this thread, so the network loop must not depend on it
+    client.loop_start()  # the pipelines start in this thread, so the network loop must not depend on it
     last_armed_state = None
     log("Monitoring ARMED/DISARMED status. Press Ctrl+C to stop.\n")
     try:
@@ -430,6 +456,7 @@ def monitor_mqtt(active: ActiveConfig) -> None:
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Camera pipeline manager: starts the configured cameras when the vehicle is armed")
     parser.add_argument("--config", default=camera_config.DEFAULT_FILE, help="camera configuration file (default: %(default)s)")
@@ -442,8 +469,10 @@ def main() -> int:
 
     lock = _single_instance_lock()
     if lock is None:
-        log("[pipeline] Another pipeline manager is running in this container, or is still stopping its cameras (stop it with"
-            " Ctrl+C, wait for it to finish); a second one would abort the running cameras. `--status` shows what runs.")
+        log(
+            "[pipeline] Another pipeline manager is running in this container, or is still stopping its cameras (stop it with"
+            " Ctrl+C, wait for it to finish); a second one would abort the running cameras. `--status` shows what runs."
+        )
         return 3
     _install_signal_handlers()
     active = ActiveConfig(args.config)

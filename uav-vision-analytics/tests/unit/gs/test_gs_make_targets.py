@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """GS-15: the ground station's Makefile and port script in a scratch copy (make init, make up-vss DEVICE=, port moving)."""
+
 import os
 import re
 import shutil
@@ -46,6 +47,7 @@ def write_env(folder, **values):
 
 # ── make init ─────────────────────────────────────────────────────────────────
 
+
 def test_init_creates_env_with_every_setting_and_generated_credentials(app):
     result = make(app, "init", ACCEPT_VSS_MODELS="y")
     assert result.returncode == 0, result.stderr
@@ -78,8 +80,9 @@ def test_the_default_models_are_filled_in_only_after_consent(app, tmp_path):
 
 def test_the_models_the_guide_names_are_the_ones_init_fills_in():
     text = (repo.GS / "Makefile").read_text(encoding="utf-8")
-    guides = "".join((repo.VA / "docs/user-guide/uav-ground-station" / n).read_text(encoding="utf-8")
-                     for n in ("get-started.md", "configuration.md")) + (repo.GS / "README.md").read_text(encoding="utf-8")
+    guides = "".join((repo.VA / "docs/user-guide/uav-ground-station" / n).read_text(encoding="utf-8") for n in ("get-started.md", "configuration.md")) + (
+        repo.GS / "README.md"
+    ).read_text(encoding="utf-8")
     for model in ("CLIP/clip-vit-b-32", "OpenVINO/yolox_s-int8-ov"):
         assert model in text and model in guides, f"{model}: Makefile and the guides must agree"
 
@@ -114,9 +117,16 @@ def test_without_an_address_init_stays_on_loopback(app, tmp_path):
 
 # ── make up-vss: the checks before anything starts ────────────────────────────
 
+
 def ready_env(app, **extra):
-    values = dict(VSS_MINIO_USER="vss-admin", VSS_MINIO_PASSWORD="0123456789abcdef", VSS_POSTGRES_USER="vss",
-                  VSS_POSTGRES_PASSWORD="pgpass", VSS_EMBEDDING_MODEL="CLIP/clip-vit-b-32", DATAPREP_DETECTION_MODEL="OpenVINO/yolox_s-int8-ov")
+    values = dict(
+        VSS_MINIO_USER="vss-admin",
+        VSS_MINIO_PASSWORD="0123456789abcdef",
+        VSS_POSTGRES_USER="vss",
+        VSS_POSTGRES_PASSWORD="pgpass",
+        VSS_EMBEDDING_MODEL="CLIP/clip-vit-b-32",
+        DATAPREP_DETECTION_MODEL="OpenVINO/yolox_s-int8-ov",
+    )
     values.update(extra)
     write_env(app, **values)
 
@@ -163,8 +173,10 @@ def test_device_sets_all_three_vss_devices_together(app, given, expected):
     assert {v: env_of(app)[v] for v in VSS_DEVICE_VARS} == {v: expected for v in VSS_DEVICE_VARS}
 
 
-@pytest.mark.parametrize("gpu,npu,expected", [("/dev/dri/card0", "/dev/accel/accel0", "GPU"), ("/dev/null", "/dev/accel/accel0", "NPU"),
-                                              ("/dev/null", "/dev/null", "CPU"), ("", "", "CPU")])
+@pytest.mark.parametrize(
+    "gpu,npu,expected",
+    [("/dev/dri/card0", "/dev/accel/accel0", "GPU"), ("/dev/null", "/dev/accel/accel0", "NPU"), ("/dev/null", "/dev/null", "CPU"), ("", "", "CPU")],
+)
 def test_device_all_picks_the_best_hardware_init_found(app, gpu, npu, expected):
     write_env(app, GPU_DEVICE=gpu, NPU_DEVICE=npu)
     result = make(app, "_set_vss_device", DEVICE="all")
@@ -197,7 +209,16 @@ def test_asking_for_hardware_that_init_did_not_find_warns(app, device, var):
 def test_up_vss_runs_the_checks_in_the_documented_order():
     """init, then the device, then the credentials check, then the build, then compose."""
     plan = make(repo.GS, "-n", "up-vss", "DEVICE=cpu").stdout
-    positions = [plan.find(token) for token in ("cp .env.example", "VSS_INGEST_EMBEDDING_DEVICE", "VSS_REQUIRED_VARS" if False else "missing=", "docker image inspect", "up -d --no-build")]
+    positions = [
+        plan.find(token)
+        for token in (
+            "cp .env.example",
+            "VSS_INGEST_EMBEDDING_DEVICE",
+            "VSS_REQUIRED_VARS" if False else "missing=",
+            "docker image inspect",
+            "up -d --no-build",
+        )
+    ]
     assert all(p >= 0 for p in positions[1:]), plan[:400]
     assert positions[1:] == sorted(positions[1:])
 
@@ -219,6 +240,7 @@ def test_deleting_all_volumes_asks_first_and_aborts_on_no(app):
 
 
 # ── resolve-ports.sh ──────────────────────────────────────────────────────────
+
 
 def run_ports(app, *specs):
     return subprocess.run([str(app / "scripts/resolve-ports.sh"), *specs], capture_output=True, text=True, cwd=app, timeout=60)

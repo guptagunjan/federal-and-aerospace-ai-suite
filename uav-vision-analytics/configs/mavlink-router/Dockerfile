@@ -14,8 +14,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl-dev meson ninja-build python3-pip \
     && rm -rf /var/lib/apt/lists/*
 
-RUN git clone --depth 1 https://github.com/mavlink-router/mavlink-router.git /src \
-    && cd /src \
+# v4 + 19 commits; a moving HEAD could change the router between two builds.
+ARG MAVLINK_ROUTER_COMMIT=5e38c7a32391a1ba75cde05c61825257ad617411
+RUN git init -q /src && cd /src \
+    && git fetch -q --depth 1 https://github.com/mavlink-router/mavlink-router.git ${MAVLINK_ROUTER_COMMIT} \
+    && git checkout -q FETCH_HEAD \
     && git submodule update --init --recursive \
     && meson setup build . -Dsystemdsystemunitdir=/usr/lib/systemd/system \
     && ninja -C build \

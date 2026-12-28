@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """Fixtures for the ground-station tests: the real FastAPI app, with fake UAV host, mediamtx and VSS servers."""
+
 import pytest
 
 from lib import fakes, gs
@@ -17,7 +18,7 @@ def client(gs_main, monkeypatch):
     """TestClient without startup events (the keep-warm loop would try to reach real hosts)."""
     from fastapi.testclient import TestClient
 
-    monkeypatch.chdir(gs.BACKEND)           # StaticFiles(directory="static") is relative to the working directory
+    monkeypatch.chdir(gs.BACKEND)  # StaticFiles(directory="static") is relative to the working directory
     gs_main._sessions.clear()
     monkeypatch.setattr(gs_main, "_active_host", None)
     noted = []

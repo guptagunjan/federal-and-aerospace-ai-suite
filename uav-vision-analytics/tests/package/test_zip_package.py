@@ -6,11 +6,11 @@ The guides say: curl -OjL <release URL>/uav-mission-apps.zip, unzip it, cd into 
 The package is built here from the repository with the same `make uav-mission-apps` CI uses, so a change that breaks the
 package (a new top-level folder, a file left out, device state or the test suite leaking in) fails the pull request.
 """
+
 import re
 import shutil
 import subprocess
 import zipfile
-from pathlib import Path
 
 import pytest
 
@@ -23,11 +23,25 @@ ZIP_NAME = "uav-mission-apps.zip"
 APPS = ("uav-vision-analytics", "uav-ground-station")
 TOP_LEVEL = {"uav-mission-compute-sdk", "uav-vision-analytics", "uav-ground-station"}
 URL_RE = re.compile(r"https://github\.com/[^\s)`\"']+/releases/download/[^\s)`\"']+")
-EXPECTED_URL = ("https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/releases/download/"
-                f"fedaero-latest/{ZIP_NAME}")
+EXPECTED_URL = f"https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/releases/download/fedaero-latest/{ZIP_NAME}"
 # Device state and developer files that must never ship.
-FORBIDDEN = (r"(^|/)tests/", r"(^|/)\.env$", r"/ssl/", r"/resources/venv/", r"/resources/models/", r"/resources/ov_models/",
-             r"(^|/)__pycache__/", r"\.pyc$", r"(^|/)\.git/", r"/reports/", r"/\.model_download_logs/", r"/benchmark/results/")
+FORBIDDEN = (
+    r"(^|/)tests/",
+    r"(^|/)\.env$",
+    r"/ssl/",
+    r"/resources/venv/",
+    r"/resources/models/",
+    r"/resources/ov_models/",
+    r"(^|/)__pycache__/",
+    r"\.pyc$",
+    r"(^|/)\.pytest_cache/",
+    r"(^|/)\.ruff_cache/",
+    r"(^|/)\.coverage$",
+    r"(^|/)\.git/",
+    r"/reports/",
+    r"/\.model_download_logs/",
+    r"/benchmark/results/",
+)
 
 
 def _need(tool):
@@ -40,7 +54,7 @@ def built_zip(tmp_path_factory):
     _need("make"), _need("zip")
     if not (ROOT / "Makefile").is_file():
         pytest.skip("no top-level Makefile (not a repository checkout)")
-    dist = tmp_path_factory.mktemp("dist") / "nested" / "dist"      # a folder that does not exist yet
+    dist = tmp_path_factory.mktemp("dist") / "nested" / "dist"  # a folder that does not exist yet
     out = subprocess.run(["make", "uav-mission-apps", f"DIST_DIR={dist}"], cwd=ROOT, capture_output=True, text=True, timeout=300)
     assert out.returncode == 0, out.stdout[-1500:] + out.stderr[-1500:]
     zip_path = dist / ZIP_NAME
@@ -57,7 +71,7 @@ def names(built_zip):
 @pytest.fixture(scope="module")
 def unzipped(built_zip, tmp_path_factory):
     _need("unzip")
-    target = tmp_path_factory.mktemp("user home") / "install dir"     # spaces in the path on purpose
+    target = tmp_path_factory.mktemp("user home") / "install dir"  # spaces in the path on purpose
     target.mkdir(parents=True)
     out = subprocess.run(["unzip", "-q", str(built_zip)], cwd=target, capture_output=True, text=True, timeout=300)
     assert out.returncode == 0, out.stderr
@@ -65,6 +79,7 @@ def unzipped(built_zip, tmp_path_factory):
 
 
 # --- the documented download -------------------------------------------------------------------------------------
+
 
 def _doc_urls():
     found = {}
@@ -89,8 +104,9 @@ def _curl_first_bytes(url, count=4):
     """(HTTP status, first bytes) of a GET with a byte range. curl, like the guides, so the proxy and CA settings of the
     reader's machine apply; GET, not HEAD: GitHub redirects to a signed storage URL that only accepts GET."""
     _need("curl")
-    out = subprocess.run(["curl", "-sL", "-r", f"0-{count - 1}", "-o", "-", "-w", "\n%{http_code}", "--retry", "2", "-m", "90", url],
-                         capture_output=True, timeout=300)
+    out = subprocess.run(
+        ["curl", "-sL", "-r", f"0-{count - 1}", "-o", "-", "-w", "\n%{http_code}", "--retry", "2", "-m", "90", url], capture_output=True, timeout=300
+    )
     body, _, status = out.stdout.rpartition(b"\n")
     return int(status or 0), body
 
@@ -109,8 +125,10 @@ def test_a_wrong_release_name_is_not_found():
     assert status == 404
 
 
-GUIDES_WITH_DOWNLOAD = ("uav-vision-analytics/docs/user-guide/uav-vision-analytics/deploy/deploy-standalone.md",
-                        "uav-vision-analytics/docs/user-guide/uav-ground-station/get-started.md")
+GUIDES_WITH_DOWNLOAD = (
+    "uav-vision-analytics/docs/user-guide/uav-vision-analytics/deploy/deploy-standalone.md",
+    "uav-vision-analytics/docs/user-guide/uav-ground-station/get-started.md",
+)
 
 
 def _documented_install_commands(guide):
@@ -136,7 +154,7 @@ def test_the_documented_download_and_unzip_give_both_application_folders(guide, 
     """Corner: runs the commands of the guide as written (curl -OjL, unzip) in an empty folder, with the network the reader has."""
     _need("curl"), _need("unzip")
     command = _documented_install_commands(guide)[0]
-    for attempt in range(3):                       # the release asset is served from a signed storage URL; one retry is normal
+    for _ in range(3):  # the release asset is served from a signed storage URL; one retry is normal
         done = subprocess.run(command, shell=True, cwd=tmp_path, capture_output=True, text=True, timeout=600)
         if done.returncode == 0 and (tmp_path / ZIP_NAME).is_file():
             break
@@ -149,6 +167,7 @@ def test_the_documented_download_and_unzip_give_both_application_folders(guide, 
 
 
 # --- what the package holds --------------------------------------------------------------------------------------
+
 
 def test_the_package_is_a_valid_zip(built_zip):
     with zipfile.ZipFile(built_zip) as z:
@@ -172,8 +191,10 @@ def test_files_a_guide_relies_on_are_in_the_package(names, app, required):
 
 def test_the_user_guides_are_in_the_package(names):
     """Both applications' guides live under uav-vision-analytics/docs/user-guide."""
-    for guide in ("uav-vision-analytics/docs/user-guide/uav-vision-analytics/deploy/deploy-standalone.md",
-                  "uav-vision-analytics/docs/user-guide/uav-ground-station/get-started.md"):
+    for guide in (
+        "uav-vision-analytics/docs/user-guide/uav-vision-analytics/deploy/deploy-standalone.md",
+        "uav-vision-analytics/docs/user-guide/uav-ground-station/get-started.md",
+    ):
         assert guide in names, f"{guide} is missing from the package"
 
 
@@ -183,9 +204,14 @@ def test_the_ground_station_compose_files_are_in_the_package(names):
 
 
 def test_the_vision_analytics_assets_are_in_the_package(names):
-    for needed in ("uav-vision-analytics/configs/cameras-pymavlink.yaml", "uav-vision-analytics/scripts/mavlink_pipeline_manager.py",
-                   "uav-vision-analytics/docker-compose-pymavlink.yml", "uav-ground-station/docker-compose-mediamtx.yml",
-                   "uav-ground-station/backend/main.py", "uav-ground-station/configs/mediamtx.yml"):
+    for needed in (
+        "uav-vision-analytics/configs/cameras-pymavlink.yaml",
+        "uav-vision-analytics/scripts/mavlink_pipeline_manager.py",
+        "uav-vision-analytics/docker-compose-pymavlink.yml",
+        "uav-ground-station/docker-compose-mediamtx.yml",
+        "uav-ground-station/backend/main.py",
+        "uav-ground-station/configs/mediamtx.yml",
+    ):
         assert needed in names, f"{needed} is missing from the package"
 
 
@@ -227,6 +253,7 @@ def test_the_package_is_the_same_whatever_is_in_the_working_tree(built_zip, tmp_
 
 # --- unzip and `make init`, as the guides tell a user -----------------------------------------------------------
 
+
 @pytest.mark.parametrize("app", APPS)
 def test_unzip_gives_the_application_folders(unzipped, app):
     assert (unzipped / app / "Makefile").is_file()
@@ -250,10 +277,10 @@ def test_make_init_creates_the_env_file(unzipped, app, key):
     out = subprocess.run(["make", "init"], cwd=app_dir, capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stdout[-800:] + out.stderr[-800:]
     assert env.is_file(), "make init did not create .env"
-    values = dict(l.split("=", 1) for l in env.read_text().splitlines() if "=" in l and not l.lstrip().startswith("#"))
+    values = dict(row.split("=", 1) for row in env.read_text().splitlines() if "=" in row and not row.lstrip().startswith("#"))
     assert re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", values.get(key, "")), f"{key} is not an IPv4 address: {values.get(key)!r}"
     example = app_dir / ".env.example"
-    example_keys = {l.split("=", 1)[0] for l in example.read_text().splitlines() if "=" in l and not l.lstrip().startswith("#")}
+    example_keys = {row.split("=", 1)[0] for row in example.read_text().splitlines() if "=" in row and not row.lstrip().startswith("#")}
     assert example_keys <= set(values), f"keys of .env.example missing from .env: {sorted(example_keys - set(values))[:5]}"
 
 
@@ -272,6 +299,7 @@ def test_make_init_keeps_an_existing_env(unzipped, app):
 def test_the_unzipped_tree_needs_nothing_from_the_repository(unzipped):
     """The compose files of both applications only name folders that exist inside the package (build contexts, mounts)."""
     import yaml
+
     problems = []
     for app in APPS:
         for compose in (unzipped / app).glob("docker-compose*.yml"):

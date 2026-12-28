@@ -1,0 +1,137 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# =============================================================================
+# UAV apps: live tests on a running stack
+# =============================================================================
+#
+# The pull request checks (uav-tests.yaml) run against fakes. This workflow starts the real stacks on a runner and runs
+# every tier that needs a running stack: the live tests (REST, RTSP, MQTT, nginx, the pipeline manager, the ground station),
+# the customization guides' scenarios, and the end-to-end tier (a fresh install, a fresh export environment, the dashboard in
+# a browser). Nothing here names a device: `make init` detects what the runner has, the pipelines use the CPU where there is
+# no GPU or NPU and the GPU or NPU where there is one, and tests of a device, a camera, a VLM or the video search that the
+# runner lacks skip themselves with the reason. A larger runner needs no change here.
+#
+# It is started on purpose:
+#   - add the label `run-live-tests` to a pull request (a pull request from a fork is not run: it would get no secrets
+#     and could run its own code with this workflow's permissions)
+#   - or start it by hand: Actions > "UAV live tests" > Run workflow
+#
+# It is not part of the required checks. The report is in the job summary and in the artifacts.
+# =============================================================================
+
+name: "UAV live tests"
+run-name: "UAV live tests (by @${{ github.actor }} via ${{ github.event_name }})"
+
+on:
+  pull_request:
+    types: [labeled]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: Live tests against the stacks (CPU only)
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event_name == 'pull_request' &&
+        github.actor != 'dependabot[bot]' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.label.name == 'run-live-tests'
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@8edcb1bdb4e267140fa742c62e395cd74f332709
+        with:
+          persist-credentials: false
+
+      - name: Python 3.12 (the version the applications and their pins are validated on)
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Install ffmpeg (stream probe) and a browser (dashboard check)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          python3 -m venv "$RUNNER_TEMP/e2e-venv"
+          "$RUNNER_TEMP/e2e-venv/bin/pip" install --quiet -r uav-vision-analytics/tests/requirements-e2e.txt
+          "$RUNNER_TEMP/e2e-venv/bin/playwright" install --with-deps chromium
+
+      - name: Detection model and vision analytics stack
+        working-directory: uav-vision-analytics
+        run: |
+          make init
+          make model ACCEPT_LICENSE=y
+          if grep -q '^GPU_DEVICE=/dev/null' .env; then   # init found no GPU
+            make pymav-up COMPOSE_PYMAV="docker-compose-pymavlink.yml -f $GITHUB_WORKSPACE/uav-vision-analytics/tests/e2e/docker-compose-no-gpu.yml"
+          else
+            make pymav-up
+          fi
+
+      - name: Ground station
+        working-directory: uav-ground-station
+        run: make up
+
+      - name: Wait for the pipeline server
+        working-directory: uav-vision-analytics
+        run: |
+          host_ip="$(grep '^HOST_IP=' .env | cut -d= -f2)"
+          for _ in $(seq 1 60); do
+            code="$(curl -sk -o /dev/null -w '%{http_code}' --noproxy '*' "https://${host_ip}/pipelines/status" || true)"
+            [[ "$code" == "200" ]] && exit 0
+            sleep 5
+          done
+          echo "::error::the pipeline server did not answer within 5 minutes"
+          exit 1
+
+      - name: Live and customization tests on the running stacks
+        # Tests of a GPU, an NPU, a camera, a VLM or the video search skip themselves, with the reason, on a host without them.
+        run: make -C uav-vision-analytics/tests test-live ARGS='-rfs'
+
+      - name: End-to-end tier (replaces both stacks with a fresh install)
+        env:
+          E2E_PYTHON: ${{ runner.temp }}/e2e-venv/bin/python
+          CAPTIONING_CHOICE: "off"
+          GROUND_STATION_CHOICE: basic
+          E2E_DASHBOARD_STREAM: require
+        run: |
+          docker ps -aq | xargs -r docker rm -f || true
+          make -C uav-vision-analytics/tests test-e2e ARGS='-rfs'
+
+      - name: Put the report in the job summary
+        if: always()
+        run: |
+          report="uav-vision-analytics/tests/reports/latest/report.md"
+          [[ -f "$report" ]] && cat "$report" >> "$GITHUB_STEP_SUMMARY" || echo "no report was written" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Collect container logs on failure
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/live-logs"
+          docker ps -a > "$RUNNER_TEMP/live-logs/docker-ps.txt" || true
+          for c in $(docker ps -a --format '{{.Names}}'); do docker logs "$c" > "$RUNNER_TEMP/live-logs/$c.log" 2>&1 || true; done
+
+      - name: Upload the report and logs
+        if: always()
+        uses: actions/upload-artifact@de65e23aa2b7e23d713bb51fbfcb6d502f8667d8
+        with:
+          name: uav-live-results
+          path: |
+            uav-vision-analytics/tests/reports/
+            ${{ runner.temp }}/live-logs/
+          if-no-files-found: ignore
+
+      - name: Tear down
+        if: always()
+        run: |
+          docker ps -aq | xargs -r docker rm -f || true

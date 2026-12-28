@@ -1,14 +1,17 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """SK-10..: what the skills tell an agent to enforce is what the code enforces (positive and negative cases)."""
+
 import json
 import re
 
 import pytest
+from pydantic import ValidationError
 
-from lib import docs, repo, va
+from lib import repo, va
 
 cc = va.camera_config()
+REFUSED = (cc.ConfigError, ValidationError)
 SKILLS_VA = repo.VA / ".github/skills"
 SKILL = {p.parent.name: p.read_text(encoding="utf-8") for p in list(SKILLS_VA.glob("*/SKILL.md")) + list(repo.GS.glob(".github/skills/*/SKILL.md"))}
 
@@ -21,15 +24,19 @@ def section(skill, title):
 
 # ── the rule texts equal the code's ───────────────────────────────────────────
 
+
 @pytest.mark.parametrize("skill", ["uav-manage-cameras", "uav-vision-analytics"])
 def test_camera_id_rule_is_the_one_the_parser_enforces(skill):
-    rule = re.search(r"`(\^\[a-z\]\[a-z0-9_\]\{0,31\}\$)`", section(skill, "Parameter Validation (enforce BEFORE " + ("writing the file)" if skill == "uav-manage-cameras" else "file generation)")))
+    rule = re.search(
+        r"`(\^\[a-z\]\[a-z0-9_\]\{0,31\}\$)`",
+        section(skill, "Parameter Validation (enforce BEFORE " + ("writing the file)" if skill == "uav-manage-cameras" else "file generation)")),
+    )
     assert rule and rule.group(1) == cc._ID.pattern
     for good in ("front_camera", "a", "cam_1"):
         assert re.match(rule.group(1), good) and cc.Camera(id=good)
     for bad in ("Front", "1cam", "a-b", "a b", "x" * 33):
         assert not re.match(rule.group(1), bad)
-        with pytest.raises(Exception):
+        with pytest.raises(REFUSED):
             cc.Camera(id=bad)
 
 
@@ -39,7 +46,7 @@ def test_detection_model_rule_is_the_one_the_parser_enforces(skill):
     assert r"^[A-Za-z0-9_./-]+\.xml$" in text and cc._REL_MODEL.pattern == r"^[A-Za-z0-9_./-]+\.xml$"
     assert "no `..`" in text
     for bad in ("../x.xml", "a/../x.xml", "/abs/x.xml", "x.pt", "x.onnx", "x.bin"):
-        with pytest.raises(Exception):
+        with pytest.raises(REFUSED):
             cc.Detection(model=bad)
     assert cc.Detection(model="yolo11m/yolo11m_openvino_model/yolo11m.xml")
 
@@ -50,22 +57,33 @@ def test_prompt_rule_is_the_one_the_parser_enforces(skill):
 
 
 @pytest.mark.parametrize("skill", ["uav-manage-cameras", "uav-change-vlm-model"])
-@pytest.mark.parametrize("prompt,ok", [("Describe what you see.", True), ("Cars, trucks? Yes - it's busy", True), ("no;semicolon", False),
-                                       ("a\"quote", False), ("$(rm -rf /)", False), ("back`tick", False), ("line\nbreak", False)])
+@pytest.mark.parametrize(
+    "prompt,ok",
+    [
+        ("Describe what you see.", True),
+        ("Cars, trucks? Yes - it's busy", True),
+        ("no;semicolon", False),
+        ('a"quote', False),
+        ("$(rm -rf /)", False),
+        ("back`tick", False),
+        ("line\nbreak", False),
+    ],
+)
 def test_prompt_characters_the_skills_allow(skill, prompt, ok):
-    assert "letters, digits, spaces, and `, . ? ' -` only" in section(skill, "Parameter Validation (enforce BEFORE " + (
-        "writing the file)" if skill == "uav-manage-cameras" else "editing the camera file)"))
+    assert "letters, digits, spaces, and `, . ? ' -` only" in section(
+        skill, "Parameter Validation (enforce BEFORE " + ("writing the file)" if skill == "uav-manage-cameras" else "editing the camera file)")
+    )
     if ok:
         assert cc.Captioning(prompt=prompt)
     else:
-        with pytest.raises(Exception):
+        with pytest.raises(REFUSED):
             cc.Captioning(prompt=prompt)
 
 
 @pytest.mark.parametrize("skill", ["uav-manage-cameras", "uav-change-vlm-model", "uav-vision-analytics"])
 def test_the_vlm_never_runs_on_the_npu(skill):
     assert "npu" in SKILL[skill].lower() and ("never `npu`" in SKILL[skill] or "never npu" in SKILL[skill].lower())
-    with pytest.raises(Exception):
+    with pytest.raises(REFUSED):
         cc.Captioning(device="npu")
     assert not [p for p in va.pipeline_config("config-pymavlink") if re.search(r"_npu$", p["name"]) and "gvagenai" in p["pipeline"]]
     for p in va.pipeline_config("config-pymavlink"):
@@ -73,23 +91,24 @@ def test_the_vlm_never_runs_on_the_npu(skill):
             assert device in ("CPU", "GPU"), p["name"]
 
 
-@pytest.mark.parametrize("extra,ok", [({"video": "a.avi"}, True), ({"device": "/dev/video0"}, True), ({}, True),
-                                      ({"video": "a.avi", "device": "/dev/video0"}, False)])
+@pytest.mark.parametrize(
+    "extra,ok", [({"video": "a.avi"}, True), ({"device": "/dev/video0"}, True), ({}, True), ({"video": "a.avi", "device": "/dev/video0"}, False)]
+)
 def test_a_camera_has_one_source(extra, ok):
     if ok:
         assert cc.Camera(id="a", **extra)
     else:
-        with pytest.raises(Exception):
+        with pytest.raises(REFUSED):
             cc.Camera(id="a", **extra)
 
 
 @pytest.mark.parametrize("tokens,ok", [(1, True), (70, True), (4096, True), (0, False), (-5, False)])
 def test_caption_length_is_a_positive_integer(tokens, ok):
-    assert ("positive integer" in section("uav-change-vlm-model", "Parameter Validation (enforce BEFORE editing the camera file)"))
+    assert "positive integer" in section("uav-change-vlm-model", "Parameter Validation (enforce BEFORE editing the camera file)")
     if ok:
         assert cc.Captioning(max_new_tokens=tokens)
     else:
-        with pytest.raises(Exception):
+        with pytest.raises(REFUSED):
             cc.Captioning(max_new_tokens=tokens)
 
 
@@ -140,7 +159,7 @@ def test_the_pipeline_matrix_has_cpu_gpu_and_npu_detection():
 def test_the_pipeline_manager_rereads_the_file_at_every_arming_and_calls_rest_per_camera():
     text = (repo.VA / "scripts/mavlink_pipeline_manager.py").read_text(encoding="utf-8")
     assert "active.refresh(force=True, quiet=True)" in text and "start_cameras(active.plans)" in text
-    assert "requests.post(f\"{PIPELINE_BASE_URL}/{plan.pipeline}\"" in text
+    assert re.search(r'requests\.post\(\s*f"\{PIPELINE_BASE_URL\}/\{plan\.pipeline\}"', text), "the manager starts one pipeline per camera over REST"
 
 
 def test_pipelines_are_deleted_by_instance_id():
@@ -175,8 +194,9 @@ def test_the_realsense_expectations():
     case = EXPECT["realsense-gpu"]
     named = re.search(r"model-instance-id=(\w+)", " ".join(case))
     assert named, "the eval does not name a model instance id"
-    assert gpu["parameters"]["properties"]["detection_instance_id"]["default"] == named.group(1), \
+    assert gpu["parameters"]["properties"]["detection_instance_id"]["default"] == named.group(1), (
         f"eval expects {named.group(1)}, the pipeline default is {gpu['parameters']['properties']['detection_instance_id']['default']}"
+    )
 
 
 def test_the_captioning_expectations():
@@ -234,8 +254,10 @@ ENV = repo.env_keys(repo.GS / ".env.example")
 def test_scores_are_between_0_and_1(name):
     assert name in TUNING and 0 <= float(ENV[name]) <= 1
     from lib import gs
+
     gs.load()
     import vss_search
+
     assert 0 <= getattr(vss_search, name) <= 1
 
 
@@ -246,10 +268,14 @@ def test_counts_are_positive_integers(name):
 
 def test_zero_disables_a_relevance_filter(monkeypatch):
     from lib import gs
+
     gs.load()
     import vss_search
-    results = [{"peak_score": 0.01, "source": "live", "host": "h", "camera": "c", "score": 0.5},
-               {"peak_score": 0.5, "source": "live", "host": "h", "camera": "c", "score": 0.9}]
+
+    results = [
+        {"peak_score": 0.01, "source": "live", "host": "h", "camera": "c", "score": 0.5},
+        {"peak_score": 0.5, "source": "live", "host": "h", "camera": "c", "score": 0.9},
+    ]
     monkeypatch.setattr(vss_search, "VSS_SEARCH_MIN_PEAK_SCORE", 0)
     monkeypatch.setattr(vss_search, "VSS_SEARCH_RELATIVE_CUTOFF", 0)
     assert len(vss_search._filter_and_score([dict(r) for r in results])[0]) == 2

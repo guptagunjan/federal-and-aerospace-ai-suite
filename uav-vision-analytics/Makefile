@@ -69,7 +69,9 @@ init: ## Create .env from template, auto-detect the host IP, and auto-detect GPU
 			sed -i "s|^GPU_DEVICE=.*|GPU_DEVICE=$$GPU_CARD|" .env; \
 			sed -i "s|^GPU_RENDER_DEVICE=.*|GPU_RENDER_DEVICE=$$GPU_RENDER|" .env; \
 		else \
-			echo "⚠  No Intel GPU found at /dev/dri/ — set GPU_DEVICE and GPU_RENDER_DEVICE in .env manually."; \
+			echo "⚠  No Intel GPU found at /dev/dri/ — defaulting GPU_DEVICE=/dev/null (GPU pipelines will not work)."; \
+			sed -i "s|^GPU_DEVICE=.*|GPU_DEVICE=/dev/null|" .env; \
+			sed -i "s|^GPU_RENDER_DEVICE=.*|GPU_RENDER_DEVICE=/dev/null|" .env; \
 		fi; \
 		NPU_DEV=$$(ls -1 /dev/accel/accel* 2>/dev/null | head -1); \
 		if [ -n "$$NPU_DEV" ]; then \

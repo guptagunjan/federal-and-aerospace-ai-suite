@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """GS-05..07: the H.264 relay (mediamtx) and the metrics streams the dashboard proxies."""
+
 import json
 
 import pytest
@@ -19,6 +20,7 @@ def params(camera="uav-front-camera"):
 
 # ── relay path ────────────────────────────────────────────────────────────────
 
+
 def test_relay_path_is_created_when_it_does_not_exist_yet(client, mediamtx):
     created = []
     mediamtx.add("PATCH", r"/v3/config/paths/patch/.+", (404, {}))
@@ -29,8 +31,13 @@ def test_relay_path_is_created_when_it_does_not_exist_yet(client, mediamtx):
     assert [m for m, *_ in mediamtx.requests] == ["PATCH", "POST"]
     path, body = created[0]
     assert path == f"/v3/config/paths/add/{name}"
-    assert body == {"source": f"rtsp://{HOST}:8555/uav-front-camera", "sourceOnDemand": True, "rtspTransport": "tcp",
-                    "sourceOnDemandStartTimeout": "60s", "sourceOnDemandCloseAfter": "60s"}
+    assert body == {
+        "source": f"rtsp://{HOST}:8555/uav-front-camera",
+        "sourceOnDemand": True,
+        "rtspTransport": "tcp",
+        "sourceOnDemandStartTimeout": "60s",
+        "sourceOnDemandCloseAfter": "60s",
+    }
 
 
 def test_relay_path_is_patched_when_it_exists(client, mediamtx):
@@ -74,6 +81,7 @@ def test_relay_path_when_mediamtx_refuses_is_a_502(client, mediamtx):
 
 
 # ── relay status ──────────────────────────────────────────────────────────────
+
 
 def test_status_of_a_path_that_was_never_configured_is_not_an_error(client, mediamtx):
     mediamtx.add("GET", r"/v3/paths/get/.+", (404, {}))
@@ -132,6 +140,7 @@ def test_the_local_metrics_stream_reports_a_missing_manager(client, gs_main, mon
 
 
 # ── captions stream ───────────────────────────────────────────────────────────
+
 
 def test_captions_stream_without_a_broker_is_a_502_naming_the_broker(client, gs_main, monkeypatch):
     monkeypatch.setattr(gs_main, "REMOTE_MQTT_PORT", 9)

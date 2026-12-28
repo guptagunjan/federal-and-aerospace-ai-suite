@@ -5,6 +5,7 @@
 The script is only run (tests/e2e) on a host that may start the stacks; this file keeps it from rotting between
 those runs: every make target, container, variable, route, payload and flag it uses must still exist.
 """
+
 import json
 import os
 import re
@@ -33,7 +34,7 @@ def test_the_script_is_executable():
 def test_the_script_stops_at_the_first_failure_and_always_cleans_up():
     assert re.search(r"^set -[a-z]*e", TEXT, re.M) or "log_fail()" in TEXT
     assert re.search(r"trap [\"']?cleanup", TEXT), "no cleanup trap"
-    assert 'log_fail() { echo' in TEXT and "exit 1" in TEXT
+    assert "log_fail() { echo" in TEXT and "exit 1" in TEXT
 
 
 def test_the_script_locates_the_applications_from_its_own_place_inside_the_application_folder():
@@ -68,7 +69,6 @@ def test_the_browser_check_uses_what_the_dashboard_really_has():
     assert "mediamtx" in app and "/api/relay-path" in app, "the dashboard no longer plays the stream through the mediamtx relay"
 
 
-
 def test_the_script_does_not_use_the_sdk():
     assert not re.search(r"uav-mission-compute-sdk|uavsdk|sdk-up|SDK_MODE", TEXT, re.I)
 
@@ -79,8 +79,8 @@ def test_the_script_records_results_for_the_report():
 
 def test_make_targets_the_script_runs_in_the_vision_analytics_folder_exist():
     # everything before STAGE 5 runs in uav-vision-analytics, STAGE 5 in the ground station, the teardown in both
-    head, _, tail = TEXT.partition("echo \"== STAGE 5")
-    gs_part, _, teardown = tail.partition("echo \"== STAGE 6")
+    head, _, tail = TEXT.partition('echo "== STAGE 5')
+    gs_part, _, teardown = tail.partition('echo "== STAGE 6')
     in_gs = re.compile(r"cd \"\$\{UGS_DIR\}\" && make ([a-z-]+)")
     wanted_gs = set(re.findall(r"\bmake ([a-z][a-z-]*)", gs_part)) | set(in_gs.findall(TEXT))
     wanted_va = set(re.findall(r"\bmake ([a-z][a-z-]*)", in_gs.sub("", head + teardown)))
@@ -126,6 +126,7 @@ def test_the_host_ip_variable_is_the_one_of_the_vision_analytics_env():
 
 # ── the REST calls ────────────────────────────────────────────────────────────
 
+
 def test_the_dashboard_routes_and_their_required_parameters_are_the_apps():
     routes = {path: (methods, required, allp) for path, methods, required, allp in gs.routes()}
     methods, required, allp = routes["/api/relay-path"]
@@ -155,8 +156,9 @@ def test_the_dlsps_rest_paths_are_the_ones_the_manager_and_the_pipelines_use():
 def test_the_manager_flags_and_the_script_path_inside_the_container_exist():
     assert "--start-now" in TEXT and "--start-now" in (repo.VA / "scripts/mavlink_pipeline_manager.py").read_text(encoding="utf-8")
     assert "/home/pipeline-server/scripts/pipeline_manager.py" in TEXT
-    assert "./scripts/mavlink_pipeline_manager.py:/home/pipeline-server/scripts/pipeline_manager.py" in (
-        repo.VA / "docker-compose-pymavlink.yml").read_text(encoding="utf-8")
+    assert "./scripts/mavlink_pipeline_manager.py:/home/pipeline-server/scripts/pipeline_manager.py" in (repo.VA / "docker-compose-pymavlink.yml").read_text(
+        encoding="utf-8"
+    )
 
 
 def _payloads():
@@ -217,6 +219,7 @@ def test_the_model_files_the_script_waits_for_are_the_ones_make_model_writes():
 
 def test_the_pass_lines_the_pytest_wrapper_looks_for_are_written_by_the_script():
     from importlib import util
+
     spec = util.spec_from_file_location("e2e_wrapper", repo.VA / "tests/e2e/test_e2e_validation.py")
     wrapper = util.module_from_spec(spec)
     spec.loader.exec_module(wrapper)

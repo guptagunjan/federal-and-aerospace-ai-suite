@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """VA-01: every rule of the camera configuration, so a typo in the cameras file is caught with a clear message."""
+
 import json
 
 import pytest
@@ -28,6 +29,7 @@ def one(**kw):
 
 # ── ids and sources ───────────────────────────────────────────────────────────
 
+
 @pytest.mark.parametrize("value", ["a", "front_camera", "a1_b2", "x" * 32, "cam_1"])
 def test_valid_camera_ids(value):
     assert cam(id=value).id == value
@@ -52,9 +54,12 @@ def test_a_camera_without_a_source_uses_the_sample_video():
     assert cam().video == "uav_sample_front.avi"
 
 
-@pytest.mark.parametrize("extra", [
-    {"video": "a.avi", "device": "/dev/video0"},
-])
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"video": "a.avi", "device": "/dev/video0"},
+    ],
+)
 def test_exactly_one_source(extra):
     assert "set only one of" in errors(one(**extra))
 
@@ -64,14 +69,14 @@ def test_camera_size_and_rate_need_a_live_camera(field, value):
     assert "apply to a live camera" in errors(one(**{field: value}))
 
 
-@pytest.mark.parametrize("device", ["/dev/video0", "/dev/video12", "/dev/v4l/by-id/usb-Intel_RealSense-video-index0",
-                                    "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1:1.0-video-index0"])
+@pytest.mark.parametrize(
+    "device", ["/dev/video0", "/dev/video12", "/dev/v4l/by-id/usb-Intel_RealSense-video-index0", "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1:1.0-video-index0"]
+)
 def test_valid_devices(device):
     assert cam(device=device).device == device
 
 
-@pytest.mark.parametrize("device", ["/dev/null", "/dev/video", "/dev/video1234", "/etc/passwd", "video0", "/dev/v4l/by-id/a b",
-                                    "/dev/v4l/by-id/../x"])
+@pytest.mark.parametrize("device", ["/dev/null", "/dev/video", "/dev/video1234", "/etc/passwd", "video0", "/dev/v4l/by-id/a b", "/dev/v4l/by-id/../x"])
 def test_invalid_devices(device):
     assert "cameras.0.device" in errors(one(device=device))
 
@@ -85,6 +90,7 @@ def test_live_camera_limits(field, low, high):
 
 
 # ── detection and captioning ──────────────────────────────────────────────────
+
 
 @pytest.mark.parametrize("device", ["cpu", "gpu", "npu"])
 def test_detection_devices(device):
@@ -119,8 +125,20 @@ def test_caption_length_limits(tokens, ok):
         assert "captioning.max_new_tokens" in errors(one(captioning={"max_new_tokens": tokens}))
 
 
-@pytest.mark.parametrize("name,ok", [("InternVL2-1B", True), ("gemma-4-E4B-it-int8-ov", True), ("a.b_c", True),
-                                     ("..", False), (".", False), ("a b", False), ("a/b", False), ("a;b", False), ("", False)])
+@pytest.mark.parametrize(
+    "name,ok",
+    [
+        ("InternVL2-1B", True),
+        ("gemma-4-E4B-it-int8-ov", True),
+        ("a.b_c", True),
+        ("..", False),
+        (".", False),
+        ("a b", False),
+        ("a/b", False),
+        ("a;b", False),
+        ("", False),
+    ],
+)
 def test_vlm_folder_names(name, ok):
     if ok:
         assert cc.Captioning(model=name).model == name
@@ -128,10 +146,20 @@ def test_vlm_folder_names(name, ok):
         assert "captioning.model" in errors(one(captioning={"model": name}))
 
 
-@pytest.mark.parametrize("prompt,ok", [
-    ("Describe what you see in the scene.", True), ("What's there? Yes, here - ok.", True), ("Count 3 cars", True),
-    ('say "hi"', False), ("a;b", False), ("$(id)", False), ("line\nbreak", False), ("back`tick", False), ("", False),
-])
+@pytest.mark.parametrize(
+    "prompt,ok",
+    [
+        ("Describe what you see in the scene.", True),
+        ("What's there? Yes, here - ok.", True),
+        ("Count 3 cars", True),
+        ('say "hi"', False),
+        ("a;b", False),
+        ("$(id)", False),
+        ("line\nbreak", False),
+        ("back`tick", False),
+        ("", False),
+    ],
+)
 def test_prompt_characters(prompt, ok):
     if ok:
         assert cc.Captioning(prompt=prompt).prompt == prompt
@@ -139,8 +167,9 @@ def test_prompt_characters(prompt, ok):
         assert "captioning.prompt" in errors(one(captioning={"prompt": prompt}))
 
 
-@pytest.mark.parametrize("path,ok", [("uav-front", True), ("a_b-1", True), ("x" * 48, True), ("x" * 49, False), ("", False),
-                                     ("a b", False), ("a/b", False), ("a.b", False)])
+@pytest.mark.parametrize(
+    "path,ok", [("uav-front", True), ("a_b-1", True), ("x" * 48, True), ("x" * 49, False), ("", False), ("a b", False), ("a/b", False), ("a.b", False)]
+)
 def test_rtsp_path_rule(path, ok):
     if ok:
         assert cam(rtsp_path=path).rtsp_path == path
@@ -148,9 +177,20 @@ def test_rtsp_path_rule(path, ok):
         assert "cameras.0.rtsp_path" in errors(one(rtsp_path=path))
 
 
-@pytest.mark.parametrize("topic,ok", [("uav/caption/front", True), ("uav/caption/a_b-1", True), ("uav/caption/" + "x" * 48, True),
-                                      ("uav/caption/" + "x" * 49, False), ("uav/caption/", False), ("uav/other/x", False),
-                                      ("uav/caption/a/b", False), ("caption/x", False), ("#", False)])
+@pytest.mark.parametrize(
+    "topic,ok",
+    [
+        ("uav/caption/front", True),
+        ("uav/caption/a_b-1", True),
+        ("uav/caption/" + "x" * 48, True),
+        ("uav/caption/" + "x" * 49, False),
+        ("uav/caption/", False),
+        ("uav/other/x", False),
+        ("uav/caption/a/b", False),
+        ("caption/x", False),
+        ("#", False),
+    ],
+)
 def test_mqtt_topic_rule(topic, ok):
     if ok:
         assert cam(mqtt_topic=topic).mqtt_topic == topic
@@ -159,6 +199,7 @@ def test_mqtt_topic_rule(topic, ok):
 
 
 # ── whole file ────────────────────────────────────────────────────────────────
+
 
 def test_defaults():
     c = cam()
@@ -215,6 +256,7 @@ def test_error_lines_say_where_the_problem_is():
 
 
 # ── loading ───────────────────────────────────────────────────────────────────
+
 
 def test_load_a_yaml_file(tmp_path):
     f = tmp_path / "c.yaml"

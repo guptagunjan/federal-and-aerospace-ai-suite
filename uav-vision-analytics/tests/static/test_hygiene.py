@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """ST-16, ST-17: generated and secret files stay out of the repository; every source file has its license header."""
+
 import re
 import shutil
 import subprocess
@@ -22,9 +23,16 @@ def _git_ok():
 
 
 GENERATED = {
-    "va": [".env", "configs/nginx/ssl/server.key", "configs/nginx/ssl/server.crt", "resources/models/yolo11s/x.xml",
-           "resources/ov_models/gpu/x/model.xml", "resources/venv/bin/python", ".cache/download_models.sh",
-           "benchmark/results/run/x.csv"],
+    "va": [
+        ".env",
+        "configs/nginx/ssl/server.key",
+        "configs/nginx/ssl/server.crt",
+        "resources/models/yolo11s/x.xml",
+        "resources/ov_models/gpu/x/model.xml",
+        "resources/venv/bin/python",
+        ".cache/download_models.sh",
+        "benchmark/results/run/x.csv",
+    ],
     "gs": [".env"],
 }
 
@@ -39,8 +47,9 @@ def test_generated_files_are_ignored_by_git(component, path):
 
 @pytest.mark.skipif(not _git_ok(), reason="not a git checkout")
 def test_no_generated_secret_is_tracked():
-    tracked = subprocess.run(["git", "-C", str(repo.ROOT), "ls-files", "uav-vision-analytics", "uav-ground-station"],
-                             capture_output=True, text=True).stdout.splitlines()
+    tracked = subprocess.run(
+        ["git", "-C", str(repo.ROOT), "ls-files", "uav-vision-analytics", "uav-ground-station"], capture_output=True, text=True
+    ).stdout.splitlines()
     bad = [t for t in tracked if re.search(r"(^|/)(\.env|server\.key|server\.crt|.*\.pem)$", t)]
     assert not bad, bad
 
@@ -92,9 +101,59 @@ def test_sources_carry_an_spdx_license_header():
     assert not missing, "no SPDX-License-Identifier in the first lines of:\n  " + "\n  ".join(missing)
 
 
-def test_model_export_requirements_pin_what_breaks_a_fresh_install():
-    """A fresh virtualenv resolves the newest packages: ultralytics 8.4.115+ exports a graph NPU/GPU cannot load, and torch 2.16
-    has no torch.jit.trace (found by the e2e run on a clean machine: `make model` failed)."""
-    text = (repo.VA / "resources/requirements.txt").read_text(encoding="utf-8")
-    assert re.search(r"^ultralytics==\d+\.\d+\.\d+", text, re.M), "ultralytics must stay pinned"
-    assert re.search(r"^torch[^\n#]*<\s*2\.16", text, re.M), "torch needs an upper bound below 2.16"
+REQUIREMENT_FILES = [
+    "uav-vision-analytics/resources/requirements.txt",
+    "uav-ground-station/backend/requirements.txt",
+    "uav-vision-analytics/tests/requirements.txt",
+    "uav-vision-analytics/tests/requirements-e2e.txt",
+]
+PIN = re.compile(r"(?P<name>[A-Za-z0-9_.\-]+)(\[[a-z,]+\])?==(?P<version>[0-9][A-Za-z0-9.+!_-]*)")
+
+
+def _requirement_lines(rel):
+    lines = [row.strip() for row in (repo.ROOT / rel).read_text(encoding="utf-8").splitlines()]
+    return [row for row in lines if row and not row.startswith(("#", "-"))]
+
+
+def _pins(rel):
+    return {m["name"].lower().replace("_", "-"): m["version"] for m in map(PIN.fullmatch, _requirement_lines(rel)) if m}
+
+
+@pytest.mark.parametrize("rel", REQUIREMENT_FILES)
+def test_every_python_requirement_is_pinned_to_one_version(rel):
+    """A range moves under a fresh install and breaks it; the suite fails instead when a pin is loosened."""
+    unpinned = [row for row in _requirement_lines(rel) if not PIN.fullmatch(row)]
+    assert not unpinned, unpinned
+
+
+@pytest.mark.parametrize("rel", REQUIREMENT_FILES)
+def test_a_local_version_names_the_index_that_serves_it(rel):
+    local = [n for n, v in _pins(rel).items() if "+" in v]
+    text = (repo.ROOT / rel).read_text(encoding="utf-8")
+    assert not local or re.search(r"^--(extra-)?index-url\s+https://", text, re.M), f"{local} are not on PyPI; name their index"
+
+
+def test_the_test_environment_uses_the_versions_the_applications_ship_with():
+    tests, app = _pins("uav-vision-analytics/tests/requirements.txt"), _pins("uav-ground-station/backend/requirements.txt")
+    shared = tests.keys() & app.keys()
+    assert shared, "the tests share no package with the ground station"
+    assert {n: (tests[n], app[n]) for n in shared if tests[n] != app[n]} == {}
+
+
+def test_packages_installed_inside_images_are_pinned():
+    compose = (repo.VA / "docker-compose-pymavlink.yml").read_text(encoding="utf-8")
+    unpinned = [row.strip() for row in compose.splitlines() if "pip install" in row and "==" not in row]
+    assert not unpinned, unpinned
+    dockerfile = (repo.VA / "configs/mavlink-router/Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"^ARG MAVLINK_ROUTER_COMMIT=[0-9a-f]{40}$", dockerfile, re.M), "the router must build from one commit"
+    assert "--depth 1 https://github.com/mavlink-router/mavlink-router.git /src" not in dockerfile, "do not clone a moving HEAD"
+
+
+@pytest.mark.parametrize("component", ["va", "gs"])
+def test_no_image_uses_the_latest_tag(component):
+    for compose in repo.COMPONENTS[component].glob("docker-compose*.yml"):
+        for name, image in repo.compose_images(compose).items():
+            if "${" in str(image):
+                continue  # tag comes from .env, which test_ports_and_tags checks
+            tag = str(image).rsplit(":", 1)[1] if ":" in str(image).rsplit("/", 1)[-1] else "latest"
+            assert tag != "latest", f"{compose.name}: {name} uses {image}"

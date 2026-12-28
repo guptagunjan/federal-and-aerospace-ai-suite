@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """ST-08: the Makefiles parse, document their targets, and call the manager the way the guides say (P9)."""
+
 import re
 import shutil
 import subprocess
@@ -13,15 +14,13 @@ pytestmark = pytest.mark.skipif(not shutil.which("make"), reason="make not insta
 
 # Targets every guide relies on, per component.
 MAIN_TARGETS = {
-    "va": ["help", "init", "model", "vlm-model", "pymav-up", "pymav-down", "pymav-build",
-           "start-rtsp", "check-cameras", "cameras-status", "build"],
+    "va": ["help", "init", "model", "vlm-model", "pymav-up", "pymav-down", "pymav-build", "start-rtsp", "check-cameras", "cameras-status", "build"],
     "gs": ["help", "init", "build", "up", "down", "up-vss", "down-vss", "clean-vss-index", "delete-vss-volumes", "logs"],
 }
 
 
 def _make(component, *args, timeout=60):
-    return subprocess.run(["make", "-C", str(repo.COMPONENTS[component]), *args], capture_output=True, text=True,
-                          timeout=timeout)
+    return subprocess.run(["make", "-C", str(repo.COMPONENTS[component]), *args], capture_output=True, text=True, timeout=timeout)
 
 
 @pytest.mark.parametrize("component", MAIN_TARGETS)
@@ -41,8 +40,7 @@ def test_make_help_lists_the_documented_targets(component):
     assert not missing, f"`make help` does not list {missing}"
 
 
-VA_DRY = ["pymav-up", "pymav-down", "pymav-build", "start-rtsp", "check-cameras",
-          "cameras-status", "model", "vlm-model", "init", "build"]
+VA_DRY = ["pymav-up", "pymav-down", "pymav-build", "start-rtsp", "check-cameras", "cameras-status", "model", "vlm-model", "init", "build"]
 
 
 @pytest.mark.parametrize("target", VA_DRY)
@@ -76,7 +74,7 @@ def test_check_and_status_targets_call_the_documented_tools():
 def test_pymav_up_builds_only_when_images_are_missing_and_never_forces_a_pull():
     """Offline demos: `make pymav-up` must not contact a registry once the images exist."""
     text = (repo.VA / "Makefile").read_text(encoding="utf-8")
-    body = text[text.index("pymav-up:"):text.index("pymav-down:")]
+    body = text[text.index("pymav-up:") : text.index("pymav-down:")]
     assert "docker image inspect" in body and "up -d --no-build" in body
     compose = (repo.VA / "docker-compose-pymavlink.yml").read_text(encoding="utf-8")
     assert "pull_policy: build" not in compose and "pull_policy: always" not in compose

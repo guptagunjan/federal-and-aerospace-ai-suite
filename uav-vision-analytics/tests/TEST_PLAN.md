@@ -22,16 +22,16 @@ heavy, disruptive or hardware-bound is opt-in and says why it skipped.
 
 | Tier | Folder | Tests | Runs on | Time |
 | --- | --- | --- | --- | --- |
-| static | `static/` | 397 | `make test` (every change) | seconds |
-| docs | `docs/` | 373 | `make test` | seconds |
+| static | `static/` | 422 | `make test` (every change) | seconds |
+| docs | `docs/` | 361 | `make test` | seconds |
 | skills | `skills/` | 123 | `make test` | seconds |
-| unit | `unit/` | 768 | `make test` | seconds |
-| package | `package/` | 46 | `make test` | about 20 s (builds and unzips the ZIP) |
+| unit | `unit/` | 918 | `make test` | seconds |
+| package | `package/` | 49 | `make test` | 20 to 60 s (builds and unzips the ZIP, downloads the guides' ZIP) |
 | live | `live/` | 139 | `make test-live`: a deployed stack | under 4 min together with customize; no test takes more than 40 s |
 | customize | `customize/` | 202 | `make test-live` | see live |
-| e2e | `e2e/` | 17 | `make test-e2e`: release candidate, fresh machine | model export, image pulls and stack starts: long |
+| e2e | `e2e/` | 20 | `make test-e2e`: release candidate, fresh machine | model export, image pulls and stack starts: long |
 
-`make test` runs about 1700 tests in under a minute. Every test has a 120 s limit (`pytest.ini`); the longest live wait is 100 s.
+`make test` runs about 1900 tests in under two minutes; `make lint` (ruff, shellcheck, actionlint) and `make test-coverage` (a report, no minimum) run in CI too. Every test has a 120 s limit (`pytest.ini`); the longest live wait is 100 s.
 
 Which tiers a change needs:
 
@@ -166,11 +166,11 @@ come from `DET_DEVICE_CHOICE`, `CAPTIONING_CHOICE`, `GROUND_STATION_CHOICE`, `GS
 | 5-11, 22-30 | standalone Option A (managed RTSP) and B (REST) on CPU, GPU, NPU, looped file, RealSense | `live/test_live_va_manager.py`, `live/test_live_va_pipelines.py`, `customize/test_cust_live.py` (device matrix; GPU and NPU need those devices) |
 | 12-17, 31-36 | MAVSDK path on CPU, GPU, NPU | `static/test_uavsdk_mode.py` (CPU, GPU and NPU pipelines identical but for device; RTSP source; proxy variables), `unit/va/test_camera_matrix.py` (SDK cameras file) |
 | 18-21 | PTL platform, benchmarking | `customize/test_cust_scripts.py` (benchmark script); the platform itself is hardware |
-| 37, 40, 41 | search videos, flight summary, search tab | `live/test_live_gs.py` (search, summary PDF), `unit/gs/test_gs_vss_search.py`, `unit/gs/test_gs_vss_live_sync_reconcile.py`, `unit/gs/test_gs_summary.py` |
+| 37, 40, 41 | search videos, flight summary, search tab | `live/test_live_gs.py` (search, summary PDF), `unit/gs/test_gs_vss_search.py`, `unit/gs/test_gs_vss_live_sync.py`, `unit/gs/test_gs_summary.py` |
 | 38 | two UAV hosts at once | `unit/gs/test_gs_sessions.py`, `live/test_live_gs.py` |
 | 39 | ground-station guide and services | `docs/test_gs_guide_matches_compose.py`, `live/test_live_gs.py` (services running and healthy, 8 VSS containers) |
 | 42 | long runs | `customize/test_cust_live.py` (several pipelines, one log); not a 12 h run |
-| 43, 44 | camera file errors, `.env` changes | `unit/va/test_camera_config_*.py`, `unit/va/test_camera_config_main.py`, `static/test_hygiene.py` |
+| 43, 44 | camera file errors, `.env` changes | `unit/va/test_camera_config_*.py`, `unit/va/test_camera_config_cli.py`, `static/test_hygiene.py` |
 | 45-47 | live captioning on three platforms | `live/test_live_va_pipelines.py` (caption on MQTT), `unit/gs/test_gs_naming_and_captions.py`; the platforms are hardware |
 | 48-80 | each of front, bottom, back camera: enabled, overlay, video, device, captioning on/off, caption device, tokens, prompt | `unit/va/test_camera_matrix.py` (every setting, every camera, and that no other camera changes), `customize/test_cust_cameras.py`, `customize/test_cust_live.py` |
 | 81-83 | SDK nadir, forward, rear cameras | `unit/va/test_camera_matrix.py`, `static/test_uavsdk_mode.py` |

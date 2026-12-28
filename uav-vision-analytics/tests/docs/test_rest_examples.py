@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """DC-05..07: every `curl` example in the guides calls a route that exists and sends what the route requires (P2)."""
+
 import re
 from urllib.parse import parse_qs
 
@@ -19,11 +20,10 @@ def _curls(md):
     for fence in docs.fences(md.read_text(encoding="utf-8")):
         for chunk in re.split(r"(?=\bcurl\b)", fence.body)[1:]:
             command = chunk.split("\n\n")[0]
-            urls = [u for u in URL.findall(command) if "github" not in u and "astral" not in u and "gh.io" not in u
-                    and "raw.githubusercontent" not in u]
+            urls = [u for u in URL.findall(command) if "github" not in u and "astral" not in u and "gh.io" not in u and "raw.githubusercontent" not in u]
             if not urls:
                 continue
-            method = (re.search(r"-X\s+([A-Z]+)", command) or re.search(r"--request\s+([A-Z]+)", command))
+            method = re.search(r"-X\s+([A-Z]+)", command) or re.search(r"--request\s+([A-Z]+)", command)
             method = method.group(1) if method else ("POST" if re.search(r"\s(-d|--data\S*|-F)\s", command) else "GET")
             for url in urls[:1]:
                 path_query = re.sub(r"^https?://[^/]+", "", url)
@@ -86,6 +86,5 @@ def test_gs_documented_route_table_matches_the_backend():
     actual = {r[0] for r in routes.gs_routes()}
     ghosts = sorted(d for d in documented if d not in actual and d.rstrip(".") not in actual)
     assert not ghosts, f"configuration.md documents routes the backend does not have: {ghosts}"
-    undocumented = sorted(a for a in actual if a not in documented and a.rsplit("/", 1)[0] + "/" not in text
-                          and not any(d.startswith(a) for d in documented))
+    undocumented = sorted(a for a in actual if a not in documented and a.rsplit("/", 1)[0] + "/" not in text and not any(d.startswith(a) for d in documented))
     assert not undocumented, f"backend routes missing from configuration.md: {undocumented}"

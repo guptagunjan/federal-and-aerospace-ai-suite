@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """Loads the ground-station backend (it expects its own folder as the working directory and sys.path entry)."""
+
 import os
 import sys
 from functools import lru_cache
@@ -16,9 +17,10 @@ def load():
     if str(BACKEND) not in sys.path:
         sys.path.insert(0, str(BACKEND))
     previous = os.getcwd()
-    os.chdir(BACKEND)               # StaticFiles(directory="static") is resolved when the module is imported
+    os.chdir(BACKEND)  # StaticFiles(directory="static") is resolved when the module is imported
     try:
         import main
+
         return main
     finally:
         os.chdir(previous)

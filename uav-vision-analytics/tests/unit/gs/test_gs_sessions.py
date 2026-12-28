@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """GS-01, GS-02: sessions, and what the backend accepts as input."""
+
 import pytest
 
 
@@ -13,6 +14,7 @@ def connect(client, host="10.0.0.5", **extra):
 
 
 # ── sessions ──────────────────────────────────────────────────────────────────
+
 
 def test_a_fresh_backend_has_no_sessions_and_a_boot_id(client):
     data = client.get("/api/sessions").json()
@@ -77,15 +79,18 @@ def test_deleting_an_unknown_host_is_harmless(client):
 
 def test_runtime_config_tells_the_browser_where_the_relay_is(client, gs_main):
     data = client.get("/api/runtime-config").json()
-    assert data == {"defaultHost": gs_main.DEFAULT_REMOTE_HOST, "remoteHttpsPort": gs_main.REMOTE_HTTPS_PORT,
-                    "mediamtxWebrtcHost": gs_main.MEDIAMTX_WEBRTC_HOST, "mediamtxWebrtcPort": gs_main.MEDIAMTX_WEBRTC_PORT}
+    assert data == {
+        "defaultHost": gs_main.DEFAULT_REMOTE_HOST,
+        "remoteHttpsPort": gs_main.REMOTE_HTTPS_PORT,
+        "mediamtxWebrtcHost": gs_main.MEDIAMTX_WEBRTC_HOST,
+        "mediamtxWebrtcPort": gs_main.MEDIAMTX_WEBRTC_PORT,
+    }
 
 
 # ── input validation (the host ends up in URLs; the camera in a path) ─────────
 
 GOOD_HOSTS = ["10.0.0.5", "uav1", "uav-1.example.com", "a", "A1.b2", "192.168.100.200"]
-BAD_HOSTS = ["", " ", "10.0.0.5/evil", "a b", "host;rm", "a@b", "http://x", "-bad", "bad-", "a..b", "x" * 300, "10.0.0.5:443",
-             "a%2fb", "[::1]", "a\nb"]
+BAD_HOSTS = ["", " ", "10.0.0.5/evil", "a b", "host;rm", "a@b", "http://x", "-bad", "bad-", "a..b", "x" * 300, "10.0.0.5:443", "a%2fb", "[::1]", "a\nb"]
 CAMERAS = ["uav-front-camera", "front_camera", "a", "x" * 48]
 BAD_CAMERAS = ["", "a b", "a/b", "a.b", "x" * 49, "../x", "a;b", "a%00"]
 
@@ -118,8 +123,13 @@ def test_pipeline_info_needs_the_camera(client):
 
 def test_session_bodies_are_validated(client):
     token = boot_id(client)
-    for body in ({"host": "", "boot_id": token}, {"host": "a b", "boot_id": token}, {"host": "x" * 254, "boot_id": token},
-                 {"host": "10.0.0.5", "boot_id": token, "label": "x" * 65}, {}):
+    for body in (
+        {"host": "", "boot_id": token},
+        {"host": "a b", "boot_id": token},
+        {"host": "x" * 254, "boot_id": token},
+        {"host": "10.0.0.5", "boot_id": token, "label": "x" * 65},
+        {},
+    ):
         assert client.post("/api/sessions", json=body).status_code == 422, body
     assert client.request("DELETE", "/api/sessions", json={"host": "a/b"}).status_code == 422
 

@@ -87,11 +87,11 @@ UAV_EXCLUDES := '$(UAVVA_SRC)/tests/*' \
 	'$(UAVVA_SRC)/.env' '$(UAVGS_SRC)/.env' '$(UAVVA_SRC)/configs/nginx/ssl/*' \
 	'$(UAVVA_SRC)/resources/venv/*' '$(UAVVA_SRC)/resources/models/*' '$(UAVVA_SRC)/resources/ov_models/*' \
 	'$(UAVVA_SRC)/.cache/*' '$(UAVVA_SRC)/benchmark/results/*' '$(UAVVA_SRC)/.model_download_logs/*' \
-	'*/__pycache__/*' '*.pyc'
+	'*/__pycache__/*' '*.pyc' '*/.pytest_cache/*' '*/.ruff_cache/*' '*/.coverage'
 
 # The same folders pruned from the dependency scan (a deployed checkout holds a venv and models).
 UAV_PRUNE := \( -path '$(UAVVA_SRC)/tests' -o -path '$(UAVVA_SRC)/resources/venv' -o -path '$(UAVVA_SRC)/resources/models' \
-	-o -path '$(UAVVA_SRC)/resources/ov_models' -o -path '$(UAVVA_SRC)/.cache' -o -name __pycache__ \) -prune
+	-o -path '$(UAVVA_SRC)/resources/ov_models' -o -path '$(UAVVA_SRC)/.cache' -o -name __pycache__ -o -name .pytest_cache -o -name .ruff_cache \) -prune
 
 $(UAV_ZIP): $(shell find $(UAVSDK_SRC) $(UAVVA_SRC) $(UAVGS_SRC) $(UAV_PRUNE) -o -type f -print 2>/dev/null)
 	@mkdir -p "$(DIST_DIR)"

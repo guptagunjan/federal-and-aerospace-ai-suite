@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """ST-01..03: required files, executable scripts, every script, YAML and JSON file parses."""
+
 import json
 import os
 import subprocess
@@ -12,27 +13,52 @@ from lib import repo
 
 REQUIRED = {
     "va": [
-        "Makefile", "README.md", ".env.example", ".gitignore", "10040_sihsim_quadx.post",
+        "Makefile",
+        "README.md",
+        ".env.example",
+        ".gitignore",
+        "10040_sihsim_quadx.post",
         "docker-compose-pymavlink.yml",
         "configs/cameras-pymavlink.yaml",
-        "configs/config-pymavlink.json", "configs/config-pymavlink-realsense.json",
+        "configs/config-pymavlink.json",
+        "configs/config-pymavlink-realsense.json",
         "configs/nginx/nginx-pymavlink.conf",
-        "configs/mavlink-router/main.conf", "configs/mosquitto/mosquitto.conf",
-        "scripts/camera_config.py", "scripts/mavlink_pipeline_manager.py", "scripts/mavlink_listener.py",
-        "scripts/convert_video.sh", "scripts/update_device_gids.sh",
+        "configs/mavlink-router/main.conf",
+        "configs/mosquitto/mosquitto.conf",
+        "scripts/camera_config.py",
+        "scripts/mavlink_pipeline_manager.py",
+        "scripts/mavlink_listener.py",
+        "scripts/convert_video.sh",
+        "scripts/update_device_gids.sh",
         "gvapython/telemetry-overlay-pymavlink.py",
-        "benchmark/calc_stream_density.sh", "resources/requirements.txt",
-        "resources/videos/uav_sample_front.avi", "resources/videos/uav_sample_bottom.avi",
+        "benchmark/calc_stream_density.sh",
+        "resources/requirements.txt",
+        "resources/videos/uav_sample_front.avi",
+        "resources/videos/uav_sample_bottom.avi",
         "resources/videos/uav_sample_back.avi",
         "docs/user-guide/index.md",
     ],
     "gs": [
-        "Makefile", "README.md", ".env.example", ".gitignore",
-        "docker-compose.yml", "docker-compose-mediamtx.yml", "docker-compose-vss.yml",
-        "configs/mediamtx.yml", "scripts/resolve-ports.sh",
-        "backend/Dockerfile", "backend/requirements.txt", "backend/main.py", "backend/caption_log.py",
-        "backend/uav_naming.py", "backend/vss_search.py", "backend/vss_live_sync.py", "backend/vss_summary.py",
-        "backend/pdf_writer.py", "backend/static/index.html", "backend/static/js/app.js",
+        "Makefile",
+        "README.md",
+        ".env.example",
+        ".gitignore",
+        "docker-compose.yml",
+        "docker-compose-mediamtx.yml",
+        "docker-compose-vss.yml",
+        "configs/mediamtx.yml",
+        "scripts/resolve-ports.sh",
+        "backend/Dockerfile",
+        "backend/requirements.txt",
+        "backend/main.py",
+        "backend/caption_log.py",
+        "backend/uav_naming.py",
+        "backend/vss_search.py",
+        "backend/vss_live_sync.py",
+        "backend/vss_summary.py",
+        "backend/pdf_writer.py",
+        "backend/static/index.html",
+        "backend/static/js/app.js",
         "backend/static/css/styles.css",
     ],
 }

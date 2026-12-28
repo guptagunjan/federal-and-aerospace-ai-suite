@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """GS-03, GS-04: what the dashboard learns about each camera from the UAV host's pipelines."""
+
 import pytest
 
 from lib import fakes, va
@@ -10,11 +11,20 @@ PIPELINES = sorted({p["name"] for key in va.CONFIG_FILES.values() for p in va.pi
 
 
 def front(**kw):
-    return fakes.instance("uav_object_detection_npu_gpu", "uav-front-camera", parameters={
-        "detection_model": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
-        "captioner_model_path": "/home/pipeline-server/resources/ov_models/gpu/InternVL2-1B",
-        "captioner_prompt": "Describe.", "captioner_max_new_tokens": 50, "mqtt_topic": "uav/caption/front_camera",
-        "video": "uav_sample_front.avi", "overlay_label": "front-camera-NPU-GPU-Caption"}, **kw)
+    return fakes.instance(
+        "uav_object_detection_npu_gpu",
+        "uav-front-camera",
+        parameters={
+            "detection_model": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
+            "captioner_model_path": "/home/pipeline-server/resources/ov_models/gpu/InternVL2-1B",
+            "captioner_prompt": "Describe.",
+            "captioner_max_new_tokens": 50,
+            "mqtt_topic": "uav/caption/front_camera",
+            "video": "uav_sample_front.avi",
+            "overlay_label": "front-camera-NPU-GPU-Caption",
+        },
+        **kw,
+    )
 
 
 def cameras(client, **params):
@@ -22,6 +32,7 @@ def cameras(client, **params):
 
 
 # ── detect-pipelines ──────────────────────────────────────────────────────────
+
 
 def test_a_running_pipeline_with_an_rtsp_destination_is_a_camera(client, uav):
     uav.instances.append(front())
@@ -41,8 +52,11 @@ def test_nothing_running_means_no_cameras(client, uav):
 
 
 def test_only_running_instances_are_cameras(client, uav):
-    uav.instances += [front(state="ABORTED"), fakes.instance("uav_object_detection_cpu", "uav-back-camera", state="QUEUED"),
-                      fakes.instance("uav_object_detection_cpu", "uav-bottom-camera", state="RUNNING")]
+    uav.instances += [
+        front(state="ABORTED"),
+        fakes.instance("uav_object_detection_cpu", "uav-back-camera", state="QUEUED"),
+        fakes.instance("uav_object_detection_cpu", "uav-bottom-camera", state="RUNNING"),
+    ]
     assert [c["camera"] for c in cameras(client)["cameras"]] == ["uav-bottom-camera"]
 
 
@@ -95,8 +109,10 @@ def test_a_live_camera_is_described_by_its_device_and_size(client, uav):
 
 def test_the_newest_running_instance_wins_for_a_stream_path(client, uav):
     """A stale run on the same path must never hide the live one."""
-    uav.instances += [fakes.instance("uav_object_detection_cpu", "uav-a", start_time=1.0, instance_id="old"),
-                      fakes.instance("uav_object_detection_gpu", "uav-a", start_time=9.0, instance_id="new")]
+    uav.instances += [
+        fakes.instance("uav_object_detection_cpu", "uav-a", start_time=1.0, instance_id="old"),
+        fakes.instance("uav_object_detection_gpu", "uav-a", start_time=9.0, instance_id="new"),
+    ]
     cams = cameras(client)["cameras"]
     assert len(cams) == 1 and cams[0]["pipeline_name"] == "uav_object_detection_gpu"
 
@@ -110,7 +126,12 @@ def test_cameras_are_ordered_front_bottom_back_then_alphabetically(client, uav):
     for path in ("uav-zeta-camera", "uav-back-camera", "uav-alpha-camera", "uav-front-camera", "uav-bottom-camera"):
         uav.instances.append(fakes.instance("uav_object_detection_cpu", path))
     assert [c["camera"] for c in cameras(client)["cameras"]] == [
-        "uav-front-camera", "uav-bottom-camera", "uav-back-camera", "uav-alpha-camera", "uav-zeta-camera"]
+        "uav-front-camera",
+        "uav-bottom-camera",
+        "uav-back-camera",
+        "uav-alpha-camera",
+        "uav-zeta-camera",
+    ]
 
 
 def test_the_camera_order_is_configurable(client, uav, gs_main, monkeypatch):
@@ -127,6 +148,7 @@ def test_the_group_name_is_not_taken_for_the_pipeline(client, uav):
 
 
 # ── pipeline-info (one camera) ────────────────────────────────────────────────
+
 
 def info(client, camera="uav-front-camera"):
     return client.get("/api/pipeline-info", params={**HOST, "camera": camera}).json()

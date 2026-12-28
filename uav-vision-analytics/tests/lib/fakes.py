@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """Small in-process HTTP servers that stand in for DLSPS, mediamtx and VSS in ground-station tests."""
+
 import json
 import re
 import threading
@@ -49,8 +50,9 @@ class FakeServer:
                         status, payload, *extra = handler(parsed.path, query, body)
                         data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
                         self.send_response(status)
-                        self.send_header("content-type", extra[0] if extra else
-                                         "application/octet-stream" if isinstance(payload, bytes) else "application/json")
+                        self.send_header(
+                            "content-type", extra[0] if extra else "application/octet-stream" if isinstance(payload, bytes) else "application/json"
+                        )
                         self.send_header("content-length", str(len(data)))
                         self.end_headers()
                         self.wfile.write(data)
@@ -72,8 +74,18 @@ class FakeServer:
             self._server.server_close()
 
 
-def instance(pipeline: str, path: str, *, state="RUNNING", start_time=1.0, parameters=None, frame_extra=None,
-             frame_as_list=False, instance_id=None, name="user_defined_pipelines") -> dict:
+def instance(
+    pipeline: str,
+    path: str,
+    *,
+    state="RUNNING",
+    start_time=1.0,
+    parameters=None,
+    frame_extra=None,
+    frame_as_list=False,
+    instance_id=None,
+    name="user_defined_pipelines",
+) -> dict:
     """One DLSPS instance as GET /pipelines/status plus GET /pipelines/<id> describe it."""
     frame = {"type": "rtsp", "path": path, "encoding": "h264", **(frame_extra or {})}
     return {

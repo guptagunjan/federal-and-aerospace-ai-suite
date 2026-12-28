@@ -62,7 +62,7 @@ services:
       context: .
       dockerfile_inline: |
         FROM ${DLSTREAMER_PIPELINE_SERVER_IMAGE}
-        RUN pip install --no-cache-dir pymavlink
+        RUN pip install --no-cache-dir pymavlink==2.4.50
     image: ${DLSTREAMER_PIPELINE_SERVER_IMAGE}-pymavlink
     container_name: uav-va-dlstreamer-pipeline-server
     environment:

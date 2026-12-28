@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """ST-14, ST-15: nginx, mavlink-router and mosquitto files state what the guides say."""
+
 import re
 
 import pytest
@@ -48,7 +49,7 @@ def test_routes_the_guides_use_exist(conf):
 @pytest.mark.parametrize("conf", CONFS)
 def test_rtsp_passes_through_as_raw_tcp(conf):
     text = _text(conf)
-    stream = text[text.index("stream {"):]
+    stream = text[text.index("stream {") :]
     assert re.search(r"listen 8555;\s*proxy_pass dlstreamer-pipeline-server:8555;", stream)
 
 

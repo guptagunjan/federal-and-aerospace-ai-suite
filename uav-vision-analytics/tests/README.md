@@ -30,9 +30,10 @@ The first run creates `.venv` and installs `requirements.txt`.
 | `test` | static, docs, skills, unit, package | `make`, `zip`, `unzip` (Docker only for `docker compose config`) |
 | `test-static` / `-docs` / `-skills` / `-unit` / `-package` | one tier of `test` | as `test` |
 | `test-live` | `live/` and `customize/` on the running stacks: nginx, REST, RTSP, MQTT, pipelines, manager, ground station, search, the guides' scenarios. **Starts and stops the cameras** | stacks up; `make up-vss` for the search tests; VLM models for the caption tests |
-| `test-e2e` | a fresh install: unzip, `make init`, `make model`, deploy, pipeline, ground station, dashboard in a browser | Docker, Internet; **replaces both stacks** |
+| `test-e2e` | a fresh install: unzip, `make init`, `make model`, deploy, pipeline, ground station, dashboard in a browser; and a fresh export environment (installed packages equal the pinned ones, the exported model loads on GPU and NPU) | Docker, Internet; **replaces both stacks** |
 | `test-all` | `test`, then `test-live` | as both |
-| `test-coverage` | line + branch coverage of the Python code the unit tests run; HTML in `reports/coverage/` | as `test` |
+| `lint` / `fmt` | ruff lint + format check, shellcheck, actionlint / the automatic fixes | nothing else |
+| `test-coverage` | line + branch coverage of the Python code the unit tests run, printed and as HTML in `reports/coverage/`; no minimum | as `test` |
 
 How `live`, `customize` and `e2e` differ: `live` checks single behaviours of a stack that is already running (an API answers, a
 stream is H.264, a bad value is refused). `customize` follows the customization guides step by step on that stack (edit the camera
@@ -40,31 +41,57 @@ file, change a model, use your own video). `e2e` is the first-time user: nothing
 both stacks up from the ZIP.
 
 Tests that need GPU, NPU, a camera, Docker, Internet, heavy models or permission to stop cameras skip themselves
-and say why (`UAV_TESTS_HEAVY=1`, `UAV_TESTS_DISRUPTIVE=1`, `UAV_TEST_CAMERA_DEVICE=/dev/...`). Nothing is skipped
+and say why (`UAV_TESTS_HEAVY=1`, `UAV_TESTS_DISRUPTIVE=1`, `UAV_TEST_CAMERA_DEVICE=/dev/...`; `UAV_TEST_DEVICES=cpu,gpu` keeps the tests off an NPU or GPU that has a device node but does not work). Nothing is skipped
 silently: the skip reason is in the report.
 
 Where the stack is looked up for live tests: `HOST_IP` / `UAV_GS_URL` in the environment, then the `.env` files,
 then Docker's port map. A different checkout than this one is tested with `UAV_SUITE_ROOT=/path/to/federal-and-aerospace-ai-suite`.
 
-## CI: pull requests
+## CI
 
-`.github/workflows/uav-tests.yaml` runs when a PR touches `uav-*`, the top-level `Makefile` or the workflow:
+Two workflows. Both run on a hosted runner: no GPU, NPU or camera, Python 3.12.
+
+**`.github/workflows/uav-tests.yaml`** runs when a PR touches `uav-*`, the top-level `Makefile` or a `uav-*` workflow:
 
 | Job | Runs |
 | --- | --- |
-| `pr-suite` | `make test` (offline tests plus the ZIP package tests) |
+| `lint` | `make lint`: ruff (lint and format check) on the Python of the apps and the tests, shellcheck on the scripts, actionlint on the workflows. A formatting difference fails it: `make fmt` fixes it |
+| `pr-suite` | `make test` (offline tests plus the ZIP package tests), then `make test-coverage`, which prints the coverage of the apps' Python code (no minimum) |
 | `e2e` | builds the ZIP, unzips it, then `e2e/validate_e2e_uav_app.sh` against the unzipped tree: `make init`, build, deploy, run a pipeline, and check, in a real browser (Playwright), that the camera plays on the ground-station dashboard (`E2E_DASHBOARD_STREAM=require`) |
-| `gate` | always runs; fails unless the two jobs above passed (passes when no UAV file changed) |
+| `gate` | always runs; fails unless the three jobs above passed (passes when no UAV file changed) |
 
 On a PR the journey uses the package built from the PR (`fedaero-latest` is the last build of `main`, so it cannot contain the PR).
 Every night, and on demand (`workflow_dispatch`, package=published), the same journey runs on `fedaero-latest`, downloaded with the
 guides' `curl -OjL`, to catch a broken release.
 
 Mark **`UAV tests / gate`** as a required status check for `main` (Settings > Branches). Do not require
-`pr-suite` or `e2e` directly: they are skipped when a PR touches no UAV file, and a skipped required check blocks the merge.
+`lint`, `pr-suite` or `e2e` directly: they are skipped when a PR touches no UAV file, and a skipped required check blocks the merge.
+
+**`.github/workflows/uav-live-tests.yaml`** runs `make test-live` against the real stacks of the runner (CPU only). The PR checks above
+use fakes; this one uses the pipeline server, nginx, MQTT, the pipeline manager and the ground station. It is not required and runs only
+when asked:
+
+- add the label **`run-live-tests`** to the PR (remove and add it again to run it again); a PR from a fork is not run
+- or Actions > "UAV live tests" > Run workflow
+
+The report, with the reason of every skipped test, is in the job summary and the artifacts.
 
 Script knobs for CI: `E2E_APP_ROOT` (tree to test, e.g. the unzipped ZIP), `E2E_PYTHON` (a Python with Playwright, see requirements-e2e.txt),
 `E2E_DASHBOARD_STREAM=require|try|skip`, `DET_DEVICE_CHOICE`, `CAPTIONING_CHOICE`, `GROUND_STATION_CHOICE`.
+
+### A host without a GPU or NPU
+
+Nothing in the workflows or the tests names a device. `make init` detects what the host has and writes `/dev/null` for a GPU or NPU it
+does not find; the pipelines then use the CPU, and a runner with a GPU or NPU uses it with no change here.
+
+- **Starting the stack:** compose also maps `/dev/dri` for the privileged metrics-manager, which a host without a GPU lacks. When init wrote
+  `GPU_DEVICE=/dev/null`, the e2e script and the live workflow start the stack with `e2e/docker-compose-no-gpu.yml`, which drops only that mapping.
+- **Which device a test uses:** a device is usable when its node exists **and** a model compiles on it inside the pipeline-server container
+  (a wedged NPU has a node and fails the check; `UAV_TEST_DEVICES=cpu,gpu` states it by hand). The pipeline manager tests start the shipped
+  cameras file with each unusable device replaced by the CPU, and captions off for a camera whose VLM is not exported. The e2e script
+  does the same with a generated cameras file.
+- **Tests of a device the host lacks:** tests marked `needs_gpu`, `needs_npu`, `needs_camera`, `needs_vlm` or `vss` skip themselves with the
+  reason, so the same command runs more on a larger runner.
 
 ## Report
 
@@ -97,3 +124,5 @@ the DL Streamer Pipeline Server image. `--no-report` turns it off, `--report-dir
 Test files have unique names (no `__init__.py`), so a failing id points at one file.
 
 [TEST_PLAN.md](TEST_PLAN.md) has the plan: which tier runs when, the scenario catalog and the known findings.
+
+A run fails if it changes a tracked file of the applications (a cameras file edited in place would stop the installer later).

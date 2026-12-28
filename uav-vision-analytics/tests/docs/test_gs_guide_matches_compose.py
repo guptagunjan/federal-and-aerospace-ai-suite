@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """DOC-09: what the ground-station guide says about its containers is what the compose files start (cases 39, 87)."""
+
 import re
 
 from lib import repo

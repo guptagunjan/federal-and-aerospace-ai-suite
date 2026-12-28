@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """CU-40..: modify-pipelines guide: edits made on a COPY of config-pymavlink.json (the shipped file is never touched)."""
+
 import copy
 import json
 import re
@@ -52,7 +53,7 @@ def test_the_guide_s_example_entry_has_the_fields_of_the_shipped_entries():
 
 def test_the_parameters_the_guide_lists_for_each_family_are_the_shipped_ones():
     text = GUIDE.read_text(encoding="utf-8")
-    section = text[text.index("## The parameters schema"):text.index("## Add a pipeline")]
+    section = text[text.index("## The parameters schema") : text.index("## Add a pipeline")]
     documented = {}
     for row in re.finditer(r"^\| `([^`]+)`(?: \((pymavlink)\))? \| (.+?) \|$", section, re.M):
         if row.group(2) or "(uavsdk)" not in row.group(0):
@@ -62,7 +63,15 @@ def test_the_parameters_the_guide_lists_for_each_family_are_the_shipped_ones():
     vlm = set(by_name(data, "uav_object_detection_cpu_cpu")["parameters"]["properties"])
     assert documented["uav_object_detection_<det>"] == det
     assert documented["uav_object_detection_<det>_<vlm>"] - {"the above plus"} <= vlm
-    assert vlm - det == {"captioner_model_path", "captioner_instance_id", "captioner_prompt", "captioner_max_new_tokens", "frame_width", "frame_height", "mqtt_topic"}
+    assert vlm - det == {
+        "captioner_model_path",
+        "captioner_instance_id",
+        "captioner_prompt",
+        "captioner_max_new_tokens",
+        "frame_width",
+        "frame_height",
+        "mqtt_topic",
+    }
 
 
 def test_changing_an_element_property_keeps_the_file_loadable_and_the_placeholders_valid(config):
@@ -101,7 +110,7 @@ def test_a_placeholder_without_a_parameter_is_detected_by_the_check(config):
 def test_a_new_pipeline_that_follows_the_naming_convention_is_selected_without_code_changes(config):
     data, path = config
     new = copy.deepcopy(by_name(data, "uav_object_detection_cpu"))
-    new["name"] = "uav_camera_cpu"                       # live camera, CPU, no captions
+    new["name"] = "uav_camera_cpu"  # live camera, CPU, no captions
     data["config"]["pipelines"].append(new)
     save(data, path)
     names = cc.load_pipeline_names(str(path))

@@ -4,6 +4,7 @@
 
 Every pipeline started here streams to uav-test-* and is deleted after the test (cleanup_pipelines).
 """
+
 import json
 import re
 import time
@@ -35,6 +36,7 @@ def running(cleanup_pipelines):
 
 # ── lifecycle ─────────────────────────────────────────────────────────────────
 
+
 def test_start_returns_a_32_char_hex_instance_id(running):
     _, instance, _ = running
     assert HEX32.match(instance), instance
@@ -42,7 +44,7 @@ def test_start_returns_a_32_char_hex_instance_id(running):
 
 def test_a_started_pipeline_runs_and_processes_frames(running):
     dlsps, instance, _ = running
-    state = stack.wait_for(lambda: (s := dlsps.state(instance)) if dlsps.state(instance).get("frame_fps", 0) > 0 else None, 30, 1)
+    state = stack.wait_for(lambda: dlsps.state(instance) if dlsps.state(instance).get("frame_fps", 0) > 0 else None, 30, 1)
     assert state and state["state"] == "RUNNING" and state["avg_fps"] > 1
 
 
@@ -124,6 +126,7 @@ def test_the_status_list_has_the_instance_with_its_state(running):
 
 # ── the request contract (rc3) ────────────────────────────────────────────────
 
+
 def test_a_metadata_path_below_the_resources_folder_is_accepted(cleanup_pipelines):
     log = f"{stack.RESOURCES}/uav-test-meta.jsonl"
     body = stack.pipeline_body(path=path(), destination_extra={"metadata": {"type": "file", "path": log, "format": "json-lines"}})
@@ -136,7 +139,9 @@ def test_a_metadata_path_below_the_resources_folder_is_accepted(cleanup_pipeline
         stack.docker_exec(stack.DLSPS_CONTAINER, "rm", "-f", log)
 
 
-@pytest.mark.parametrize("bad", ["/tmp/uav-test.jsonl", "/etc/passwd", f"{stack.RESOURCES}/../escape.jsonl", "relative.jsonl", "/home/pipeline-server/resourcesX/a.jsonl"])
+@pytest.mark.parametrize(
+    "bad", ["/tmp/uav-test.jsonl", "/etc/passwd", f"{stack.RESOURCES}/../escape.jsonl", "relative.jsonl", "/home/pipeline-server/resourcesX/a.jsonl"]
+)
 def test_a_metadata_path_outside_the_resources_folder_is_rejected(cleanup_pipelines, bad):
     body = stack.pipeline_body(path=path(), destination_extra={"metadata": {"type": "file", "path": bad, "format": "json-lines"}})
     reply = cleanup_pipelines.start(CPU, body)
@@ -148,8 +153,7 @@ def test_the_configured_pipelines_do_not_write_metadata_to_disk_by_default(dlsps
         assert "/dev/null" in json.dumps(p) or "metadata" not in json.dumps(p), p["name"]
 
 
-@pytest.mark.parametrize("frame", [{"type": "rtsp", "path": "bad path!", "encoding": "h264"},
-                                   {"type": "ftp", "path": "uav-test-type", "encoding": "h264"}])
+@pytest.mark.parametrize("frame", [{"type": "rtsp", "path": "bad path!", "encoding": "h264"}, {"type": "ftp", "path": "uav-test-type", "encoding": "h264"}])
 def test_a_bad_stream_destination_is_rejected_with_400(cleanup_pipelines, frame):
     reply = cleanup_pipelines.start(CPU, {"destination": {"frame": frame}, "parameters": {"video": "uav_sample_front.avi"}})
     assert reply.status_code == 400, reply.text
@@ -165,8 +169,18 @@ def test_an_unknown_pipeline_is_not_started(dlsps):
     assert reply.status_code in (400, 404)
 
 
-@pytest.mark.parametrize("name,value", [("video", "../x.avi"), ("video", "a b.avi"), ("video", "x.avi;rm"), ("overlay_label", "a;b"),
-                                        ("overlay_label", "$(id)"), ("detection_model", "/etc/passwd"), ("detection_instance_id", "UPPER CASE")])
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("video", "../x.avi"),
+        ("video", "a b.avi"),
+        ("video", "x.avi;rm"),
+        ("overlay_label", "a;b"),
+        ("overlay_label", "$(id)"),
+        ("detection_model", "/etc/passwd"),
+        ("detection_instance_id", "UPPER CASE"),
+    ],
+)
 def test_a_parameter_that_breaks_its_pattern_starts_nothing(cleanup_pipelines, name, value):
     """DLSPS rc3 answers 500 'Unexpected error' for a failed pattern; what matters is that nothing starts."""
     before = {s["id"] for s in cleanup_pipelines.status()}
@@ -191,6 +205,7 @@ def test_a_second_pipeline_on_the_npu_name_is_known_even_without_an_npu(dlsps):
 
 # ── devices ──────────────────────────────────────────────────────────────────
 
+
 @pytest.mark.needs_gpu
 def test_the_gpu_pipeline_runs(cleanup_pipelines):
     reply = cleanup_pipelines.start("uav_object_detection_gpu", stack.pipeline_body(path=path(), extra={"detection_instance_id": "instgpu_test"}))
@@ -207,7 +222,9 @@ def test_the_npu_pipeline_runs(cleanup_pipelines):
 
 # ── captioning (needs the VLM) ───────────────────────────────────────────────
 
+
 @pytest.mark.heavy
+@pytest.mark.needs_vlm
 def test_a_caption_reaches_mqtt_on_the_requested_topic(cleanup_pipelines, host_ip):
     topic = f"uav/caption/test_{int(time.time()) % 100000}"
     body = stack.pipeline_body(path=path(), extra={"mqtt_topic": topic, "captioner_max_new_tokens": 30})
@@ -220,6 +237,7 @@ def test_a_caption_reaches_mqtt_on_the_requested_topic(cleanup_pipelines, host_i
 
 
 @pytest.mark.heavy
+@pytest.mark.needs_vlm
 def test_a_caption_topic_outside_the_caption_namespace_is_rejected(cleanup_pipelines):
     for topic in ("other/topic", "uav/caption/a b", "uav/caption/"):
         reply = cleanup_pipelines.start("uav_object_detection_cpu_cpu", stack.pipeline_body(path=path(), extra={"mqtt_topic": topic}))

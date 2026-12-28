@@ -5,12 +5,13 @@
 Read-only except /api/relay-path, which creates (idempotently) the relay path of the camera `uav-test-relay`.
 Sessions are never created or deleted: a shared dashboard may hold other users' hosts.
 """
+
 import json
 import re
 
 import pytest
 
-from lib import repo, stack
+from lib import stack
 
 pytestmark = pytest.mark.needs_docker
 BAD_HOSTS = ["a b", "http://evil", "1.2.3.4/../x", ";ls", "$(id)", "a" * 300]
@@ -22,6 +23,7 @@ def get(gs, base, route, **params):
 
 
 # ── dashboard and assets ──────────────────────────────────────────────────────
+
 
 def test_the_dashboard_is_served(gs, gs_url):
     reply = gs.get(gs_url + "/", timeout=15)
@@ -72,9 +74,7 @@ def test_every_service_the_ground_station_guide_names_is_running_and_not_unhealt
     assert not problems, problems
 
 
-def test_with_search_on_exactly_the_documented_vss_containers_run_healthy(gs, gs_url):
-    if not get(gs, gs_url, "/api/search/status").json().get("enabled"):
-        pytest.skip("video search is not enabled (make up-vss)")
+def test_with_search_on_exactly_the_documented_vss_containers_run_healthy(search_on):
     listed = stack.docker("ps", "--filter", "name=uav-gs-vss-", "--format", "{{.Names}}").stdout.split()
     assert len(listed) == 8, listed
     bad = [n for n in listed if stack.container_state(n)[1] in ("unhealthy", "starting")]
@@ -88,6 +88,7 @@ def test_the_backend_container_runs_as_a_non_root_user():
 
 # ── sessions ──────────────────────────────────────────────────────────────────
 
+
 def test_the_sessions_list_has_hosts_and_an_active_host(gs, gs_url):
     data = get(gs, gs_url, "/api/sessions").json()
     assert isinstance(data["sessions"], list) and "active_host" in data and data["boot_id"]
@@ -96,6 +97,7 @@ def test_the_sessions_list_has_hosts_and_an_active_host(gs, gs_url):
 
 
 # ── cameras and streams of a Vision Analytics host ────────────────────────────
+
 
 def test_detect_pipelines_of_a_reachable_host(gs, gs_url, host_ip):
     data = get(gs, gs_url, "/api/detect-pipelines", host=host_ip).json()
@@ -147,7 +149,10 @@ def test_a_relay_path_is_created_and_is_the_same_the_second_time(gs, gs_url, hos
 
 
 def test_two_hosts_never_share_a_relay_path(gs, gs_url):
-    paths = {gs.post(gs_url + "/api/relay-path", params={"host": h, "camera": "uav-test-relay"}, timeout=30).json()["path"] for h in ("10.223.22.215", "10.223.22.216")}
+    paths = {
+        gs.post(gs_url + "/api/relay-path", params={"host": h, "camera": "uav-test-relay"}, timeout=30).json()["path"]
+        for h in ("10.223.22.215", "10.223.22.216")
+    }
     assert len(paths) == 2
 
 
@@ -158,6 +163,7 @@ def test_caption_topics_are_limited_to_the_caption_namespace(gs, gs_url, host_ip
 
 
 # ── server-sent events ────────────────────────────────────────────────────────
+
 
 def _first_event(gs, url, params=None, timeout=20):
     with gs.get(url, params=params, stream=True, timeout=timeout) as reply:
@@ -180,9 +186,15 @@ def test_the_metrics_stream_of_a_vision_analytics_host_delivers_events(gs, gs_ur
 
 # ── PDF summary ──────────────────────────────────────────────────────────────
 
+
 def test_the_summary_pdf_is_a_pdf(gs, gs_url, host_ip):
     reply = get(gs, gs_url, "/api/summary.pdf", host=host_ip, cameras="uav-front-camera")
-    assert reply.status_code == 200 and reply.headers["Content-Type"] == "application/pdf" and reply.content.startswith(b"%PDF-") and reply.content.rstrip().endswith(b"%%EOF")
+    assert (
+        reply.status_code == 200
+        and reply.headers["Content-Type"] == "application/pdf"
+        and reply.content.startswith(b"%PDF-")
+        and reply.content.rstrip().endswith(b"%%EOF")
+    )
 
 
 def test_the_summary_needs_a_host_and_cameras(gs, gs_url):
@@ -191,6 +203,7 @@ def test_the_summary_needs_a_host_and_cameras(gs, gs_url):
 
 
 # ── natural-language search (make up-vss) ─────────────────────────────────────
+
 
 @pytest.fixture
 def search_on(gs, gs_url):

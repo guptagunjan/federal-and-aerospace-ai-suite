@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """DC-03, DC-04: configuration and request examples in the guides are accepted by the code that reads them (P1, P2)."""
+
 import json
 import re
 
@@ -11,16 +12,14 @@ from lib import docs, repo, va
 
 DOCS = docs.md_files(repo.VA, repo.GS)
 RES = "/home/pipeline-server/resources"
-CAMERA_KEYS = {"enabled", "video", "rtsp", "device", "width", "height", "fps", "overlay", "detection", "captioning",
-               "rtsp_path", "mqtt_topic"}
+CAMERA_KEYS = {"enabled", "video", "rtsp", "device", "width", "height", "fps", "overlay", "detection", "captioning", "rtsp_path", "mqtt_topic"}
 
 
 def _yaml_blocks():
     found = []
     for md in DOCS:
         for fence in docs.fences(md.read_text(encoding="utf-8")):
-            if fence.lang in ("yaml", "yml") and ("cameras:" in fence.body or "captioning:" in fence.body
-                                                  or "detection:" in fence.body):
+            if fence.lang in ("yaml", "yml") and ("cameras:" in fence.body or "captioning:" in fence.body or "detection:" in fence.body):
                 found.append((md, fence))
     return found
 
@@ -63,7 +62,7 @@ def _requests():
                 if not at:
                     continue
                 try:
-                    body, _ = decoder.raw_decode(chunk[at.end():])
+                    body, _ = decoder.raw_decode(chunk[at.end() :])
                 except ValueError:
                     found.append((md, fence.line, match.group(1), None))
                     continue
@@ -91,8 +90,7 @@ def test_pipeline_start_requests_in_guides_are_valid(md, line, name, body):
     assert body is not None, "the -d '...' body is not valid JSON"
     candidates, fitting = _schemas_for(name, body.get("parameters") or {})
     assert candidates, f"no pipeline named {name} in any configs/config-*.json"
-    assert fitting, (f"{name} has no parameter set that includes {sorted(body.get('parameters') or {})}; it accepts "
-                     f"{sorted(candidates[0][1])}")
+    assert fitting, f"{name} has no parameter set that includes {sorted(body.get('parameters') or {})}; it accepts {sorted(candidates[0][1])}"
     props = fitting[0][1]
     for param, value in (body.get("parameters") or {}).items():
         spec = props[param]
@@ -107,9 +105,8 @@ def test_pipeline_start_requests_in_guides_are_valid(md, line, name, body):
     for frame in frames:
         assert frame.get("type") == "rtsp" and re.fullmatch(r"[A-Za-z0-9_-]{1,48}", frame.get("path", "")), frame
     metadata = destination.get("metadata")
-    if metadata:                                                  # P1: rc3 validates this path
-        assert metadata.get("path", "").startswith(RES + "/"), \
-            f"destination.metadata.path {metadata.get('path')!r} must be below {RES}/ (DLSPS rc3)"
+    if metadata:  # P1: rc3 validates this path
+        assert metadata.get("path", "").startswith(RES + "/"), f"destination.metadata.path {metadata.get('path')!r} must be below {RES}/ (DLSPS rc3)"
 
 
 def test_the_guides_show_at_least_one_start_request():

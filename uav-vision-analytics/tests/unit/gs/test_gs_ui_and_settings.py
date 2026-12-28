@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """GS-13, GS-14: the dashboard files, the API calls they make, and the settings the backend reads."""
+
 import re
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ JS_FILES = sorted((STATIC / "js").rglob("*.js"))
 
 
 # ── served files ──────────────────────────────────────────────────────────────
+
 
 def test_the_dashboard_is_served_and_revalidated_on_every_load(client):
     response = client.get("/")
@@ -40,7 +42,7 @@ def test_every_script_and_stylesheet_the_page_loads_exists():
     missing = []
     for ref in re.findall(r'(?:src|href)="(/?[^"#:]+\.(?:js|css|svg|png|ico))"', html):
         if ref.startswith("js/vendor/"):
-            continue                                                # fetched by the Dockerfile at image build time
+            continue  # fetched by the Dockerfile at image build time
         if not (STATIC / ref.lstrip("/")).is_file():
             missing.append(ref)
     assert not missing, f"index.html loads files that do not exist: {missing}"
@@ -50,8 +52,9 @@ def test_every_script_is_loaded_by_the_page():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     for js in JS_FILES:
         rel = js.relative_to(STATIC).as_posix()
-        assert rel in html or js.name in html or any(js.stem in other.read_text(encoding="utf-8") for other in JS_FILES if other != js), \
+        assert rel in html or js.name in html or any(js.stem in other.read_text(encoding="utf-8") for other in JS_FILES if other != js), (
             f"{rel} is not referenced by index.html or another script"
+        )
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
@@ -62,6 +65,7 @@ def test_scripts_have_valid_syntax(js):
 
 
 # ── the browser and the backend agree ─────────────────────────────────────────
+
 
 def _api_calls():
     calls = set()
@@ -78,8 +82,9 @@ API_CALLS = _api_calls()
 @pytest.mark.parametrize("path,source", API_CALLS, ids=[f"{p}@{s}" for p, s in API_CALLS])
 def test_every_api_call_of_the_dashboard_exists_in_the_backend(path, source):
     known = {route[0] for route in gs.routes()}
-    assert path in known or any(k.startswith(path + "/") for k in known) or path.rstrip("-") in known, \
+    assert path in known or any(k.startswith(path + "/") for k in known) or path.rstrip("-") in known, (
         f"{source} calls {path}, which the backend does not serve"
+    )
 
 
 def test_the_dashboard_makes_api_calls():
@@ -104,11 +109,14 @@ def test_the_architecture_diagram_script_lists_the_services_the_compose_files_st
 
 # ── settings ──────────────────────────────────────────────────────────────────
 
+
 def _backend_variables():
     found = {}
     for path in sorted((repo.GS / "backend").glob("*.py")):
         text = path.read_text(encoding="utf-8")
-        for name in re.findall(r"""os\.environ(?:\.get)?\(\s*["']([A-Z][A-Z0-9_]+)["']""", text) + re.findall(r"""os\.getenv\(\s*["']([A-Z][A-Z0-9_]+)["']""", text):
+        for name in re.findall(r"""os\.environ(?:\.get)?\(\s*["']([A-Z][A-Z0-9_]+)["']""", text) + re.findall(
+            r"""os\.getenv\(\s*["']([A-Z][A-Z0-9_]+)["']""", text
+        ):
             found.setdefault(name, path.name)
     return found
 
@@ -116,9 +124,8 @@ def _backend_variables():
 def test_every_setting_the_backend_reads_can_be_set_through_compose():
     """A variable the backend reads but no compose file passes in cannot be changed from .env."""
     compose = "".join((repo.GS / name).read_text(encoding="utf-8") for name in ("docker-compose.yml", "docker-compose-vss.yml", "docker-compose-mediamtx.yml"))
-    internal = {"LOG_LEVEL", "VSS_PREVIEW_CACHE_DIR", "LOCAL_METRICS_MANAGER_BASE"}   # debugging and container-internal addresses
-    missing = sorted(f"{name} ({module})" for name, module in _backend_variables().items()
-                     if not re.search(rf"\b{name}\b", compose) and name not in internal)
+    internal = {"LOG_LEVEL", "VSS_PREVIEW_CACHE_DIR", "LOCAL_METRICS_MANAGER_BASE"}  # debugging and container-internal addresses
+    missing = sorted(f"{name} ({module})" for name, module in _backend_variables().items() if not re.search(rf"\b{name}\b", compose) and name not in internal)
     assert not missing, f"read by the backend, passed by no compose file: {missing}"
 
 
@@ -132,9 +139,11 @@ def test_every_setting_in_the_guide_table_is_a_variable_of_the_env_file():
 
 
 def test_every_setting_of_the_env_file_is_in_the_guide():
-    text = (repo.VA / "docs/user-guide/uav-ground-station/configuration.md").read_text(encoding="utf-8") + \
-           (repo.VA / "docs/user-guide/uav-vision-analytics/how-to-customize/search-tuning/vss-search-tuning.md").read_text(encoding="utf-8") + \
-           (repo.VA / "docs/user-guide/uav-ground-station/get-started.md").read_text(encoding="utf-8")
+    text = (
+        (repo.VA / "docs/user-guide/uav-ground-station/configuration.md").read_text(encoding="utf-8")
+        + (repo.VA / "docs/user-guide/uav-vision-analytics/how-to-customize/search-tuning/vss-search-tuning.md").read_text(encoding="utf-8")
+        + (repo.VA / "docs/user-guide/uav-ground-station/get-started.md").read_text(encoding="utf-8")
+    )
     secrets = {"VSS_MINIO_USER", "VSS_MINIO_PASSWORD", "VSS_POSTGRES_USER", "VSS_POSTGRES_PASSWORD"}
     undocumented = sorted(k for k in repo.env_keys(repo.GS / ".env.example") if k not in text and k not in secrets)
     assert not undocumented, f"in .env.example but in no guide: {undocumented}"

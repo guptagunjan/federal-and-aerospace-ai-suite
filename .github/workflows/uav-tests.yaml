@@ -10,6 +10,9 @@
 # uav-ground-station, uav-mission-compute-sdk), the top-level Makefile (it builds
 # the package) or this workflow.
 #
+#   lint      Style checks: ruff (lint and format) on the Python, shellcheck on the scripts, actionlint on the
+#             workflows (make lint). Fails on any formatting difference; `make fmt` fixes it.
+#
 #   pr-suite  Offline tests (no GPU, NPU or camera): static, docs, skills, unit and
 #             package. The package tests build uav-mission-apps.zip, check what is in
 #             it, unzip it and run `make init` in both apps. Takes about a minute.
@@ -28,8 +31,8 @@
 # Every night (and on demand with package=published) the e2e journey runs on the package published as fedaero-latest, downloaded
 # with the guides' own curl command, so a broken release shows up without waiting for the next PR.
 #
-# The whole suite (live tests against running stacks, customization guides, the
-# release run) is not run here: see uav-vision-analytics/tests/README.md.
+# The live tests against a running stack run when the label `run-live-tests` is
+# added to the pull request: see uav-live-tests.yaml.
 # =============================================================================
 
 name: "UAV tests"
@@ -82,7 +85,7 @@ jobs:
               - 'uav-vision-analytics/**'
               - 'uav-ground-station/**'
               - 'Makefile'
-              - '.github/workflows/uav-tests.yaml'
+              - '.github/workflows/uav-*.yaml'
 
       - id: mode
         env:
@@ -96,6 +99,26 @@ jobs:
             *) echo "uav=true" >> "$GITHUB_OUTPUT"; echo "package=${CHOSEN:-built}" >> "$GITHUB_OUTPUT" ;;
           esac
 
+  lint:
+    name: Lint and format (ruff, shellcheck, actionlint)
+    needs: changes
+    if: needs.changes.outputs.uav == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@8edcb1bdb4e267140fa742c62e395cd74f332709
+        with:
+          persist-credentials: false
+
+      - name: Python 3.12 (the version the applications and their pins are validated on)
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - name: Lint
+        run: make -C uav-vision-analytics/tests lint
+
   pr-suite:
     name: Offline suite (static, docs, skills, unit, package)
     needs: changes
@@ -108,8 +131,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Python 3.12 (the version the applications and their pins are validated on)
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.12"
+
       - name: Run the PR suite
         run: make -C uav-vision-analytics/tests test
+
+      - name: Report the coverage of the applications' Python code
+        run: make -C uav-vision-analytics/tests test-coverage
 
       - name: Upload the test report
         if: always()
@@ -149,6 +180,11 @@ jobs:
           unzip -q "$RUNNER_TEMP/dist/uav-mission-apps.zip"
           test -d uav-vision-analytics && test -d uav-ground-station
 
+      - name: Python 3.12 (the version the applications and their pins are validated on)
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
+        with:
+          python-version: "3.12"
+
       - name: Install ffmpeg (stream probe) and a browser (dashboard check)
         run: |
           sudo apt-get update -qq
@@ -163,8 +199,7 @@ jobs:
           E2E_RESULT_FILE: ${{ runner.temp }}/e2e-results.tsv
           E2E_PYTHON: ${{ runner.temp }}/e2e-venv/bin/python
           E2E_ARTIFACT_DIR: ${{ runner.temp }}/e2e-logs
-          # CPU only: a hosted runner has no GPU, NPU or camera.
-          DET_DEVICE_CHOICE: cpu
+          # The detection device is chosen from what the host has (CPU on a hosted runner); captions need a large model.
           CAPTIONING_CHOICE: "off"
           GROUND_STATION_CHOICE: basic
           E2E_DASHBOARD_STREAM: require
@@ -196,7 +231,7 @@ jobs:
 
   gate:
     name: gate
-    needs: [changes, pr-suite, e2e]
+    needs: [changes, lint, pr-suite, e2e]
     if: always()
     runs-on: ubuntu-latest
     permissions: {}
@@ -205,10 +240,11 @@ jobs:
         env:
           NEEDED: ${{ needs.changes.outputs.uav }}
           CHANGES: ${{ needs.changes.result }}
+          LINT: ${{ needs.lint.result }}
           SUITE: ${{ needs.pr-suite.result }}
           E2E: ${{ needs.e2e.result }}
         run: |
-          echo "changes=$CHANGES uav-needed=$NEEDED pr-suite=$SUITE e2e=$E2E"
+          echo "changes=$CHANGES uav-needed=$NEEDED lint=$LINT pr-suite=$SUITE e2e=$E2E"
           [[ "$CHANGES" == "success" ]] || { echo "::error::could not detect the changed files"; exit 1; }
           if [[ "$NEEDED" != "true" ]]; then echo "No UAV file changed: nothing to test."; exit 0; fi
-          [[ "$SUITE" == "success" && "$E2E" == "success" ]] || { echo "::error::UAV tests did not pass"; exit 1; }
+          [[ "$LINT" == "success" && "$SUITE" == "success" && "$E2E" == "success" ]] || { echo "::error::UAV tests did not pass"; exit 1; }

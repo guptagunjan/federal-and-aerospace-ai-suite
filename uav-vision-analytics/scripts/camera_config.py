@@ -21,6 +21,7 @@ CLI:
     camera_config.py plan  [FILE]     the same plan as JSON, including the start requests
     camera_config.py schema           JSON schema of the configuration (for UI forms)
 """
+
 import hashlib
 import json
 import os
@@ -61,7 +62,7 @@ class ConfigError(Exception):
 
 
 class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")      # a misspelled key is an error, not silently ignored
+    model_config = ConfigDict(extra="forbid")  # a misspelled key is an error, not silently ignored
 
 
 class Detection(_Strict):
@@ -79,8 +80,8 @@ class Detection(_Strict):
 
 class Captioning(_Strict):
     enabled: bool = False
-    device: VlmDevice = "gpu"                       # the VLM runs on cpu or gpu only
-    model: str = "InternVL2-1B"                      # folder name below <resources>/ov_models/<device>/
+    device: VlmDevice = "gpu"  # the VLM runs on cpu or gpu only
+    model: str = "InternVL2-1B"  # folder name below <resources>/ov_models/<device>/
     prompt: str = "Describe what you see in the scene."
     max_new_tokens: int = Field(default=50, ge=1, le=4096)
 
@@ -104,17 +105,17 @@ class Camera(_Strict):
     enabled: bool = True
     # exactly one source: a video file below <resources>/videos (default uav_sample_front.avi) or a live camera
     video: Optional[str] = None
-    rtsp: Optional[str] = None                        # an RTSP stream, e.g. from the UAV Mission Compute SDK; {uav_id} = env UAV_ID
-    device: Optional[str] = None                      # /dev/videoN, or /dev/v4l/by-id|by-path/<name> (stable across reboots)
-    width: Optional[int] = Field(default=None, ge=16, le=7680)     # live camera only; default 1280
-    height: Optional[int] = Field(default=None, ge=16, le=4320)    # live camera only; default 720
-    fps: Optional[int] = Field(default=None, ge=1, le=120)         # live camera only; default 30. Without it the camera may
-                                                                   # settle on a low frame rate (5 fps) when captions are on
-    overlay: bool = True                              # False hides the detection boxes AND the telemetry text
+    rtsp: Optional[str] = None  # an RTSP stream, e.g. from the UAV Mission Compute SDK; {uav_id} = env UAV_ID
+    device: Optional[str] = None  # /dev/videoN, or /dev/v4l/by-id|by-path/<name> (stable across reboots)
+    width: Optional[int] = Field(default=None, ge=16, le=7680)  # live camera only; default 1280
+    height: Optional[int] = Field(default=None, ge=16, le=4320)  # live camera only; default 720
+    fps: Optional[int] = Field(default=None, ge=1, le=120)  # live camera only; default 30. Without it the camera may
+    # settle on a low frame rate (5 fps) when captions are on
+    overlay: bool = True  # False hides the detection boxes AND the telemetry text
     detection: Detection = Detection()
     captioning: Captioning = Captioning()
-    rtsp_path: Optional[str] = None                   # default: uav-<id with _ replaced by ->
-    mqtt_topic: Optional[str] = None                  # default: uav/caption/<id>
+    rtsp_path: Optional[str] = None  # default: uav-<id with _ replaced by ->
+    mqtt_topic: Optional[str] = None  # default: uav/caption/<id>
 
     @field_validator("id")
     @classmethod
@@ -199,6 +200,7 @@ class CamerasConfig(_Strict):
 
 # ── derived values ────────────────────────────────────────────────────────────
 
+
 def stream_path(camera: Camera) -> str:
     return camera.rtsp_path or "uav-" + camera.id.replace("_", "-")
 
@@ -212,14 +214,15 @@ def pipeline_name(camera: Camera) -> str:
 @dataclass(frozen=True)
 class CameraPlan:
     """What the manager runs for one enabled camera."""
+
     camera_id: str
     pipeline: str
     rtsp_path: str
     mqtt_topic: Optional[str]
-    source_url: Optional[str]     # RTSP source to probe before starting (None for files and local cameras)
+    source_url: Optional[str]  # RTSP source to probe before starting (None for files and local cameras)
     overlay: bool
     summary: str
-    request: dict           # body of POST /pipelines/user_defined_pipelines/<pipeline>
+    request: dict  # body of POST /pipelines/user_defined_pipelines/<pipeline>
 
 
 def uav_id() -> str:
@@ -233,16 +236,24 @@ def _device_problem(device: str) -> Optional[str]:
     try:
         mode = os.stat(device).st_mode
     except OSError:
-        return (f"camera device {device} not found (is the camera plugged in and its /dev node visible in the "
-                "container? list the nodes with v4l2-ctl --list-devices)")
+        return (
+            f"camera device {device} not found (is the camera plugged in and its /dev node visible in the "
+            "container? list the nodes with v4l2-ctl --list-devices)"
+        )
     if not stat.S_ISCHR(mode):
         return f"{device} is not a camera device"
     return None
 
 
-def build_plan(config: CamerasConfig, *, resources_dir: str = RESOURCES_DIR, check_files: bool = True,
-               thickness: str = "6", unavailable: Optional[list] = None,
-               pipelines: Optional[set] = None) -> list[CameraPlan]:
+def build_plan(
+    config: CamerasConfig,
+    *,
+    resources_dir: str = RESOURCES_DIR,
+    check_files: bool = True,
+    thickness: str = "6",
+    unavailable: Optional[list] = None,
+    pipelines: Optional[set] = None,
+) -> list[CameraPlan]:
     """Turn the enabled cameras into start requests. Raises ConfigError if a referenced file is missing.
 
     A live camera whose device is not there is not an error when ``unavailable`` (a list) is given: the camera is
@@ -258,29 +269,50 @@ def build_plan(config: CamerasConfig, *, resources_dir: str = RESOURCES_DIR, che
         rtsp_url = camera.rtsp.replace("{uav_id}", uav_id()) if camera.rtsp else None
         parameters = {
             **({"rtsp_url": rtsp_url} if rtsp_url else {}),
-            **({"device": camera.device, "camera_width": camera.width or 1280, "camera_height": camera.height or 720,
-                                          "camera_fps": camera.fps or 30}
-               if camera.device else {} if rtsp_url else {"video": camera.video}),
+            **(
+                {"device": camera.device, "camera_width": camera.width or 1280, "camera_height": camera.height or 720, "camera_fps": camera.fps or 30}
+                if camera.device
+                else {}
+                if rtsp_url
+                else {"video": camera.video}
+            ),
             "detection_model": model_path,
             # cameras sharing device and model path share one loaded model; a different model (even with the same file name) gets its own instance
-            "detection_instance_id": re.sub(r"[^a-z0-9_]", "_", f"inst{det.device}_{os.path.splitext(os.path.basename(det.model))[0]}_{hashlib.sha256(os.path.normpath(det.model).encode()).hexdigest()[:8]}".lower()),
+            "detection_instance_id": re.sub(
+                r"[^a-z0-9_]",
+                "_",
+                f"inst{det.device}_{os.path.splitext(os.path.basename(det.model))[0]}_{hashlib.sha256(os.path.normpath(det.model).encode()).hexdigest()[:8]}".lower(),
+            ),
             "overlay_label": label,
         }
         topic = None
         if cap.enabled:
             topic = camera.mqtt_topic or f"uav/caption/{camera.id}"
             vlm_path = f"{resources_dir}/ov_models/{cap.device}/{cap.model}"
-            parameters.update({"captioner_model_path": vlm_path, "captioner_prompt": cap.prompt,
-                               "captioner_max_new_tokens": cap.max_new_tokens, "mqtt_topic": topic,
-                               # cameras with the same device, model and token limit share one loaded VLM (the limit is a per-instance setting)
-                               "captioner_instance_id": re.sub(r"[^a-z0-9_]", "_", f"instvlm_{cap.device}_{cap.model}_t{cap.max_new_tokens}".lower())})
-        frame = {"type": "rtsp", "path": stream_path(camera), "encoding": "h264", "encode-gop-size": H264_GOP_SIZE,
-                 "overlay-properties": {"thickness": thickness}}
+            parameters.update(
+                {
+                    "captioner_model_path": vlm_path,
+                    "captioner_prompt": cap.prompt,
+                    "captioner_max_new_tokens": cap.max_new_tokens,
+                    "mqtt_topic": topic,
+                    # cameras with the same device, model and token limit share one loaded VLM (the limit is a per-instance setting)
+                    "captioner_instance_id": re.sub(r"[^a-z0-9_]", "_", f"instvlm_{cap.device}_{cap.model}_t{cap.max_new_tokens}".lower()),
+                }
+            )
+        frame = {
+            "type": "rtsp",
+            "path": stream_path(camera),
+            "encoding": "h264",
+            "encode-gop-size": H264_GOP_SIZE,
+            "overlay-properties": {"thickness": thickness},
+        }
         if not camera.overlay:
             frame["overlay"] = False
         if pipelines is not None and pipeline_name(camera) not in pipelines:
-            problems.append(f"cameras[{camera.id}]: pipeline {pipeline_name(camera)} is not in the pipeline server's config.json"
-                            + (" (copy it from configs/config-pymavlink-realsense.json)" if camera.device else ""))
+            problems.append(
+                f"cameras[{camera.id}]: pipeline {pipeline_name(camera)} is not in the pipeline server's config.json"
+                + (" (copy it from configs/config-pymavlink-realsense.json)" if camera.device else "")
+            )
         if check_files and camera.device:
             reason = _device_problem(camera.device)
             if reason and unavailable is not None:
@@ -289,21 +321,36 @@ def build_plan(config: CamerasConfig, *, resources_dir: str = RESOURCES_DIR, che
             if reason:
                 problems.append(f"cameras[{camera.id}]: {reason}")
         if check_files:
-            for what, path in (*((("video", f"{resources_dir}/videos/{camera.video}"),) if camera.video else ()),
-                               ("detection model", model_path),
-                               *((("captioning model", vlm_path),) if cap.enabled else ())):
+            for what, path in (
+                *((("video", f"{resources_dir}/videos/{camera.video}"),) if camera.video else ()),
+                ("detection model", model_path),
+                *((("captioning model", vlm_path),) if cap.enabled else ()),
+            ):
                 if not os.path.exists(path):
                     problems.append(f"cameras[{camera.id}]: {what} not found: {path}")
         source = camera.device or rtsp_url or camera.video
-        summary = f"{source}: {det.device.upper()} {os.path.basename(det.model)}" + (f" + {cap.device.upper()} {cap.model}" if cap.enabled else " (no captions)")
-        plans.append(CameraPlan(camera.id, pipeline_name(camera), stream_path(camera), topic, rtsp_url, camera.overlay, summary,
-                                {"destination": {"frame": frame}, "parameters": parameters}))
+        summary = f"{source}: {det.device.upper()} {os.path.basename(det.model)}" + (
+            f" + {cap.device.upper()} {cap.model}" if cap.enabled else " (no captions)"
+        )
+        plans.append(
+            CameraPlan(
+                camera.id,
+                pipeline_name(camera),
+                stream_path(camera),
+                topic,
+                rtsp_url,
+                camera.overlay,
+                summary,
+                {"destination": {"frame": frame}, "parameters": parameters},
+            )
+        )
     if problems:
         raise ConfigError("\n".join(problems))
     return plans
 
 
 # ── loading ───────────────────────────────────────────────────────────────────
+
 
 def _format_errors(exc: ValidationError) -> str:
     lines = []
@@ -348,6 +395,7 @@ def json_schema() -> dict:
 
 
 # ── command line ──────────────────────────────────────────────────────────────
+
 
 def _table(plans: list[CameraPlan]) -> str:
     rows = [("camera", "pipeline", "stream path", "overlay", "source: detection / captioning")]

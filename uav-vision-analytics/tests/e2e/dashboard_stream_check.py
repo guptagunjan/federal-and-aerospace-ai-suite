@@ -11,6 +11,7 @@ chain works: pipeline -> nginx RTSP passthrough -> relay -> WebRTC -> a <video> 
 Exit code 0 = playing, 1 = not playing, 2 = Playwright or its browser is not installed
 (pip install playwright && playwright install --with-deps chromium).
 """
+
 import argparse
 import sys
 import time
@@ -21,7 +22,8 @@ PLAY_TIMEOUT_S = 90
 
 
 def run(dashboard, uav_host, camera, screenshot, headed=False):
-    from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout
+    from playwright.sync_api import sync_playwright
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=not headed, args=["--autoplay-policy=no-user-gesture-required"])
@@ -34,7 +36,7 @@ def run(dashboard, uav_host, camera, screenshot, headed=False):
                 connect.fill(uav_host)
                 page.locator("#connect-submit-btn").click()
             except PlaywrightTimeout:
-                pass   # the dashboard already connected to VIZ_COMPANION_HOST
+                pass  # the dashboard already connected to VIZ_COMPANION_HOST
             iframe = page.locator(f'iframe.device-video-webrtc[src*="{camera}"]').first
             try:
                 iframe.wait_for(state="attached", timeout=IFRAME_TIMEOUT_MS)
@@ -84,7 +86,7 @@ def main():
         return 2
     try:
         ok, message = run(args.dashboard, args.uav_host, args.camera, args.screenshot, args.headed)
-    except Exception as exc:    # a missing browser binary is the usual one
+    except Exception as exc:  # a missing browser binary is the usual one
         if "Executable doesn't exist" in str(exc):
             print("The Playwright browser is not installed: playwright install --with-deps chromium")
             return 2

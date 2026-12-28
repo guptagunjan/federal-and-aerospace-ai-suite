@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """SK-01..: the agent skills are well formed, find their files and their examples are usable (P10)."""
+
 import ast
 import json
 import re
@@ -11,8 +12,7 @@ import yaml
 
 from lib import docs, repo
 
-SKILLS = sorted(p for c in (repo.VA, repo.GS, repo.ROOT / ".github") for p in c.rglob("SKILL.md")
-                if not repo.is_skipped(p))
+SKILLS = sorted(p for c in (repo.VA, repo.GS, repo.ROOT / ".github") for p in c.rglob("SKILL.md") if not repo.is_skipped(p))
 IDS = [docs.relative(p) for p in SKILLS]
 
 
@@ -115,8 +115,12 @@ def test_skill_examples_do_not_use_localhost_for_the_published_endpoints():
 
 
 def test_the_loopback_check_sees_the_forms_that_slipped_through():
-    for line in ("curl https://localhost/pipelines", "ffplay rtsp://localhost:8555/uav-front", "DLSPS_REST_URL=https://localhost pytest",
-                 'REST_BASE = "https://127.0.0.1"'):
+    for line in (
+        "curl https://localhost/pipelines",
+        "ffplay rtsp://localhost:8555/uav-front",
+        "DLSPS_REST_URL=https://localhost pytest",
+        'REST_BASE = "https://127.0.0.1"',
+    ):
         assert LOOPBACK_URL.search(line), line
-    assert LOOPBACK_URL.search("PIPELINE_SERVER_URL = \"http://localhost:8081\"").group(1) == IN_CONTAINER_PORT
+    assert LOOPBACK_URL.search('PIPELINE_SERVER_URL = "http://localhost:8081"').group(1) == IN_CONTAINER_PORT
     assert not LOOPBACK_URL.search("https://<HOST_IP>/pipelines")

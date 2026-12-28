@@ -8,6 +8,7 @@ The script builds models, starts and stops both stacks, so this is disruptive an
 Choices are passed to the script through its own variables (DET_DEVICE_CHOICE, CAPTIONING_CHOICE,
 GROUND_STATION_CHOICE, GS_VSS_DEVICE_CHOICE); UAV_E2E_TIMEOUT (seconds, default 5400) bounds the run.
 """
+
 import os
 import re
 import subprocess
@@ -43,14 +44,13 @@ def outcome(tmp_path_factory):
     result_file = tmp_path_factory.mktemp("e2e") / "results.tsv"
     env = {**os.environ, "E2E_RESULT_FILE": str(result_file)}
     try:
-        completed = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True,
-                                   timeout=int(os.environ.get("UAV_E2E_TIMEOUT", "5400")))
+        completed = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=int(os.environ.get("UAV_E2E_TIMEOUT", "5400")))
         returncode, log = completed.returncode, completed.stdout + completed.stderr
     except subprocess.TimeoutExpired as exc:
         returncode, log = 124, (exc.stdout or b"").decode(errors="ignore") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
     lines = []
     if result_file.is_file():
-        lines = [tuple(l.split("\t", 1)) for l in result_file.read_text(encoding="utf-8").splitlines() if "\t" in l]
+        lines = [tuple(row.split("\t", 1)) for row in result_file.read_text(encoding="utf-8").splitlines() if "\t" in row]
     tail = re.sub(r"\x1b\[[0-9;]*m", "", log)[-3000:]
     return {"returncode": returncode, "lines": lines, "log": tail}
 

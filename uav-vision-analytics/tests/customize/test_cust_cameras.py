@@ -5,15 +5,17 @@ produces a start request that the registered pipeline accepts. Needs no stack an
 
 Customization tests run with `make test-live`, against the running stack.
 """
+
 import itertools
-import json
 import re
 
 import pytest
+from pydantic import ValidationError
 
 from lib import repo, va
 
 cc = va.camera_config()
+REFUSED = (cc.ConfigError, ValidationError)
 RES = "/home/pipeline-server/resources"
 VIDEO_PIPELINES = {p["name"]: p["parameters"]["properties"] for p in va.pipeline_config("config-pymavlink")}
 LIVE_PIPELINES = {p["name"]: p["parameters"]["properties"] for p in va.pipeline_config("config-pymavlink-realsense")}
@@ -79,8 +81,7 @@ def test_every_device_choice_for_a_live_camera_selects_a_realsense_pipeline_or_s
         assert schema_errors(plan.request["parameters"], LIVE_PIPELINES[plan.pipeline]) == []
     else:
         with pytest.raises(cc.ConfigError, match="not in the pipeline server's config.json"):
-            cc.build_plan(cc.parse_config({"cameras": [camera(det, vlm, video=None, device="/dev/video0")]}), check_files=False,
-                          pipelines=set(VIDEO_PIPELINES))
+            cc.build_plan(cc.parse_config({"cameras": [camera(det, vlm, video=None, device="/dev/video0")]}), check_files=False, pipelines=set(VIDEO_PIPELINES))
 
 
 @pytest.mark.parametrize("tokens", [1, 30, 70, 4096])
@@ -115,13 +116,13 @@ def test_own_stream_path_and_topic_are_used_as_given(path, topic):
 
 @pytest.mark.parametrize("path", ["a b", "a/b", "../x", "", "s" * 49, "a;b"])
 def test_a_stream_path_that_is_not_a_plain_name_is_refused(path):
-    with pytest.raises(Exception):
+    with pytest.raises(REFUSED):
         plan_of(camera("cpu", rtsp_path=path))
 
 
 @pytest.mark.parametrize("topic", ["other/topic", "uav/caption/", "uav/caption/a b", "uav/caption/a/b", "#", "uav/#", "uav/caption/" + "t" * 49])
 def test_a_caption_topic_outside_the_caption_namespace_is_refused(topic):
-    with pytest.raises(Exception):
+    with pytest.raises(REFUSED):
         plan_of(camera("cpu", "cpu", mqtt_topic=topic))
 
 
@@ -139,7 +140,9 @@ def test_a_disabled_camera_leaves_the_plan_and_its_settings_survive_in_the_file(
 
 def test_cameras_that_share_a_model_share_one_loaded_instance_and_different_models_do_not():
     same = cc.build_plan(cc.parse_config({"cameras": [camera("gpu", id="a"), camera("gpu", id="b")]}), check_files=False)
-    other = cc.build_plan(cc.parse_config({"cameras": [camera("gpu", id="a"), camera("gpu", id="b", detection={"device": "gpu", "model": "mine/m.xml"})]}), check_files=False)
+    other = cc.build_plan(
+        cc.parse_config({"cameras": [camera("gpu", id="a"), camera("gpu", id="b", detection={"device": "gpu", "model": "mine/m.xml"})]}), check_files=False
+    )
     key = "detection_instance_id"
     assert same[0].request["parameters"][key] == same[1].request["parameters"][key]
     assert other[0].request["parameters"][key] != other[1].request["parameters"][key]
@@ -148,9 +151,17 @@ def test_cameras_that_share_a_model_share_one_loaded_instance_and_different_mode
 
 
 def test_the_same_model_file_name_in_two_folders_does_not_share_an_instance():
-    plans = cc.build_plan(cc.parse_config({"cameras": [
-        camera("cpu", id="a", detection={"device": "cpu", "model": "one/m.xml"}),
-        camera("cpu", id="b", detection={"device": "cpu", "model": "two/m.xml"})]}), check_files=False)
+    plans = cc.build_plan(
+        cc.parse_config(
+            {
+                "cameras": [
+                    camera("cpu", id="a", detection={"device": "cpu", "model": "one/m.xml"}),
+                    camera("cpu", id="b", detection={"device": "cpu", "model": "two/m.xml"}),
+                ]
+            }
+        ),
+        check_files=False,
+    )
     assert plans[0].request["parameters"]["detection_instance_id"] != plans[1].request["parameters"]["detection_instance_id"]
 
 
@@ -163,7 +174,7 @@ def test_own_detection_models_inside_the_models_folder(model):
 
 @pytest.mark.parametrize("model", ["../x.xml", "/etc/x.xml", "a/../../x.xml", "m.bin", "m.onnx", "m.pt", "m", "a b.xml", "a;b.xml", "$(x).xml", ""])
 def test_own_detection_models_outside_the_models_folder_or_not_openvino_are_refused(model):
-    with pytest.raises(Exception):
+    with pytest.raises(REFUSED):
         plan_of(camera("cpu", detection={"device": "cpu", "model": model}))
 
 
@@ -176,50 +187,73 @@ def test_own_videos_of_the_supported_kinds_are_accepted(video):
 
 @pytest.mark.parametrize("video", ["../a.avi", "a b.avi", "a.mov", "a.avi;x", "/etc/a.avi", "a", ".avi", "x.AVI"])
 def test_own_videos_the_pipeline_cannot_read_safely_are_refused(video):
-    with pytest.raises(Exception):
+    with pytest.raises(REFUSED):
         plan_of(camera("cpu", video=video))
 
 
-@pytest.mark.parametrize("source", [{"video": "a.avi", "device": "/dev/video0"}, {"video": "a.avi", "rtsp": "rtsp://h/p"},
-                                    {"device": "/dev/video0", "rtsp": "rtsp://h/p"}])
+@pytest.mark.parametrize(
+    "source", [{"video": "a.avi", "device": "/dev/video0"}, {"video": "a.avi", "rtsp": "rtsp://h/p"}, {"device": "/dev/video0", "rtsp": "rtsp://h/p"}]
+)
 def test_a_camera_has_at_most_one_source(source):
     base = {"id": "a", "video": None, "detection": {"device": "cpu"}}
-    with pytest.raises(Exception):
+    with pytest.raises(REFUSED):
         cc.parse_config({"cameras": [{**base, **source}]})
 
 
 def test_a_camera_without_a_source_gets_the_sample_video_and_live_settings_need_a_live_camera():
     assert cc.parse_config({"cameras": [{"id": "a"}]}).cameras[0].video == "uav_sample_front.avi"
     for extra in ({"width": 640}, {"height": 480}, {"fps": 15}):
-        with pytest.raises(Exception):
+        with pytest.raises(REFUSED):
             cc.parse_config({"cameras": [{"id": "a", **extra}]})
     live = cc.parse_config({"cameras": [{"id": "a", "device": "/dev/video0", "width": 640, "height": 480, "fps": 15}]})
     assert (live.cameras[0].width, live.cameras[0].height, live.cameras[0].fps) == (640, 480, 15)
     for extra in ({"width": 15}, {"height": 8000}, {"fps": 0}, {"fps": 121}):
-        with pytest.raises(Exception):
+        with pytest.raises(REFUSED):
             cc.parse_config({"cameras": [{"id": "a", "device": "/dev/video0", **extra}]})
 
 
-@pytest.mark.parametrize("device,ok", [("/dev/video0", True), ("/dev/video12", True), ("/dev/v4l/by-id/usb-Intel_RealSense-video-index0", True),
-                                       ("/dev/v4l/by-path/pci-0000:00:14.0-usb-0:2:1.0-video-index0", True), ("/dev/sda", False),
-                                       ("/dev/video", False), ("video0", False), ("/dev/video0; rm", False), ("/dev/../etc/passwd", False)])
+@pytest.mark.parametrize(
+    "device,ok",
+    [
+        ("/dev/video0", True),
+        ("/dev/video12", True),
+        ("/dev/v4l/by-id/usb-Intel_RealSense-video-index0", True),
+        ("/dev/v4l/by-path/pci-0000:00:14.0-usb-0:2:1.0-video-index0", True),
+        ("/dev/sda", False),
+        ("/dev/video", False),
+        ("video0", False),
+        ("/dev/video0; rm", False),
+        ("/dev/../etc/passwd", False),
+    ],
+)
 def test_live_camera_devices_are_video_nodes_only(device, ok):
     cam = {"id": "a", "device": device, "detection": {"device": "cpu"}}
     if ok:
         assert cc.parse_config({"cameras": [cam]})
     else:
-        with pytest.raises(Exception):
+        with pytest.raises(REFUSED):
             cc.parse_config({"cameras": [cam]})
 
 
-@pytest.mark.parametrize("url,ok", [("rtsp://192.0.2.5:8554/stream", True), ("rtsp://cam.local/live/1", True), ("rtsp://host:8554/{uav_id}/nadir", True),
-                                    ("http://x/y", False), ("rtsp://x", False), ("rtsp://x y/z", False), ("rtsp://x/;ls", False), ("ftp://x/y", False)])
+@pytest.mark.parametrize(
+    "url,ok",
+    [
+        ("rtsp://192.0.2.5:8554/stream", True),
+        ("rtsp://cam.local/live/1", True),
+        ("rtsp://host:8554/{uav_id}/nadir", True),
+        ("http://x/y", False),
+        ("rtsp://x", False),
+        ("rtsp://x y/z", False),
+        ("rtsp://x/;ls", False),
+        ("ftp://x/y", False),
+    ],
+)
 def test_rtsp_sources_are_rtsp_urls_without_shell_characters(url, ok):
     cam = {"id": "a", "rtsp": url, "detection": {"device": "cpu"}}
     if ok:
         assert plan_of(cam)
     else:
-        with pytest.raises(Exception):
+        with pytest.raises(REFUSED):
             cc.parse_config({"cameras": [cam]})
 
 

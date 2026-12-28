@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """VA-12: mavlink_listener.py, the script the telemetry-overlay guide tells users to run to discover the fields a vehicle sends."""
+
 import importlib.util
 import sys
 import types

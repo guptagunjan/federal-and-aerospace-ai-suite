@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """Markdown helpers for the guides: code fences, links, anchors and shell commands."""
+
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +15,7 @@ _FENCE_OPEN = re.compile(r"^(\s*)(`{3,}|~{3,})\s*([\w+-]*)\s*(.*)$")
 class Fence:
     lang: str
     body: str
-    line: int           # 1-based line of the opening fence
+    line: int  # 1-based line of the opening fence
     info: str = ""
 
 
@@ -133,8 +134,13 @@ def relative(path: Path) -> str:
 
 # Pages about other products or the SDK integration that sit in the Vision Analytics guide folder; their links and
 # references are not the standalone applications' to keep.
-FOREIGN_GUIDES = ("docs/user-guide/infrastructure/", "benchmarking/run-edge-benchmarks.md", "install-oep-sdks.md",
-                  "infrastructure-setup.md", "use-dlstreamer-coding-agent.md")
+FOREIGN_GUIDES = (
+    "docs/user-guide/infrastructure/",
+    "benchmarking/run-edge-benchmarks.md",
+    "install-oep-sdks.md",
+    "infrastructure-setup.md",
+    "use-dlstreamer-coding-agent.md",
+)
 
 
 def is_foreign(path) -> bool:
@@ -142,8 +148,20 @@ def is_foreign(path) -> bool:
 
 
 # Created by the user or by a build/run, so a guide or skill may name them before they exist.
-GENERATED = ("resources/models", "resources/ov_models", "resources/venv", "resources/videos/", "configs/nginx/ssl",
-             "benchmark/results", "benchmarks/results", ".cache", "configs/certs", "configs/devices", "reports/", ".venv")
+GENERATED = (
+    "resources/models",
+    "resources/ov_models",
+    "resources/venv",
+    "resources/videos/",
+    "configs/nginx/ssl",
+    "benchmark/results",
+    "benchmarks/results",
+    ".cache",
+    "configs/certs",
+    "configs/devices",
+    "reports/",
+    ".venv",
+)
 # A placeholder anywhere in the token, or a file name that is the user's own (my-cameras.yaml). The hint is matched against
 # the file name only: matching the whole path skipped every guide under how-to-customize/.
 PLACEHOLDER = re.compile(r"(<|\*|\{|\$|\.\.\.)")

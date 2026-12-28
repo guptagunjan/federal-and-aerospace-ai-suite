@@ -6,6 +6,7 @@
 The CPU pipelines must differ from the GPU and NPU ones only by the device (and its tuning), so a CPU-only fault
 cannot hide in the file.
 """
+
 import re
 
 import pytest
@@ -55,8 +56,7 @@ def test_rtsp_url_accepts_the_stream_the_sdk_publishes_and_refuses_injection(nam
     pattern = re.compile(PIPELINES[name]["parameters"]["properties"]["rtsp_url"]["pattern"])
     for good in ("rtsp://host.docker.internal:8554/uav-1/nadir", "rtsp://10.1.2.3/uav-2/rear", "rtsp://sdk.local:8554/a/b_c-d"):
         assert pattern.fullmatch(good), good
-    for bad in ("http://host/x", "rtsp://host/x y", "rtsp://host/x;rm", "rtsp://host:8554/", "rtsp://$(id)/x", "rtsp://host/x!y",
-                "file:///etc/passwd", ""):
+    for bad in ("http://host/x", "rtsp://host/x y", "rtsp://host/x;rm", "rtsp://host:8554/", "rtsp://$(id)/x", "rtsp://host/x!y", "file:///etc/passwd", ""):
         assert not pattern.fullmatch(bad), bad
 
 

@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """Where the applications are, and small readers for their Makefiles, compose files and .env files."""
+
 import json
 import os
 import re
@@ -25,8 +26,7 @@ SDK_MODE_NAMES = ("switch-deployment-mode.md", "uav-sdk-apps-skill.md")
 
 def is_skipped(path) -> bool:
     path = Path(path)
-    return (any(part in str(path) + "/" for part in SKIP_PARTS) or "uavsdk" in path.name
-            or path.name in SDK_MODE_NAMES)
+    return any(part in str(path) + "/" for part in SKIP_PARTS) or "uavsdk" in path.name or path.name in SDK_MODE_NAMES
 
 
 _VISIBLE = {}
@@ -40,10 +40,8 @@ def _visible(component: Path):
     """
     if component not in _VISIBLE:
         try:
-            out = subprocess.run(["git", "-C", str(component), "ls-files", "-co", "--exclude-standard", "-z", "."],
-                                 capture_output=True, timeout=60)
-            _VISIBLE[component] = ({(component / n).resolve() for n in out.stdout.decode().split("\0") if n}
-                                   if out.returncode == 0 else None)
+            out = subprocess.run(["git", "-C", str(component), "ls-files", "-co", "--exclude-standard", "-z", "."], capture_output=True, timeout=60)
+            _VISIBLE[component] = {(component / n).resolve() for n in out.stdout.decode().split("\0") if n} if out.returncode == 0 else None
         except (OSError, subprocess.SubprocessError):
             _VISIBLE[component] = None
     return _VISIBLE[component]
@@ -51,8 +49,7 @@ def _visible(component: Path):
 
 def files(component: Path, pattern: str):
     visible = _visible(component)
-    return sorted(p for p in component.rglob(pattern)
-                  if p.is_file() and not is_skipped(p) and (visible is None or p.resolve() in visible))
+    return sorted(p for p in component.rglob(pattern) if p.is_file() and not is_skipped(p) and (visible is None or p.resolve() in visible))
 
 
 # ── Makefile ──────────────────────────────────────────────────────────────────
@@ -83,6 +80,7 @@ def makefile_help_targets(path: Path) -> set:
 
 
 # ── .env.example and compose ─────────────────────────────────────────────────
+
 
 def env_keys(path: Path) -> dict:
     """KEY -> value of an .env style file (commented lines are ignored)."""
@@ -147,8 +145,7 @@ def published_ports(compose_path: Path, env: dict | None = None) -> list:
     for service, spec in (data.get("services") or {}).items():
         for entry in spec.get("ports") or []:
             if isinstance(entry, dict):
-                found.append((service, entry.get("host_ip", ""), str(entry.get("published", "")),
-                              str(entry.get("target", "")), entry.get("protocol", "tcp")))
+                found.append((service, entry.get("host_ip", ""), str(entry.get("published", "")), str(entry.get("target", "")), entry.get("protocol", "tcp")))
                 continue
             text = expand(str(entry), env)
             proto = "tcp"

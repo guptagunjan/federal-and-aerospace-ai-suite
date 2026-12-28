@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """DC-01, DC-12: every link in the guides resolves, and no guide is left out of its index."""
-import os
+
 import re
 from pathlib import Path
 
@@ -72,8 +72,11 @@ def test_every_guide_is_listed_in_its_index_page(index, folder):
 @pytest.mark.parametrize("component,root", [("va", repo.VA / "docs/user-guide"), ("gs", repo.VA / "docs/user-guide/uav-ground-station")])
 def test_no_orphan_guide_pages(component, root):
     refs = _referenced_targets()
-    orphans = [docs.relative(p) for p in sorted(root.rglob("*.md"))
-               if p.resolve() not in refs and p.name not in ("index.md",) and not repo.is_skipped(p) and not docs.is_foreign(p)]
+    orphans = [
+        docs.relative(p)
+        for p in sorted(root.rglob("*.md"))
+        if p.resolve() not in refs and p.name not in ("index.md",) and not repo.is_skipped(p) and not docs.is_foreign(p)
+    ]
     assert not orphans, f"no page links to: {orphans}"
 
 

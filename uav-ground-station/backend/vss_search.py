@@ -25,18 +25,17 @@ import re
 import shutil
 import tempfile
 from collections import OrderedDict
-from pathlib import Path
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote, unquote, urlencode
 
 import httpx
+import uav_naming
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
-
-import uav_naming
 
 logger = logging.getLogger("viz-backend.vss-search")
 
@@ -316,9 +315,7 @@ def _tag_scopes(req: "SearchRequest") -> list:
         # footage matches too. Query each (host, camera) pair's own unique
         # host-qualified stream tag (vss_live_sync.py's 4th tag) instead of
         # the shared bare name.
-        pair_scopes = sorted(
-            uav_naming.stream_name(host, camera) for host, cams in known.items() for camera in cams
-        )
+        pair_scopes = sorted(uav_naming.stream_name(host, camera) for host, cams in known.items() for camera in cams)
         return [None, *sorted(known), *pair_scopes]
     # One UAV: camera names can't collide with another UAV's, and its
     # per-host query above already covers everything it recorded.
@@ -383,11 +380,13 @@ async def search_status():
         return status
     # Informational only (architecture view); set by docker-compose-vss.yml.
     status["devices"] = {
-        key: os.environ[env][:8] for key, env in (
+        key: os.environ[env][:8]
+        for key, env in (
             ("query_embedding", "VSS_QUERY_EMBEDDING_DEVICE"),
             ("ingest_embedding", "VSS_INGEST_EMBEDDING_DEVICE"),
             ("detection", "VSS_DETECTION_DEVICE"),
-        ) if os.environ.get(env)
+        )
+        if os.environ.get(env)
     }
     status["playback"] = {
         "preview_available": _previews_available(),
@@ -466,9 +465,9 @@ async def search(req: SearchRequest):
                 logger.debug("VSS stream list lookup failed: %s", exc)
     except httpx.HTTPError as exc:
         logger.warning("VSS search request failed (%s): %s", VSS_MANAGER_URL, exc)
-        raise HTTPException(status_code=502, detail="Cannot reach the VSS search service.")
+        raise HTTPException(status_code=502, detail="Cannot reach the VSS search service.") from exc
     except ValueError:
-        raise HTTPException(status_code=502, detail="VSS returned an invalid response")
+        raise HTTPException(status_code=502, detail="VSS returned an invalid response") from None
 
     results = []
     for hit in hits:
@@ -490,29 +489,31 @@ async def search(req: SearchRequest):
         is_live = bool(best.get("is_live")) or bool(metadata.get("is_live")) or bool(metadata.get("sensor_id")) or stream is not None
         stream_name = (stream or {}).get("stream_name")
         camera, result_host = _attribute_result(metadata, stream)
-        results.append({
-            "video_id": video_id,
-            "source": "live" if is_live else "upload",
-            "filename": ((video or {}).get("dataStore") or {}).get("fileName") or (video or {}).get("name"),
-            "stream_name": stream_name,
-            # Which UAV/camera this clip came from, if it's a live result
-            # from a camera this feature currently manages (multi-UAV
-            # dashboards use this to show/filter "which drone" a result is
-            # from); None for uploaded videos or unrecognized streams.
-            "camera": camera,
-            "host": result_host,
-            "captured_at": _live_captured_at(frame.get("media_path"), frame.get("timestamp")) if frame else None,
-            "score": _as_float(metadata.get("relevance_score")),
-            "peak_score": _peak_score(metadata),
-            "detected_label": _detected_label(best),
-            "detection_confidence": _as_float(best.get("detection_confidence")),
-            "segment_start": _as_float(metadata.get("segment_start")),
-            "segment_end": _as_float(metadata.get("segment_end")),
-            "seek_timestamp": _as_float(metadata.get("seek_timestamp")),
-            "tags": _as_tag_list(metadata.get("tags")),
-            "video_proxy_url": f"/api/search-video?path={quote(object_path, safe='/')}" if object_path else None,
-            "thumbnail_url": f"/api/search-frame?{urlencode(frame)}" if frame else None,
-        })
+        results.append(
+            {
+                "video_id": video_id,
+                "source": "live" if is_live else "upload",
+                "filename": ((video or {}).get("dataStore") or {}).get("fileName") or (video or {}).get("name"),
+                "stream_name": stream_name,
+                # Which UAV/camera this clip came from, if it's a live result
+                # from a camera this feature currently manages (multi-UAV
+                # dashboards use this to show/filter "which drone" a result is
+                # from); None for uploaded videos or unrecognized streams.
+                "camera": camera,
+                "host": result_host,
+                "captured_at": _live_captured_at(frame.get("media_path"), frame.get("timestamp")) if frame else None,
+                "score": _as_float(metadata.get("relevance_score")),
+                "peak_score": _peak_score(metadata),
+                "detected_label": _detected_label(best),
+                "detection_confidence": _as_float(best.get("detection_confidence")),
+                "segment_start": _as_float(metadata.get("segment_start")),
+                "segment_end": _as_float(metadata.get("segment_end")),
+                "seek_timestamp": _as_float(metadata.get("seek_timestamp")),
+                "tags": _as_tag_list(metadata.get("tags")),
+                "video_proxy_url": f"/api/search-video?path={quote(object_path, safe='/')}" if object_path else None,
+                "thumbnail_url": f"/api/search-frame?{urlencode(frame)}" if frame else None,
+            }
+        )
 
     if req.host:
         results = [r for r in results if _belongs_to_host(r, req.host)]
@@ -550,7 +551,7 @@ async def search_video(
         try:
             preview_file = await _ensure_preview(path)
         except _MediaNotFound:
-            raise HTTPException(status_code=404, detail="Video not available")
+            raise HTTPException(status_code=404, detail="Video not available") from None
         except Exception as exc:  # serve the original rather than fail playback
             logger.warning("VSS preview transcode failed for %s: %s", path, exc)
         else:
@@ -571,7 +572,7 @@ async def search_video(
     except httpx.HTTPError as exc:
         await client.aclose()
         logger.warning("VSS video fetch failed for %s: %s", path, exc)
-        raise HTTPException(status_code=502, detail="Cannot reach the VSS object store.")
+        raise HTTPException(status_code=502, detail="Cannot reach the VSS object store.") from exc
 
     if upstream.status_code not in (200, 206):
         status = upstream.status_code
@@ -624,7 +625,7 @@ async def search_frame(
             resp = await client.get("/frames", params=params)
     except httpx.HTTPError as exc:
         logger.warning("VSS frame fetch failed for %s: %s", video_id, exc)
-        raise HTTPException(status_code=502, detail="Cannot reach the VSS search service.")
+        raise HTTPException(status_code=502, detail="Cannot reach the VSS search service.") from exc
     if resp.status_code != 200 or not resp.headers.get("content-type", "").startswith("image/"):
         raise HTTPException(status_code=404 if resp.status_code in (400, 404) else 502, detail="Frame not available")
 
@@ -632,9 +633,9 @@ async def search_frame(
     if width and FFMPEG:
         try:
             content = await _run_ffmpeg(
-                ["-f", "image2pipe", "-i", "pipe:0", "-vf", f"scale='min({width},iw)':-2",
-                 "-q:v", "5", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"],
-                stdin_data=resp.content, timeout=15.0,
+                ["-f", "image2pipe", "-i", "pipe:0", "-vf", f"scale='min({width},iw)':-2", "-q:v", "5", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"],
+                stdin_data=resp.content,
+                timeout=15.0,
             )
             media_type = "image/jpeg"
         except Exception as exc:  # the full-size frame still works as a thumbnail
@@ -657,7 +658,12 @@ def _previews_available() -> bool:
 async def _run_ffmpeg(args: list, stdin_data: Optional[bytes] = None, timeout: float = 60.0) -> bytes:
     """Run ffmpeg with an argument list (never a shell) and return its stdout."""
     proc = await asyncio.create_subprocess_exec(
-        FFMPEG, "-nostdin", "-hide_banner", "-loglevel", "error", *args,
+        FFMPEG,
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        *args,
         stdin=asyncio.subprocess.PIPE if stdin_data is not None else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
@@ -667,7 +673,7 @@ async def _run_ffmpeg(args: list, stdin_data: Optional[bytes] = None, timeout: f
     except asyncio.TimeoutError:
         proc.kill()
         await proc.wait()
-        raise RuntimeError(f"ffmpeg timed out after {timeout:.0f}s")
+        raise RuntimeError(f"ffmpeg timed out after {timeout:.0f}s") from None
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg exited {proc.returncode}: {err.decode(errors='replace').strip()[-300:]}")
     return out
@@ -709,17 +715,41 @@ async def _ensure_preview(path: str) -> Path:
                     part = Path(work) / "preview.mp4"
                     await _download_object(path, src)
                     kbps = VSS_PREVIEW_MAX_KBPS
-                    await _run_ffmpeg([
-                        "-i", str(src),
-                        "-map", "0:v:0", "-map", "0:a:0?",
-                        "-vf", f"scale=-2:'min({VSS_PREVIEW_HEIGHT},ih)'",
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
-                        "-maxrate", f"{kbps}k", "-bufsize", f"{kbps * 2}k",
-                        "-g", "30", "-pix_fmt", "yuv420p",
-                        "-c:a", "aac", "-b:a", "64k",
-                        "-movflags", "+faststart",
-                        "-y", str(part),
-                    ], timeout=PREVIEW_TIMEOUT_SECONDS)
+                    await _run_ffmpeg(
+                        [
+                            "-i",
+                            str(src),
+                            "-map",
+                            "0:v:0",
+                            "-map",
+                            "0:a:0?",
+                            "-vf",
+                            f"scale=-2:'min({VSS_PREVIEW_HEIGHT},ih)'",
+                            "-c:v",
+                            "libx264",
+                            "-preset",
+                            "veryfast",
+                            "-crf",
+                            "28",
+                            "-maxrate",
+                            f"{kbps}k",
+                            "-bufsize",
+                            f"{kbps * 2}k",
+                            "-g",
+                            "30",
+                            "-pix_fmt",
+                            "yuv420p",
+                            "-c:a",
+                            "aac",
+                            "-b:a",
+                            "64k",
+                            "-movflags",
+                            "+faststart",
+                            "-y",
+                            str(part),
+                        ],
+                        timeout=PREVIEW_TIMEOUT_SECONDS,
+                    )
                     os.replace(part, out)
             _prune_preview_cache()
             return out
@@ -813,11 +843,7 @@ def _filter_and_score(results: list) -> tuple:
     for r in results:
         if r.get("peak_score") is not None:
             best[group(r)] = max(best.get(group(r), 0.0), r["peak_score"])
-    kept = [
-        r for r in results
-        if r.get("peak_score") is None
-        or r["peak_score"] >= max(VSS_SEARCH_MIN_PEAK_SCORE, best[group(r)] * VSS_SEARCH_RELATIVE_CUTOFF)
-    ]
+    kept = [r for r in results if r.get("peak_score") is None or r["peak_score"] >= max(VSS_SEARCH_MIN_PEAK_SCORE, best[group(r)] * VSS_SEARCH_RELATIVE_CUTOFF)]
     kept.sort(key=lambda r: (r.get("score") is not None, r.get("score") or 0.0), reverse=True)
     return kept, raw_count
 

@@ -1,10 +1,9 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """ST-06, ST-07: image tags and ports are the same in every file that states them (P4)."""
+
 import re
 from functools import lru_cache
-
-import pytest
 
 from lib import docs, repo
 
@@ -38,6 +37,7 @@ def _where(items):
 
 # ── image tags ────────────────────────────────────────────────────────────────
 
+
 def _dlsps_tag():
     image = repo.env_keys(repo.VA / ".env.example")["DLSTREAMER_PIPELINE_SERVER_IMAGE"]
     return image.rsplit(":", 1)[1]
@@ -46,7 +46,7 @@ def _dlsps_tag():
 def test_dlsps_tag_is_the_same_everywhere():
     """Compose, .env.example, scripts and guides all name the DLSPS tag of .env.example (P4)."""
     tag = _dlsps_tag()
-    seen = [(p, n, v, l) for p, n, v, l in _found(r"dlstreamer-pipeline-server:(\d{4}\.\d+\.\d+(?:-[A-Za-z0-9][\w.-]*)?)(?![\w.*-])")]
+    seen = [(p, n, v, line) for p, n, v, line in _found(r"dlstreamer-pipeline-server:(\d{4}\.\d+\.\d+(?:-[A-Za-z0-9][\w.-]*)?)(?![\w.*-])")]
     wrong = [item for item in seen if item[2].removesuffix("-pymavlink") != tag]
     assert not wrong, f".env.example says {tag}, but:\n{_where(wrong)}"
 
@@ -71,8 +71,10 @@ def test_vss_tag_default_matches_env_example():
 
 def test_vss_tag_in_guides_matches_env_example():
     tag = repo.env_keys(repo.GS / ".env.example")["VSS_TAG"]
-    seen = _found(r"(?:pipeline-manager|video-search|multimodal-dataprep|multimodal-embedding-serving|vector-retriever-vdms):"
-                  r"(\d{4}\.\d+\.\d+(?:-[A-Za-z0-9][\w.-]*)?)(?![\w.*-])")
+    seen = _found(
+        r"(?:pipeline-manager|video-search|multimodal-dataprep|multimodal-embedding-serving|vector-retriever-vdms):"
+        r"(\d{4}\.\d+\.\d+(?:-[A-Za-z0-9][\w.-]*)?)(?![\w.*-])"
+    )
     wrong = [item for item in seen if item[2] != tag]
     assert not wrong, f"VSS_TAG is {tag}, but:\n{_where(wrong)}"
 
@@ -90,16 +92,19 @@ def test_all_images_belong_to_the_same_release_line():
 
 # ── ports ─────────────────────────────────────────────────────────────────────
 
+
 def _published(component, name, service, container_port, proto="tcp"):
     env = repo.env_keys(repo.COMPONENTS[component] / ".env.example")
-    return {hp for svc, _ip, hp, cp, pr in repo.published_ports(repo.COMPONENTS[component] / name, env)
-            if svc == service and cp == str(container_port) and pr == proto}
+    return {
+        hp
+        for svc, _ip, hp, cp, pr in repo.published_ports(repo.COMPONENTS[component] / name, env)
+        if svc == service and cp == str(container_port) and pr == proto
+    }
 
 
 def test_va_nginx_publishes_the_documented_ports():
     env = repo.env_keys(repo.VA / ".env.example")
-    got = {hp for svc, _ip, hp, _cp, pr in repo.published_ports(repo.VA / "docker-compose-pymavlink.yml", env)
-           if svc == "nginx" and pr == "tcp"}
+    got = {hp for svc, _ip, hp, _cp, pr in repo.published_ports(repo.VA / "docker-compose-pymavlink.yml", env) if svc == "nginx" and pr == "tcp"}
     assert got == {"80", "443", "8555", "1883"}
 
 
@@ -117,8 +122,7 @@ def test_ground_station_defaults_point_at_the_ports_nginx_publishes():
     env = repo.env_keys(repo.GS / ".env.example")
     compose = (repo.GS / "docker-compose.yml").read_text(encoding="utf-8")
     backend = (repo.GS / "backend/main.py").read_text(encoding="utf-8")
-    code = {"VIZ_REMOTE_HTTPS_PORT": "REMOTE_HTTPS_PORT", "VIZ_REMOTE_MQTT_PORT": "REMOTE_MQTT_PORT",
-            "VIZ_REMOTE_RTSP_PORT": "REMOTE_RTSP_PORT"}
+    code = {"VIZ_REMOTE_HTTPS_PORT": "REMOTE_HTTPS_PORT", "VIZ_REMOTE_MQTT_PORT": "REMOTE_MQTT_PORT", "VIZ_REMOTE_RTSP_PORT": "REMOTE_RTSP_PORT"}
     for var, port in expected.items():
         assert env[var] == port, f".env.example {var}={env[var]}"
         assert f"${{{var}:-{port}}}" in compose, f"docker-compose.yml default of {var}"
@@ -127,8 +131,7 @@ def test_ground_station_defaults_point_at_the_ports_nginx_publishes():
 
 def test_nginx_upstreams_match_the_pipeline_server_ports():
     compose = repo.load_yaml(repo.VA / "docker-compose-pymavlink.yml")
-    env = {e.split("=", 1)[0]: e.split("=", 1)[1] for e in compose["services"]["dlstreamer-pipeline-server"]["environment"]
-           if "=" in e}
+    env = {e.split("=", 1)[0]: e.split("=", 1)[1] for e in compose["services"]["dlstreamer-pipeline-server"]["environment"] if "=" in e}
     text = (repo.VA / "configs/nginx/nginx-pymavlink.conf").read_text(encoding="utf-8")
     assert f"server dlstreamer-pipeline-server:{env['REST_SERVER_PORT']};" in text, "REST upstream"
     assert f"proxy_pass dlstreamer-pipeline-server:{env['RTSP_PORT']};" in text, "RTSP passthrough"

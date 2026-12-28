@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """GS-10: the flight summary built from the caption history, and its PDF."""
+
 import re
 from collections import deque
 from types import SimpleNamespace
@@ -31,6 +32,7 @@ def history():
         for camera, items in per_camera.items():
             entries = sorted((entry(NOW - ago, text) for ago, text in items), key=lambda e: e.ts)
             caption_log._subscribers[(host, camera)] = SimpleNamespace(buffer=deque(entries))
+
     yield seed
     caption_log._subscribers.clear()
 
@@ -47,8 +49,17 @@ def test_without_captions_the_report_says_what_to_check(history):
 
 
 def test_identical_consecutive_captions_become_one_scene(history):
-    history({"a": [(600, "A red car on the road."), (540, "a  red CAR on the road."), (480, "A red car on the road."),
-                   (300, "Two people walking."), (240, "A red car on the road.")]})
+    history(
+        {
+            "a": [
+                (600, "A red car on the road."),
+                (540, "a  red CAR on the road."),
+                (480, "A red car on the road."),
+                (300, "Two people walking."),
+                (240, "A red car on the road."),
+            ]
+        }
+    )
     report = build(["a"])
     assert report["total_captions"] == 5 and report["camera_breakdown"]["a"] == {"captions": 5, "scenes": 3}
     first = report["highlights"][0]
@@ -88,8 +99,7 @@ def test_highlights_are_grouped_by_camera_in_the_given_order(history):
 
 
 def test_the_highlight_budget_is_shared_between_cameras_and_keeps_first_and_last_scene(history):
-    history({"a": [(900 - 10 * i, f"scene number {i} alpha") for i in range(40)],
-             "b": [(890 - 10 * i, f"scene number {i} beta") for i in range(40)]})
+    history({"a": [(900 - 10 * i, f"scene number {i} alpha") for i in range(40)], "b": [(890 - 10 * i, f"scene number {i} beta") for i in range(40)]})
     report = build(["a", "b"], highlights=10)
     per_camera = {g["camera"]: g["highlights"] for g in report["highlights_by_camera"]}
     assert len(report["highlights"]) <= 10 and len(per_camera["a"]) == len(per_camera["b"]) == 5
@@ -125,18 +135,27 @@ def test_report_times_are_utc_iso_strings(history):
 
 # ── HTTP ──────────────────────────────────────────────────────────────────────
 
+
 def test_post_summary(client, history):
     history({"a": [(100, "a boat on the water")]})
     response = client.post("/api/summary", json={"host": HOST, "cameras": ["a"], "window_minutes": 60})
     assert response.status_code == 200 and response.json()["window_minutes"] == 60 and response.json()["cameras"] == ["a"]
 
 
-@pytest.mark.parametrize("body", [
-    {"host": HOST, "cameras": [], "window_minutes": 15}, {"host": HOST, "cameras": ["a"], "window_minutes": 0},
-    {"host": HOST, "cameras": ["a"], "window_minutes": 24 * 60 + 1}, {"host": HOST, "cameras": ["a"], "max_highlights": 0},
-    {"host": HOST, "cameras": ["a"], "max_highlights": 101}, {"host": "", "cameras": ["a"]}, {"cameras": ["a"]},
-    {"host": HOST, "cameras": ["a"] * 17}, {"host": HOST, "cameras": ["a"], "search_context": {"query": "x" * 501}},
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"host": HOST, "cameras": [], "window_minutes": 15},
+        {"host": HOST, "cameras": ["a"], "window_minutes": 0},
+        {"host": HOST, "cameras": ["a"], "window_minutes": 24 * 60 + 1},
+        {"host": HOST, "cameras": ["a"], "max_highlights": 0},
+        {"host": HOST, "cameras": ["a"], "max_highlights": 101},
+        {"host": "", "cameras": ["a"]},
+        {"cameras": ["a"]},
+        {"host": HOST, "cameras": ["a"] * 17},
+        {"host": HOST, "cameras": ["a"], "search_context": {"query": "x" * 501}},
+    ],
+)
 def test_post_summary_validates_the_request(client, body):
     assert client.post("/api/summary", json=body).status_code == 422
 
@@ -180,6 +199,7 @@ def test_the_host_in_the_pdf_file_name_is_validated_like_everywhere_else(client)
 
 
 # ── the PDF writer ────────────────────────────────────────────────────────────
+
 
 def test_the_writer_paginates_wraps_and_escapes():
     doc = pdf_writer.PdfReport(title="T", subtitle="S")

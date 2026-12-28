@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 """VA-08, VA-09, VA-11: the helper scripts the guides ask users to run."""
+
 import json
 import os
 import shutil
@@ -21,6 +22,7 @@ def sh(*cmd, env=None, cwd=None, timeout=120):
 
 
 # ── convert_video.sh (use-your-own-video.md) ──────────────────────────────────
+
 
 def test_convert_help_lists_every_option_the_guide_uses():
     result = sh(CONVERT, "--help")
@@ -46,8 +48,27 @@ needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("
 @pytest.fixture
 def source(tmp_path):
     src = tmp_path / "clip.mp4"
-    cmd = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=frequency=440",
-           "-t", "4", "-c:v", "libx264", "-c:a", "aac", "-shortest", str(src)]
+    cmd = [
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=size=320x240:rate=25",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440",
+        "-t",
+        "4",
+        "-c:v",
+        "libx264",
+        "-c:a",
+        "aac",
+        "-shortest",
+        str(src),
+    ]
     assert sh(*cmd).returncode == 0
     return src
 
@@ -66,9 +87,13 @@ def test_convert_makes_the_documented_avi(source, tmp_path):
     assert stream["codec_name"] == "h264" and stream["pix_fmt"] == "yuv420p"
     assert (stream["width"], stream["height"]) == (640, 360) and stream["r_frame_rate"] == "30/1"
     assert not probe(out, "stream=codec_type", stream="a")["streams"], "the output must have no audio"
-    frames = int(probe(out, "stream=nb_read_frames", stream="v:0") if False else
-                 json.loads(sh("ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
-                               "stream=nb_read_frames", "-of", "json", str(out)).stdout)["streams"][0]["nb_read_frames"])
+    frames = int(
+        probe(out, "stream=nb_read_frames", stream="v:0")
+        if False
+        else json.loads(
+            sh("ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "json", str(out)).stdout
+        )["streams"][0]["nb_read_frames"]
+    )
     assert frames == 60, "-n 60 must give exactly 60 frames so all loops have the same length"
 
 
@@ -108,6 +133,7 @@ def test_the_shipped_sample_videos_have_the_format_the_pipelines_read():
 
 
 # ── update_device_gids.sh (make init / pymav-up) ──────────────────────────────
+
 
 def write_env(tmp_path, **values):
     env = tmp_path / ".env"
@@ -156,6 +182,7 @@ def test_running_it_twice_changes_nothing(tmp_path):
 
 # ── mavlink_listener.py ──────────────────────
 
+
 def test_listener_options_and_default_port_match_the_router():
     text = (SCRIPTS / "mavlink_listener.py").read_text(encoding="utf-8")
     for option in ('"--port"', '"--filter"', '"--output"'):
@@ -164,6 +191,7 @@ def test_listener_options_and_default_port_match_the_router():
 
 
 # ── calc_stream_density.sh (run-uav-benchmarks.md) ────────────────────────────
+
 
 def test_benchmark_help_and_unknown_option():
     help_ = sh(BENCH, "--help")
@@ -186,5 +214,6 @@ def test_benchmark_never_sends_a_metadata_path_outside_resources():
     """P1: the benchmark starts pipelines through REST, so rc3's path validation applies to it as well."""
     text = open(BENCH, encoding="utf-8").read()
     import re
+
     for match in re.finditer(r'"metadata"\s*:\s*\{[^}]*"path"\s*:\s*"([^"]+)"', text):
         assert match.group(1).startswith("/home/pipeline-server/resources/"), match.group(1)
