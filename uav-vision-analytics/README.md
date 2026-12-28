@@ -84,6 +84,16 @@ make vlm-model
 
 `make model` creates a Python virtual environment, downloads YOLO11s, and exports it to OpenVINO FP16 format under `resources/models/yolo11s/`.
 
+> [!NOTE]
+> If **`make model` fails with `module 'torch.jit' has no attribute 'trace'`?** Run these commands in
+> `uav-vision-analytics/` to pin `torch` below 2.16, remove the virtual environment that `make model` created, and export again:
+>
+> ```bash
+> echo 'torch<2.16' >> resources/requirements.txt
+> rm -rf resources/venv
+> make model
+> ```
+
 `make vlm-model` downloads/converts `OpenGVLab/InternVL2-1B` (override with `VLM_MODEL_ID=...`) to OpenVINO IR for `CPU` and `GPU` (override with `VLM_DEVICE=gpu`, etc.; the VLM does not run on the NPU) under `resources/ov_models/<device>/`. The shipped `configs/cameras-pymavlink.yaml` turns captions on for two cameras, so it is needed for the default setup; skip it only if you switch captioning off for every camera.
 
 ### Step 2: Start a deployment mode
