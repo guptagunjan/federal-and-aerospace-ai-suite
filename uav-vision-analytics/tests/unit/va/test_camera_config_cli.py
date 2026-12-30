@@ -87,7 +87,7 @@ def test_plan_is_json_with_the_start_requests(env):
     assert len(plans) == 3
     for item in plans:
         assert {"camera_id", "pipeline", "rtsp_path", "mqtt_topic", "request"} <= set(item)
-        assert set(item["request"]) == {"parameters"}
+        assert set(item["request"]) == {"destination", "parameters"}
 
 
 def test_schema_is_json(env):

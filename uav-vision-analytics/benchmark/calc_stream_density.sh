@@ -622,25 +622,26 @@ stop_all_pipelines() {
 build_payload() {
     local x=$1 video=$2
     jq -n -c \
-        --arg video "/home/pipeline-server/resources/videos/${video}" \
+        --arg video "$video" \
         --arg label "bench-${LABEL_TAG}-${x}" \
         --arg det_model "${MODELS_DIR}/${DET_MODEL}" \
         --arg inst "$DET_INSTANCE_ID" \
-        --arg location "rtsp://${RTSP_HOST:-mediamtx}:${RTSP_PORT:-8555}/uav-bench-${RUN_TAG}-${x}" \
-        --arg displ "thickness=${BBOX_THICKNESS}" \
+        --arg path "uav-bench-${RUN_TAG}-${x}" \
+        --arg thickness "$BBOX_THICKNESS" \
         --argjson cap "$CAPTION_ENABLED" \
         --arg vlm "$VLM_PATH" \
         --arg vlm_inst "$VLM_INSTANCE_ID" \
         --arg prompt "$CAP_PROMPT" \
-        --arg gen "max_new_tokens=${CAP_TOKENS},num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1" \
+        --argjson tokens "$CAP_TOKENS" \
         --arg topic "uav/caption/bench_${x}" \
         --arg mqtt "${MQTT_HOST:-broker}:${MQTT_PORT:-1883}" '
         {
-          parameters: ({ video: $video, detection_model: $det_model, detection_instance_id: $inst,
-                         overlay_label: [$label], rtsp_location: $location, overlay_displ_cfg: $displ,
-                         detection_log_path: "/dev/null" }
+          destination: { frame: { type: "rtsp", path: $path, encoding: "h264",
+                                  "overlay-properties": { thickness: $thickness } } },
+          parameters: ({ video: $video, detection_model: $det_model,
+                         detection_instance_id: $inst, overlay_label: [$label] }
                        + (if $cap then { captioner_model_path: $vlm, captioner_instance_id: $vlm_inst, captioner_prompt: $prompt,
-                                         captioner_generation_config: $gen, mqtt_topic: $topic, mqtt_address: $mqtt }
+                                         captioner_max_new_tokens: $tokens, mqtt_topic: $topic, mqtt_address: $mqtt }
                           else {} end))
         }'
 }

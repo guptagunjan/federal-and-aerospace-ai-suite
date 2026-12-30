@@ -106,7 +106,7 @@ def test_the_manage_pipelines_skill_rules_hold_for_every_pipeline():
     for config in ("config-pymavlink", "config-pymavlink-realsense"):
         for p in va.pipeline_config(config):
             for prop, spec in p["parameters"]["properties"].items():
-                assert "type" in spec and spec.get("element"), f"{p['name']}.{prop}"
+                assert "type" in spec and (spec.get("element") or f"{{{{ parameters.{prop} }}}}" in p["pipeline"]), f"{p['name']}.{prop}"
             device = re.search(r"uav_(?:object_detection|camera)_(cpu|gpu|npu)", p["name"]).group(1).upper()
             assert re.search(rf"gvadetect[^!]*device={device}", p["pipeline"]), p["name"]
 
@@ -161,7 +161,7 @@ def test_the_realsense_expectations():
     pipelines = {p["name"]: p for p in va.pipeline_config("config-pymavlink-realsense")}
     gpu = pipelines["uav_camera_gpu"]
     gst = gpu["pipeline"]
-    assert gst.startswith("v4l2src name=source ! capsfilter name=camera_caps !")
+    assert gst.startswith("v4l2src name=source ! video/x-raw,width={{ parameters.camera_width }}")
     assert re.search(r"gvadetect device=GPU", gst) and 'ie-config="GPU_THROUGHPUT_STREAMS=1"' in gst
     assert "telemetry-overlay-pymavlink.py" in gst
     # the eval names model-instance-id=instgpu0: the pipeline takes it as a parameter of the detection element

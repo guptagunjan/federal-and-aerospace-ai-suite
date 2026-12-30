@@ -51,8 +51,9 @@ def test_the_instance_echoes_the_request_it_was_started_with(running):
     dlsps, instance, stream = running
     info = dlsps.instance(instance)
     assert (info["name"], info["version"]) == ("user_defined_pipelines", CPU)
-    assert info["request"]["parameters"]["rtsp_location"] == f"rtsp://mediamtx:8555/{stream}"
-    assert info["request"]["parameters"]["video"] == f"{stack.RESOURCES}/videos/uav_sample_front.avi"
+    assert info["request"]["destination"]["frame"]["path"] == stream
+    assert info["request"]["parameters"]["video"] == "uav_sample_front.avi"
+    assert f"/videos/uav_sample_front.avi" in info["launch_command"] and f"rtsp://mediamtx:8555/{stream}" in info["launch_command"]
     assert "gvadetect device=CPU" in info["launch_command"]
 
 
@@ -123,7 +124,7 @@ def test_the_status_list_has_the_instance_with_its_state(running):
     assert entry["state"] == "RUNNING" and {"avg_fps", "elapsed_time", "start_time"} <= set(entry)
 
 
-# ── the RTSP output (the pipeline's own encoder: bitrate=10000, key-int-max=15) ─────────────────
+# ── the RTSP output (destination.frame: encode-bitrate 10 Mbit/s, encode-gop-size 15) ──────────────
 
 def _keyframe_gaps_and_rate(path_name, seconds=6):
     """(frames between keyframes, bit/s) of the pushed stream, measured inside the pipeline server container (ffmpeg is there)."""
@@ -137,7 +138,7 @@ def _keyframe_gaps_and_rate(path_name, seconds=6):
 
 
 def test_the_stream_has_a_keyframe_every_15_frames_and_the_bitrate_that_keeps_1080p_sharp(cleanup_pipelines):
-    """The pipeline's own encoder (not the image's RTSP chain, which gives about 128 kbit/s); 1.0 streamed about 10 Mbit/s."""
+    """encode-gop-size and encode-bitrate of the frame destination are honoured (1.0 streamed about 10 Mbit/s)."""
     name = path()
     reply = cleanup_pipelines.start(CPU, stack.pipeline_body(path=name))
     assert reply.status_code == 200, reply.text
@@ -149,7 +150,7 @@ def test_the_stream_has_a_keyframe_every_15_frames_and_the_bitrate_that_keeps_10
 
 
 def test_the_pushed_stream_decodes_without_errors(cleanup_pipelines):
-    """Pushed over UDP, lost packets corrupted macroblocks under load; rtspclientsink uses TCP (protocols=tcp)."""
+    """The image's rtspclientsink pushes to mediamtx on the container network; no packet loss may corrupt the picture."""
     name = path()
     reply = cleanup_pipelines.start(CPU, stack.pipeline_body(path=name))
     assert reply.status_code == 200, reply.text
@@ -169,13 +170,16 @@ def _telemetry_block_colourfulness(name):
 
 
 def test_overlay_false_removes_the_telemetry_text_and_keeps_the_detection_log(cleanup_pipelines):
-    """The manager sends overlay_displ_cfg 'show-roi=none' for `overlay: false`: gvawatermark then draws nothing."""
+    """The manager sends destination.frame.overlay=false for `overlay: false`: no gvawatermark, no boxes and no telemetry text."""
     log = f"{stack.RESOURCES}/uav-test-overlay.jsonl"
     seen = {}
     try:
-        for label, cfg in (("on", "thickness=6"), ("off", "thickness=6,show-roi=none")):
+        for label in ("on", "off"):
             name = path()
-            body = stack.pipeline_body(path=name, extra={"overlay_displ_cfg": cfg, "detection_log_path": log} if label == "off" else {})
+            body = stack.pipeline_body(path=name)
+            if label == "off":
+                body["destination"]["frame"]["overlay"] = False
+                body["destination"]["metadata"] = {"type": "file", "path": log, "format": "json-lines"}
             reply = cleanup_pipelines.start(CPU, body)
             assert reply.status_code == 200, reply.text
             instance = stack.instance_id(reply)
@@ -192,10 +196,13 @@ def test_overlay_false_removes_the_telemetry_text_and_keeps_the_detection_log(cl
 
 # ── the request contract ──────────────────────────────────────────────────────
 
-def test_the_detection_log_path_parameter_writes_the_log(cleanup_pipelines):
+def test_a_metadata_file_destination_replaces_the_baked_dev_null_and_writes_the_log(cleanup_pipelines):
+    """The pipeline has file-path=/dev/null; the request value wins (DLSPS 1.0 behaviour, fixed in the 2.0 image)."""
     log = f"{stack.RESOURCES}/uav-test-log.jsonl"
     try:
-        reply = cleanup_pipelines.start(CPU, stack.pipeline_body(path=path(), extra={"detection_log_path": log}))
+        body = stack.pipeline_body(path=path())
+        body["destination"]["metadata"] = {"type": "file", "path": log, "format": "json-lines"}
+        reply = cleanup_pipelines.start(CPU, body)
         assert reply.status_code == 200, reply.text
         instance = stack.instance_id(reply)
         assert cleanup_pipelines.wait_running(instance, 120)
@@ -207,14 +214,12 @@ def test_the_detection_log_path_parameter_writes_the_log(cleanup_pipelines):
         stack.docker_exec(stack.DLSPS_CONTAINER, "rm", "-f", log)
 
 
-def test_a_stream_that_cannot_be_pushed_never_reaches_running(cleanup_pipelines):
-    """DLSPS 2.0 answers 200 and fails later (1.0 answered 400); what matters is that no stream is served."""
-    reply = cleanup_pipelines.start(CPU, stack.pipeline_body(path=path(), extra={"rtsp_location": "rtsp://127.0.0.1:1/uav-test-refused"}))
-    if reply.status_code != 200:
-        assert reply.status_code in (400, 422)
-        return
-    end = cleanup_pipelines.wait_state(stack.instance_id(reply), {"ERROR", "ABORTED", "COMPLETED"}, 60)
-    assert end and end["state"] == "ERROR", end
+def test_a_stream_path_that_could_add_pipeline_elements_is_refused(cleanup_pipelines):
+    """The 2.0 image validates the path of a frame destination (letters, digits, _ - /) and answers 400."""
+    for bad in ("a b", "a!b", "a\"b", "-start"):
+        body = stack.pipeline_body(path=bad)
+        reply = cleanup_pipelines.start(CPU, body)
+        assert reply.status_code in (400, 422), (bad, reply.status_code, reply.text)
 
 
 def test_a_body_that_is_not_json_is_a_400(dlsps):

@@ -27,9 +27,9 @@ def _paths_running(dlsps):
     for inst in dlsps.status():
         if inst.get("state") not in ("RUNNING", "QUEUED"):
             continue
-        params = (dlsps.instance(inst["id"]).get("request") or {}).get("parameters") or {}
-        if params.get("rtsp_location"):
-            found[params["rtsp_location"].rsplit("/", 1)[-1]] = inst
+        frame = ((dlsps.instance(inst["id"]).get("request") or {}).get("destination") or {}).get("frame") or {}
+        if frame.get("path"):
+            found[frame["path"]] = inst
     return found
 
 

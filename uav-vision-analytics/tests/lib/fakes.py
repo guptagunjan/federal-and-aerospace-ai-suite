@@ -76,15 +76,14 @@ def instance(pipeline: str, path: str, *, state="RUNNING", start_time=1.0, param
              frame_as_list=False, instance_id=None, name="user_defined_pipelines", v2=False, metadata=None) -> dict:
     """One DLSPS instance as GET /pipelines/status plus GET /pipelines/<id> describe it.
 
-    v2=True is the DLSPS 2.0 shape: the pipeline is named at the top of the instance, not in the request, there is no
-    destination (the pipeline pushes the stream itself: the path ends the rtsp_location parameter) and the caption topic
-    is the mqtt_topic parameter."""
+    v2=True is the DLSPS 2.0 shape: the pipeline is named at the top of the instance, not in the request, and the
+    frame destination comes back with the server's own key names and defaults."""
     if v2:
-        request = {"parameters": {"rtsp_location": f"rtsp://mediamtx:8555/{path}", **(parameters or {})}}
+        frame = {"type": "rtsp", "path": path, "bitrate": 2048, "overlay": True, "encode_bitrate": 4000000, **(frame_extra or {})}
     else:
         frame = {"type": "rtsp", "path": path, "encoding": "h264", **(frame_extra or {})}
-        destination = {"frame": [frame] if frame_as_list else frame, **({"metadata": metadata} if metadata else {})}
-        request = {"destination": destination, "parameters": parameters or {}}
+    destination = {"frame": [frame] if frame_as_list else frame, **({"metadata": metadata} if metadata else {})}
+    request = {"destination": destination, "parameters": parameters or {}}
     result = {
         "id": instance_id or f"{abs(hash((pipeline, path))) % 10**12:012d}",
         "state": state,

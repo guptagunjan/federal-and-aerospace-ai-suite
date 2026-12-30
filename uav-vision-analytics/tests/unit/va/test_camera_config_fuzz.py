@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """VA-13: whatever a user writes in the cameras file, the request sent to DLSPS 2.0 is safe and matches the schema.
 
-DLSPS 2.0 inserts parameter values into the pipeline text as written and does not check them, so camera_config.py is
-the only validation: a value that gets through must contain nothing that could add an element, split a property or
-reach a file outside resources/.
+DLSPS 2.0 does not check parameter values against the schema (it refuses only inline values and stream paths that could add
+elements), so camera_config.py is the validation: a value that gets through must contain nothing that could add an element,
+split a property or reach a file outside resources/.
 """
 import json
 import random
@@ -16,6 +16,7 @@ from lib import va
 
 cc = va.camera_config()
 PIPELINES = {p["name"]: p["parameters"]["properties"] for key in va.CONFIG_FILES.values() for p in va.pipeline_config(key)}
+TEXT = {p["name"]: p["pipeline"] for key in va.CONFIG_FILES.values() for p in va.pipeline_config(key)}
 
 HOSTILE = ["", " ", "a b", "x ! fakesink", "a;b", "$(id)", "`id`", "a\nb", "a\rb", "../../etc/passwd", "/etc/passwd", "a/../b", "a\\b",
            "'; rm -rf / #", '"quoted"', "名前", "a\u0000b", "{parameters[x]}", "%s", "${HOME}", "a" * 300, "uav/caption/a b", "rtsp://h/x;y",
@@ -66,17 +67,15 @@ def test_whatever_is_written_the_request_is_safe_and_valid(seed):
         parameters = plan.request["parameters"]
         for name, value in parameters.items():
             for text in flatten(value):
-                body = text
-                if name == "camera_caps":
-                    body = body.replace("/", "")
-                assert not UNSAFE.search(body.replace("/home/pipeline-server/resources", "")) or name in ("detection_model", "video", "captioner_model_path") and ".." not in body, \
+                assert not UNSAFE.search(text.replace("/home/pipeline-server/resources", "")) or name in ("detection_model", "captioner_model_path") and ".." not in text, \
                     f"{name}={text!r} from {json.dumps(camera)}"
             spec = PIPELINES[plan.pipeline].get(name)
-            assert spec is not None and spec.get("element"), f"{name} is not a parameter of {plan.pipeline}"
+            assert spec is not None and (spec.get("element") or f"{{{{ parameters.{name} }}}}" in TEXT[plan.pipeline]), \
+                f"{name} is not a parameter of {plan.pipeline}"
             pattern = spec["items"].get("pattern") if spec.get("type") == "array" else spec.get("pattern")
             for item in (value if isinstance(value, list) else [value]):
                 assert not pattern or re.search(pattern, str(item)), f"{name}={item!r} vs {pattern}"
-        assert re.fullmatch(r"rtsp://mediamtx:8555/[A-Za-z0-9_-]{1,48}", parameters["rtsp_location"])
+        assert re.fullmatch(r"[A-Za-z0-9_-]{1,48}", plan.request["destination"]["frame"]["path"])
         topic = parameters.get("mqtt_topic")
         assert topic is None or re.fullmatch(r"uav/caption/[A-Za-z0-9_-]{1,48}", topic)
     assert accepted >= 3, "the generator never produced a valid camera: the test would prove nothing"

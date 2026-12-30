@@ -71,7 +71,7 @@ payload.
 | Starting a pipeline | pipeline `name` exists in the mounted `config.json` (list first if unsure) | a typo'd name 404s |
 | Stopping/checking a pipeline | use the `instance_id` (a UUID) from the POST reply `{"instance_id": "…"}`, never the pipeline `name` | `DELETE /pipelines/{instance_id}`, not `/pipelines/{name}/{id}` |
 | Editing an element property | keep the element's device in step with the pipeline's name (`uav_object_detection_gpu` keeps `device=GPU` throughout) | a mismatched device silently fails or runs on the wrong hardware |
-| Adding a parameter | give it a `type`, a `pattern`/`minimum`/`maximum` documenting the valid input, and the target `element` (`name`, `property`); take the property out of the string | DLSPS 2.0 appends the value to the element, applies no `default` and does not check the pattern |
+| Adding a parameter | give it a `type`, a `default`, a `pattern`/`minimum`/`maximum` documenting the valid input, and either `{{ parameters.<name> }}` in the string (numbers and words without spaces or quotes) or the target `element` (`name`, `property`) | the server fills in the `default` and refuses an unsafe inline value, but does not check the pattern |
 | Captioning-branch edits | device stays `cpu`/`gpu` only, frame-rate throttle (the caption branch's `videorate framerate=1/5`) stays unless the user explicitly wants a different cadence | `gvagenai` has no NPU plugin; removing the throttle overloads the VLM |
 
 ## Execution Guardrails

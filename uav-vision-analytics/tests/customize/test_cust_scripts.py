@@ -55,12 +55,12 @@ def test_the_benchmark_commands_of_the_guide_use_options_the_script_has():
 
 
 def test_the_benchmark_builds_the_dlsps_2_request():
-    """The stream-density benchmark starts pipelines itself: the shape must be the one DLSPS 2.0 and camera_config.py use."""
+    """The stream-density benchmark starts pipelines itself: the shape must be the one camera_config.py builds."""
     text = BENCH.read_text(encoding="utf-8")
     body = text[text.index("build_payload() {"):text.index("launch_streams() {")]
-    assert "/home/pipeline-server/resources/videos/${video}" in body, "DLSPS 2.0 replaces the whole location: a full path is needed"
-    assert "overlay_label: [$label]" in body
-    assert "captioner_generation_config" in body and "captioner_max_new_tokens:" not in body and "mqtt_topic: $topic" in body and "rtsp_location: $location" in body and "destination" not in body.replace("# ", "")
+    assert "video: $video" in body and "overlay_label: [$label]" in body
+    assert "captioner_max_new_tokens: $tokens" in body and "mqtt_topic: $topic" in body and "mqtt_address: $mqtt" in body
+    assert 'destination: { frame: { type: "rtsp", path: $path' in body and "rtsp_location" not in body
     launcher = text[text.index("launch_streams() {"):text.index("wait_for_running() {")]
     assert ".instance_id" in launcher, "the start reply is {\"instance_id\": ...}"
 
@@ -73,5 +73,5 @@ def test_the_benchmark_payload_parameters_are_the_ones_the_pipelines_declare():
     start = text.index("parameters: ({")
     body = text[start:text.index("else {} end))", start)]
     used = set(re.findall(r"\b([a-z_]+): ", body)) & {"video", "detection_model", "detection_instance_id", "overlay_label", "captioner_model_path",
-                                                      "captioner_instance_id", "captioner_prompt", "captioner_generation_config", "mqtt_topic", "rtsp_location", "overlay_displ_cfg"}
+                                                      "captioner_instance_id", "captioner_prompt", "captioner_max_new_tokens", "mqtt_topic", "mqtt_address"}
     assert used and used <= declared, sorted(used - declared)

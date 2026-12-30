@@ -67,7 +67,7 @@ def test_disabled_cameras_are_left_out_and_order_is_kept():
 
 def test_video_parameter_and_absolute_model_path():
     params = request_of({"id": "a", "video": "uav_sample_back.avi", "detection": {"model": "other/o.xml"}})["parameters"]
-    assert params["video"] == f"{RES}/videos/uav_sample_back.avi"     # DLSPS 2.0 replaces the whole location property
+    assert params["video"] == "uav_sample_back.avi"     # the pipeline puts it into its own path
     assert params["detection_model"] == f"{RES}/models/other/o.xml"
     assert "device" not in params
 
@@ -75,10 +75,10 @@ def test_video_parameter_and_absolute_model_path():
 def test_live_camera_parameters_and_defaults():
     params = request_of({"id": "a", "device": "/dev/video4"})["parameters"]
     assert params["device"] == "/dev/video4"
-    assert params["camera_caps"] == "video/x-raw,width=1280,height=720,framerate=30/1"
+    assert (params["camera_width"], params["camera_height"], params["camera_fps"]) == (1280, 720, 30)
     assert "video" not in params
     params = request_of({"id": "a", "device": "/dev/video4", "width": 640, "height": 480, "fps": 15})["parameters"]
-    assert params["camera_caps"] == "video/x-raw,width=640,height=480,framerate=15/1"
+    assert (params["camera_width"], params["camera_height"], params["camera_fps"]) == (640, 480, 15)
 
 
 def test_overlay_label_names_the_camera_and_devices():
@@ -125,10 +125,9 @@ def test_captioning_parameters():
     p = result.request["parameters"]
     assert p["captioner_model_path"] == f"{RES}/ov_models/gpu/gemma-4-E4B-it-int8-ov"
     assert p["captioner_prompt"] == "Count the cars."       # DLSPS 2.0 quotes a value with spaces itself
-    assert p["captioner_generation_config"].startswith("max_new_tokens=70,")
+    assert p["captioner_max_new_tokens"] == 70
     assert p["mqtt_topic"] == result.mqtt_topic == "uav/caption/front_camera"
-    assert p["mqtt_address"] == "broker:1883"
-    assert "destination" not in result.request
+    assert p["mqtt_address"] == "broker:1883"      # the image has no gvapython MQTT helper: gvametapublish needs the address
 
 
 def test_caption_topic_can_be_chosen():
@@ -142,49 +141,48 @@ def test_without_captions_no_captioner_parameter_is_sent():
     assert not [k for k in result.request["parameters"] if k.startswith("captioner_") or k == "mqtt_topic"]
 
 
-# ── the RTSP output (parameters of the pipeline's own encoder and rtspclientsink) ──────────────────────────
+# ── the RTSP output (destination.frame: the server attaches the watermark, encoder and rtspclientsink) ──────────
 
-def test_stream_is_pushed_to_mediamtx_and_the_thickness_is_the_watermark_setting():
-    params = request_of({"id": "front_camera"}, thickness="4")["parameters"]
-    assert params["rtsp_location"] == "rtsp://mediamtx:8555/uav-front-camera"
-    assert params["overlay_displ_cfg"] == "thickness=4" and not {"gop_size", "encoder_bitrate"} & set(params)
+def frame_of(camera, **kw):
+    return request_of(camera, **kw)["destination"]["frame"]
 
 
-def test_the_rtsp_server_and_the_broker_come_from_the_environment_of_the_container(monkeypatch):
+def test_stream_is_a_frame_destination_with_the_thickness_a_keyframe_every_15_frames_and_10_mbit():
+    frame = frame_of({"id": "front_camera"}, thickness="4")
+    assert frame == {"type": "rtsp", "path": "uav-front-camera", "encode-gop-size": 15, "encode-bitrate": 10_000_000,
+                     "overlay-properties": {"thickness": "4"}}
+
+
+def test_the_broker_comes_from_the_environment_of_the_container(monkeypatch):
     import sys
     from lib import repo
     saved = sys.modules["camera_config"]
-    for key, value in {"RTSP_HOST": "rtsp-server", "RTSP_PORT": "8554", "MQTT_HOST": "host.docker.internal", "MQTT_PORT": "1884"}.items():
+    for key, value in {"MQTT_HOST": "host.docker.internal", "MQTT_PORT": "1884"}.items():
         monkeypatch.setenv(key, value)
     try:
         fresh = va._load("camera_config", repo.VA / "scripts" / "camera_config.py")
         params = fresh.build_plan(fresh.parse_config({"cameras": [{"id": "a", "captioning": {"enabled": True, "device": "gpu"}}]}), check_files=False)[0].request["parameters"]
-        assert (params["rtsp_location"], params["mqtt_address"]) == ("rtsp://rtsp-server:8554/uav-a", "host.docker.internal:1884")
+        assert params["mqtt_address"] == "host.docker.internal:1884"
     finally:
         sys.modules["camera_config"] = saved
 
 
 def test_stream_path_can_be_chosen():
     assert plan({"id": "a", "rtsp_path": "my-stream"})[0].rtsp_path == "my-stream"
-    assert request_of({"id": "a", "rtsp_path": "my-stream"})["parameters"]["rtsp_location"].endswith(":8555/my-stream")
+    assert frame_of({"id": "a", "rtsp_path": "my-stream"})["path"] == "my-stream"
 
 
-def test_overlay_false_hides_every_region_in_the_watermark_and_nothing_else_changes():
+def test_overlay_false_turns_the_watermark_off_and_nothing_else_changes():
     on, off = request_of({"id": "a"}), request_of({"id": "a", "overlay": False})
-    assert on["parameters"]["overlay_displ_cfg"] == "thickness=6" and off["parameters"]["overlay_displ_cfg"] == "thickness=6,show-roi=none"
-    assert {k: v for k, v in off["parameters"].items() if k != "overlay_displ_cfg"} == {k: v for k, v in on["parameters"].items() if k != "overlay_displ_cfg"}
+    assert "overlay" not in on["destination"]["frame"] and off["destination"]["frame"]["overlay"] is False
+    assert on["parameters"] == off["parameters"]
+    assert {k: v for k, v in off["destination"]["frame"].items() if k != "overlay"} == on["destination"]["frame"]
     assert plan({"id": "a", "overlay": False})[0].overlay is False
 
 
-def test_no_request_carries_a_destination_the_pipelines_would_add_a_second_sink_for():
-    """The pipelines publish captions and push the stream themselves; a destination block would add sinks (compat.py of the image)."""
-    for det, vlm in itertools.product(DEVICES, VLMS):
-        camera = {"id": "a", "detection": {"device": det}, **({"captioning": caption(vlm)} if vlm else {})}
-        assert set(request_of(camera)) == {"parameters"}
-
-
-def test_there_is_no_detection_log_by_default():
-    assert request_of({"id": "a"})["parameters"]["detection_log_path"] == "/dev/null"
+def test_a_request_names_no_detection_log_so_the_pipeline_writes_to_dev_null():
+    request = request_of({"id": "a"})
+    assert "metadata" not in request["destination"] and "detection_log_path" not in request["parameters"]
 
 
 def test_summary_line_mentions_source_and_devices():
@@ -276,4 +274,5 @@ def test_every_request_is_accepted_by_the_pipeline_schema(source, config, extra,
             assert isinstance(value, list) and spec.get("minItems", 0) <= len(value) <= spec.get("maxItems", len(value))
         if spec.get("type") in ("integer", "number"):
             assert spec["minimum"] <= value <= spec.get("maximum", value), f"{name}={value}"
-        assert spec.get("element"), f"{name} has no target element: DLSPS 2.0 would ignore it"
+        inline = f"{{{{ parameters.{name} }}}}" in pipelines[result.pipeline]["pipeline"]
+        assert spec.get("element") or inline, f"{name} reaches no element: DLSPS 2.0 would ignore it"

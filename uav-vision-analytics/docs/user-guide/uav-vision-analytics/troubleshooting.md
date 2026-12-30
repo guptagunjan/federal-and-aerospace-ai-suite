@@ -309,23 +309,21 @@ curl -k -s https://<HOST_IP>/pipelines/status | \
 
 See [Manage Pipelines — stop all running pipelines](./how-to-customize/pipeline-management/manage-pipelines.md#stop-all-running-pipelines).
 
-### Every pipeline goes to `ERROR` with `validator exited with code -11`
+### A caption never reaches the broker (`Failed to connect to MQTT after maximum configured attempts`)
 
-DL Streamer Pipeline Server 2.0 starts each pipeline once in a separate validator process. Code `-11` is a crash
-(SIGSEGV) of that process. The cause is an empty entry in `no_proxy` (for example a value that ends with a comma):
-Docker copies the host's proxy settings (`~/.docker/config.json`) into every container, and GLib's proxy resolver, which
-`rtspclientsink` uses to reach the `mediamtx` RTSP server, crashes on the empty entry, even when no proxy is set.
-
-The compose files set a clean `no_proxy` for the pipeline server (`localhost,127.0.0.1,mediamtx,broker,...`) and start it
-with `env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY`, because the MQTT client of `gvametapublish` sends
-every connection through a proxy whatever `no_proxy` says (no caption reaches the broker; the pipeline then ends in
-`Failed to connect to MQTT after maximum configured attempts`). A recreated container
-(`make pymav-down && make pymav-up`) is not affected. To check a container, look at the environment of the server
-process (the proxy variables must be absent, `no_proxy` must have no `,,` or trailing `,`):
+Docker copies the host's proxy settings (`~/.docker/config.json`) into every container. The MQTT client of `gvametapublish` sends
+every connection through a proxy whatever `no_proxy` says, so no caption reaches the `broker` and the captioning pipeline ends in
+`Failed to connect to MQTT after maximum configured attempts`. The compose files therefore start the pipeline server with
+`env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY`; a recreated container (`make pymav-down && make pymav-up`) is not
+affected. To check a container, look at the environment of the server process (the proxy variables must be absent):
 
 ```bash
 docker exec uav-va-dlstreamer-pipeline-server bash -c "tr '\\0' '\\n' < /proc/1/environ | grep -i 'proxy'"
 ```
+
+An image older than the DLSPS build with the sanitized proxy environment also sends every pipeline to `ERROR` with
+`validator exited with code -11` (a crash of GLib's proxy resolver) when `no_proxy` has an empty entry, for example a value that
+ends with a comma.
 
 ### `make start-rtsp` silently does nothing from a script / CI / non-interactive shell
 
@@ -595,7 +593,7 @@ If they stay at zero, see
 
 ### Detection log (JSONL) is missing or empty
 
-Only a pipeline started by hand with a `destination.metadata` block (or the `detection_log_path` parameter) writes
+Only a pipeline started by hand with a `destination.metadata` block writes
 one; the camera-file manager does not add it. See [Read and Filter Detection Logs](./how-to-guides/view-detection-logs.md).
 
 ## Cameras & Video
@@ -1066,11 +1064,13 @@ Two settings decide how soon a new feed shows its first embeddings (about
 6-13 s after connecting with the defaults, against 30-40 s before):
 
 - A client can only start decoding at a keyframe, so VSS waits for the next
-  one when it opens the stream. The pipelines' own H.264 encoder writes a keyframe every
-  15 frames (`key-int-max=15` of `vah264enc` in `configs/config-*.json`). With the image's built-in RTSP
-  chain (a `destination.frame` of type `rtsp`) the interval would be the encoder's own 90 frames, which is 6-13 s at this
-  frame rate and delays each camera's first embeddings by up to that long. A smaller value starts
-  feeds sooner and raises the video bitrate.
+  one when it opens the stream. The cameras ask for a keyframe every
+  `H264_GOP_SIZE` frames (`15`, in `scripts/camera_config.py`) through the
+  `encode-gop-size` option of the RTSP destination. A pipeline server that does
+  not know the option ignores it and uses the encoder's own interval of 90
+  frames, which is 6-13 s at this frame rate and delays each camera's first
+  embeddings by up to that long. A smaller value starts feeds sooner and raises
+  the video bitrate.
 - VSS embeds a live feed's frames in batches and sends on a partial batch once
   its oldest frame is `VSS_LIVE_BATCH_MAX_AGE_SECONDS` old (default `2` in
   `uav-ground-station/.env`; VSS's own default is `20`).

@@ -115,14 +115,13 @@ split. ! queue leaky=downstream max-size-buffers=2 ! videorate drop-only=true ! 
        ! gvagenai name=captioner device=CPU|GPU chunk-size=1 frame-rate=0 metrics=true
        ! gvametaconvert add-empty-results=true ! gvametapublish name=mqtt_publisher method=mqtt max-connect-attempts=5 ! fakesink sync=false
 split. ! queue ! gvadetect name=detection ... ! gvapython name=overlay ... ! queue ! gvametaconvert name=metaconvert
-       ! gvametapublish name=destination method=file ! queue ! gvafpscounter ! gvawatermark name=watermark
-       ! videoconvert ! vah264enc name=encoder bitrate=10000 key-int-max=15 rate-control=cbr ... ! h264parse
-       ! rtspclientsink name=rtsp_sink protocols=tcp
+       ! gvametapublish name=destination method=file file-path=/dev/null ! queue ! gvafpscounter ! appsink name=appsink sync=false
 ```
 
-Every pipeline ends in its own encoder and `rtspclientsink` (no `appsink`): the image's built-in RTSP chain
-(`destination.frame`) cannot set the bitrate or the keyframe interval. The model, prompt, topic, broker and stream location are
-parameters (one whole element property each), not part of the string.
+Every pipeline ends in `appsink name=appsink`: the server replaces it with the watermark, encoder and `rtspclientsink` of the
+request's `destination.frame` (`path`, `overlay`, `overlay-properties`, `encode-bitrate`, `encode-gop-size`). A request value for a
+named element replaces the one in the string. The video file, the camera size and the token limit are inline
+`{{ parameters.<name> }}` values; the model, prompt, topic and broker are element properties named by their parameter.
 
 ---
 
@@ -183,11 +182,11 @@ INSTANCE_ID=$(curl -k -s -X POST \
   -H "Content-Type: application/json" \
   -d '{
     "destination": {
+      "frame": {"type": "rtsp", "path": "{{RTSP_PATH}}", "encode-gop-size": 15},
       "metadata": {"type": "file", "path": "/home/pipeline-server/resources/results.jsonl", "format": "json-lines"}
     },
     "parameters": {
-      "detection_model": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
-      "rtsp_location": "rtsp://mediamtx:8555/{{RTSP_PATH}}"
+      "detection_model": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml"
     }
   }' | python3 -c "import sys,json; print(json.load(sys.stdin)['instance_id'])")
 echo "Instance ID: $INSTANCE_ID"

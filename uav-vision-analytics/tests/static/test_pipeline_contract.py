@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """ST-09..12: the DLSPS 2.0 pipeline definitions are well formed, agree with the camera parser, and keep to the 2.0 contract.
 
-DLSPS 2.0 does not template the pipeline string any more: a request parameter replaces one property of one element that is
-named in the string (`parameters.properties.<name>.element`), and the value is inserted as written. It does not check the
-values against the schema either, so the camera file parser is the only validation (see live/ for what the server accepts)."""
+A request parameter reaches the pipeline in one of two ways: inline, as `{{ parameters.<name> }}` in the string (scalar values
+without spaces, quotes or `!`), or as a whole element property named in `parameters.properties.<name>.element`. Schema
+`default` values fill in what a request omits. The server does not check values against the schema, so the camera file parser is
+the validation (see live/ for what the server accepts). The video goes out through `destination.frame`, which the server
+attaches to the `appsink`."""
 import itertools
 import re
 
@@ -17,6 +19,7 @@ RES = "/home/pipeline-server/resources"
 CONFIGS = list(va.CONFIG_FILES)
 NAME = re.compile(r"^uav_(object_detection|camera)_(cpu|gpu|npu)(?:_(cpu|gpu))?$")
 PLACEHOLDER = re.compile(r"\{parameters\[([A-Za-z_]+)\]\}")
+INLINE = re.compile(r"\{\{\s*parameters\.([A-Za-z_]+)\s*\}\}")
 
 
 def _pipelines(key):
@@ -72,23 +75,28 @@ def test_no_template_placeholder_is_left_in_a_pipeline():
     each(CASES, _no_template_placeholder_is_left_in_a_pipeline)
 
 
-def _every_parameter_targets_a_named_element_of_the_pipeline(key, name):
+def _every_parameter_reaches_the_pipeline(key, name):
     p = _get(key, name)
+    inline = set(INLINE.findall(p["pipeline"]))
     problems = []
     for prop, spec in p["parameters"]["properties"].items():
         targets = _elements(spec)
-        if not targets:
-            problems.append(f"{prop}: no `element` (DLSPS 2.0 ignores the parameter)")
+        if not targets and prop not in inline:
+            problems.append(f"{prop}: neither an `element` nor `{{{{ parameters.{prop} }}}}` (DLSPS 2.0 ignores the parameter)")
+        if targets and prop in inline:
+            problems.append(f"{prop}: both inline and mapped to an element")
         for target in targets:
             if not target.get("name") or not target.get("property"):
                 problems.append(f"{prop}: element needs name and property")
             elif len(re.findall(rf"\bname={re.escape(target['name'])}\b", p["pipeline"])) != 1:
                 problems.append(f"{prop}: element name={target['name']} must appear exactly once in the pipeline")
     assert not problems, problems
+    unknown = inline - set(p["parameters"]["properties"])
+    assert not unknown, f"inline parameters without a schema entry (the server would answer 400): {sorted(unknown)}"
 
 
-def test_every_parameter_targets_a_named_element_of_the_pipeline():
-    each(CASES, _every_parameter_targets_a_named_element_of_the_pipeline)
+def test_every_parameter_reaches_the_pipeline():
+    each(CASES, _every_parameter_reaches_the_pipeline)
 
 
 def _every_parameter_has_a_type_and_documents_its_values(key, name):
@@ -108,53 +116,58 @@ def test_every_parameter_has_a_type_and_documents_its_values():
     each(CASES, _every_parameter_has_a_type_and_documents_its_values)
 
 
-def _no_value_is_baked_in_that_a_request_sets(key, name):
-    """DLSPS 2.0 appends a request value to its element; a value already in the string would be set twice (the first one
-    can win), and it does not apply the `default` of a parameter either, so the camera file parser sends every value."""
+def _inline_values_cannot_add_elements_and_defaults_fit_their_schema(key, name):
+    """The server refuses inline values with spaces, quotes or `!`, so an inline parameter has a pattern or a numeric range
+    that excludes them, and its default (the value a request omits) satisfies the schema."""
     p = _get(key, name)
-    assert not any("default" in spec for spec in p["parameters"]["properties"].values())
-    for prop, spec in p["parameters"]["properties"].items():
-        for target in _elements(spec):
-            block = re.search(rf"[^!]*\bname={re.escape(target['name'])}\b[^!]*", p["pipeline"]).group(0)
-            assert not re.search(rf"(^|\s){re.escape(target['property'])}=", block), f"{prop}: {target['property']} is baked into {target['name']}"
-
-
-def test_no_value_is_baked_in_that_a_request_sets():
-    each(CASES, _no_value_is_baked_in_that_a_request_sets)
-
-
-def _the_pipeline_pushes_its_own_h264_rtsp_stream(key, name):
-    """The 2.0 image's own RTSP chain (config/compat.py, it replaces `appsink name=appsink`) cannot be tuned: software openh264enc,
-    default bitrate, 3 s GOP, no overlay. So the pipeline ends in its own hardware encoder + rtspclientsink (TCP) with a fixed
-    bitrate and a keyframe every 15 frames (VSS and the relay wait for one), and has no appsink for the image to replace."""
-    p = _get(key, name)
-    gst = p["pipeline"]
-    assert re.search(r"gvafpscounter ! gvawatermark name=watermark ! videoconvert ! vah264enc name=encoder bitrate=10000 key-int-max=15 rate-control=cbr ! video/x-h264,profile=constrained-baseline ! h264parse ! rtspclientsink name=rtsp_sink protocols=tcp$", gst), gst[-250:]
-    assert "appsink" not in gst
     props = p["parameters"]["properties"]
-    assert _elements(props["rtsp_location"]) == [{"name": "rtsp_sink", "property": "location"}]
-    assert _elements(props["overlay_displ_cfg"]) == [{"name": "watermark", "property": "displ-cfg"}]
-    assert not {"gop_size", "encoder_bitrate"} & set(props)
+    for prop in INLINE.findall(p["pipeline"]):
+        spec = props[prop]
+        assert spec.get("pattern") or spec.get("type") in ("integer", "number"), f"{prop}: an inline value needs a pattern or a range"
+        if spec.get("pattern"):
+            assert not re.search(spec["pattern"], "a b") and not re.search(spec["pattern"], "a!b") and not re.search(spec["pattern"], 'a"b')
+    for prop, spec in props.items():
+        if "default" not in spec:
+            continue
+        if spec.get("type") == "string":
+            assert re.search(spec["pattern"], spec["default"]), f"{prop}: default {spec['default']!r} breaks the pattern"
+        elif spec.get("type") == "integer":
+            assert spec.get("minimum", spec["default"]) <= spec["default"] <= spec.get("maximum", spec["default"]), prop
 
 
-def test_the_pipeline_pushes_its_own_h264_rtsp_stream():
-    each(CASES, _the_pipeline_pushes_its_own_h264_rtsp_stream)
+def test_inline_values_cannot_add_elements_and_defaults_fit_their_schema():
+    each(CASES, _inline_values_cannot_add_elements_and_defaults_fit_their_schema)
 
 
-def _the_telemetry_text_is_drawn_before_the_detection_log_and_the_watermark_can_hide_it(key, name):
-    """The overlay script adds the telemetry as regions in front of the log (as in 1.0). `overlay: false` of the camera file sets
-    `show-roi=none` in the watermark's displ-cfg, so gvawatermark draws no region (boxes and text) and the log keeps them."""
+def _the_video_leaves_through_the_appsink_the_server_replaces(key, name):
+    """`destination.frame` of the request (overlay, overlay-properties, encode-bitrate, encode-gop-size, path) is attached by the
+    server to `appsink name=appsink`, in the 1.0 way. So the pipeline ends in that appsink and has no encoder, watermark or
+    RTSP sink of its own."""
+    gst = _get(key, name)["pipeline"]
+    assert gst.endswith("gvafpscounter ! appsink name=appsink sync=false"), gst[-120:]
+    assert gst.count("appsink name=appsink") == 1
+    assert not re.search(r"gvawatermark|openh264enc|vah264enc|rtspclientsink", gst)
+    props = _get(key, name)["parameters"]["properties"]
+    assert not {"rtsp_location", "overlay_displ_cfg", "gop_size", "encoder_bitrate"} & set(props)
+
+
+def test_the_video_leaves_through_the_appsink_the_server_replaces():
+    each(CASES, _the_video_leaves_through_the_appsink_the_server_replaces)
+
+
+def _the_telemetry_text_is_drawn_before_the_detection_log_and_the_appsink(key, name):
+    """The overlay script adds the telemetry as regions in front of the log (as in 1.0); the server's watermark (destination.frame
+    overlay) draws them. `overlay: false` of the camera file turns the watermark, with boxes and text, off."""
     p = _get(key, name)
     gst = p["pipeline"]
-    assert gst.index("name=overlay") < gst.index("gvametapublish name=destination") < gst.index("gvawatermark")
+    assert gst.index("name=overlay") < gst.index("gvametapublish name=destination") < gst.index("appsink")
     props = p["parameters"]["properties"]
     assert _elements(props["overlay_label"]) == [{"name": "overlay", "property": "arg", "format": "json"}]
-    assert "overlay" not in props, "there is no overlay switch parameter: the watermark's displ-cfg is the switch"
-    assert re.search(props["overlay_displ_cfg"]["pattern"], "thickness=6,show-roi=none")
+    assert "overlay" not in props, "the overlay switch is destination.frame.overlay"
 
 
-def test_the_telemetry_text_is_drawn_before_the_detection_log_and_the_watermark_can_hide_it():
-    each(CASES, _the_telemetry_text_is_drawn_before_the_detection_log_and_the_watermark_can_hide_it)
+def test_the_telemetry_text_is_drawn_before_the_detection_log_and_the_appsink():
+    each(CASES, _the_telemetry_text_is_drawn_before_the_detection_log_and_the_appsink)
 
 
 def _devices_in_the_name_are_the_devices_in_the_pipeline(key, name):
@@ -175,13 +188,13 @@ def _source_element_matches_the_deployment(key, name):
     props = _get(key, name)["parameters"]["properties"]
     kind = NAME.match(name).group(1)
     if kind == "camera":
-        assert gst.startswith("v4l2src name=source ! capsfilter name=camera_caps !")
+        assert gst.startswith("v4l2src name=source ! video/x-raw,width={{ parameters.camera_width }},height={{ parameters.camera_height }},"
+                              "framerate={{ parameters.camera_fps }}/1 !")
         assert _elements(props["device"]) == [{"name": "source", "property": "device"}]
-        assert _elements(props["camera_caps"]) == [{"name": "camera_caps", "property": "caps"}]
+        assert {"camera_width", "camera_height", "camera_fps"} <= set(props)
     else:
-        assert gst.startswith("multifilesrc name=source loop=true ")
-        assert _elements(props["video"]) == [{"name": "source", "property": "location"}]
-        assert props["video"]["pattern"].startswith(f"^{RES}/videos/")
+        assert gst.startswith(f"multifilesrc location={RES}/videos/{{{{ parameters.video }}}} loop=true ")
+        assert "element" not in props["video"] and props["video"]["pattern"].startswith("^[A-Za-z0-9_.-]+")
 
 
 def test_source_element_matches_the_deployment():
@@ -203,21 +216,15 @@ def test_overlay_script_exists_and_matches_the_deployment():
     each(CASES, _overlay_script_exists_and_matches_the_deployment)
 
 
-def _the_detection_log_file_is_a_parameter_not_a_baked_value(key, name):
-    """GStreamer refuses to set `file-path` twice: a baked `file-path=/dev/null` would stay and a destination.metadata file
-    request would write nothing. So the element has none and the path is the parameter detection_log_path (/dev/null by default
-    in the camera parser); a hand-made request may use destination.metadata (type file) or the parameter instead."""
+def _the_detection_log_goes_nowhere_unless_a_request_names_a_file(key, name):
+    """The element has `file-path=/dev/null`; a request with destination.metadata (type file) replaces it, as in 1.0."""
     p = _get(key, name)
-    assert re.search(r"gvametapublish name=destination method=file(?: |$)", p["pipeline"])
-    assert "file-path" not in p["pipeline"]
-    spec = p["parameters"]["properties"]["detection_log_path"]
-    assert _elements(spec) == [{"name": "destination", "property": "file-path"}]
-    assert re.search(spec["pattern"], "/dev/null") and re.search(spec["pattern"], f"{RES}/results.jsonl")
-    assert not re.search(spec["pattern"], "/tmp/x.jsonl") and not re.search(spec["pattern"], f"{RES}/../x.jsonl")
+    assert re.search(r"gvametapublish name=destination method=file file-path=/dev/null(?: |$)", p["pipeline"])
+    assert "detection_log_path" not in p["parameters"]["properties"]
 
 
-def test_the_detection_log_file_is_a_parameter_not_a_baked_value():
-    each(CASES, _the_detection_log_file_is_a_parameter_not_a_baked_value)
+def test_the_detection_log_goes_nowhere_unless_a_request_names_a_file():
+    each(CASES, _the_detection_log_goes_nowhere_unless_a_request_names_a_file)
 
 
 def _captioning_pipelines_have_the_vlm_element_and_publish_to_mqtt_themselves(key, name):
@@ -229,10 +236,11 @@ def _captioning_pipelines_have_the_vlm_element_and_publish_to_mqtt_themselves(ke
     # is not in the 2.0 image, and a destination.metadata of type mqtt would add a sink that publishes every frame's detections
     assert "mqttsinkpy" not in gst and "MQTTPublisher" not in gst
     props = p["parameters"]["properties"]
-    assert {"captioner_model_path", "captioner_instance_id", "captioner_prompt", "captioner_generation_config", "mqtt_topic", "mqtt_address"} <= set(props)
+    assert {"captioner_model_path", "captioner_instance_id", "captioner_prompt", "captioner_max_new_tokens", "mqtt_topic", "mqtt_address"} <= set(props)
     assert _elements(props["mqtt_topic"]) == [{"name": "mqtt_publisher", "property": "topic"}]
     assert _elements(props["mqtt_address"]) == [{"name": "mqtt_publisher", "property": "address"}]
-    assert _elements(props["captioner_generation_config"]) == [{"name": "captioner", "property": "generation-config"}]
+    assert re.search(r'generation-config="max_new_tokens=\{\{ parameters\.captioner_max_new_tokens \}\},num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1"', gst)
+    assert props["captioner_max_new_tokens"]["type"] == "integer"
     assert props["captioner_model_path"]["pattern"].startswith(f"^{RES}/ov_models/")
 
 
@@ -259,7 +267,6 @@ def _the_caption_branch_sits_in_a_tee_with_a_leaky_queue_so_a_slow_vlm_cannot_bl
     assert gst.count("tee name=split allow-not-linked=true") == 1
     assert re.search(r"split\. ! queue leaky=downstream max-size-buffers=2 ! videorate ", gst), "the VLM branch needs a leaky queue"
     assert re.search(r"split\. ! queue ! gvadetect ", gst)
-    # a request value is appended to the last element of a branch, so the RTSP branch (rtsp_location) comes last
     assert gst.index("gvagenai") < gst.index("gvadetect")
 
 
@@ -325,11 +332,6 @@ VLM_FOLDERS = [("InternVL2-1B", True), ("gemma-4-E4B-it-int8-ov", True), ("a.b_c
                ("a;b", False), ("a$b", False)]
 
 
-def _value_for(prop, value):
-    """What the camera file parser sends for a value the user chose (scripts/camera_config.py build_plan)."""
-    return {"video": f"{RES}/videos/{value}"}.get(prop, value)
-
-
 def _schema_pattern_and_parser_pattern_agree(prop, parser, samples):
     """The parser's rules and the schema's documentation of them say the same."""
     cc = va.camera_config()
@@ -337,7 +339,7 @@ def _schema_pattern_and_parser_pattern_agree(prop, parser, samples):
     pattern = spec["items"]["pattern"] if spec["type"] == "array" else spec["pattern"]
     for value, expected in samples:
         assert (getattr(cc, parser).match(value) is not None) == expected, f"parser {parser}: {value!r} should be {expected}"
-        assert _accepts(pattern, _value_for(prop, value)) == expected, f"schema {prop}: {value!r} should be {expected}"
+        assert _accepts(pattern, value) == expected, f"schema {prop}: {value!r} should be {expected}"
 
 
 def test_schema_pattern_and_parser_pattern_agree():
@@ -393,15 +395,12 @@ def _bounds(model, field):
     return found
 
 
-def test_caption_length_limits_agree_with_the_generation_config_pattern():
+def test_caption_length_limits_agree_with_the_token_schema():
     cc = va.camera_config()
     bounds = _bounds(cc.Captioning, "max_new_tokens")
-    pattern = _schema("pymavlink", "captioner_generation_config")["pattern"]
-    tail = ",num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1"
-    for tokens in (bounds["ge"], 50, bounds["le"]):
-        assert _accepts(pattern, f"max_new_tokens={tokens}{tail}"), tokens
-    for bad in ("max_new_tokens=-1" + tail, "max_new_tokens=x" + tail, "max_new_tokens=5;rm" + tail, "max_new_tokens=5"):
-        assert not _accepts(pattern, bad), bad
+    spec = _schema("pymavlink", "captioner_max_new_tokens")
+    assert (spec["minimum"], spec["maximum"]) == (bounds["ge"], bounds["le"])
+    assert spec["minimum"] <= spec["default"] <= spec["maximum"]
 
 
 # ── every pipeline the parser can ask for exists (P5) ─────────────────────────────────────────────────────────

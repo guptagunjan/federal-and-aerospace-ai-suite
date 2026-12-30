@@ -387,6 +387,23 @@ def test_start_now_starts_without_a_vehicle_and_stops_on_ctrl_c(monkeypatch, ser
     assert len(server.deleted()) == 2, "Ctrl+C must stop the cameras it started"
 
 
+def test_a_signal_while_the_second_camera_starts_stops_the_first_one(monkeypatch, server, cameras_file):
+    """SIGTERM arrives after one camera is RUNNING and while the next is still starting: nothing may stay running."""
+    real_start_one = m._start_one
+    started = []
+
+    def start_one(plan):
+        if started:
+            m.running_instances[plan.camera_id] = "the-second-instance"     # POSTed, not yet RUNNING
+            raise KeyboardInterrupt
+        started.append(plan.camera_id)
+        return real_start_one(plan)
+    monkeypatch.setattr(m, "_start_one", start_one)
+    monkeypatch.setattr(m.time, "sleep", lambda _seconds: None)
+    assert run_main(monkeypatch, "--start-now", "--config", str(cameras_file)) == 0
+    assert len(server.deleted()) == 2, "the cameras started so far must be stopped"
+
+
 def test_an_unusable_file_ends_with_exit_2_and_starts_nothing(monkeypatch, server, tmp_path):
     f = tmp_path / "c.yaml"
     f.write_text("cameras: []\n")
@@ -405,7 +422,7 @@ def test_status_compares_the_file_with_what_runs(monkeypatch, server, cameras_fi
 
 def test_status_says_when_a_running_pipeline_differs_from_the_file(monkeypatch, server, cameras_file, capsys):
     changed = json.loads(json.dumps(plans()[0].request))
-    changed["parameters"]["captioner_generation_config"] = "max_new_tokens=999"
+    changed["parameters"]["captioner_max_new_tokens"] = 999
     server.instances["a"] = {"state": "RUNNING", "name": plans()[0].pipeline, "request": changed}
     run_main(monkeypatch, "--status", "--config", str(cameras_file))
     out = capsys.readouterr().out

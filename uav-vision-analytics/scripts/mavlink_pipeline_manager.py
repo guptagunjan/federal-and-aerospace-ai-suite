@@ -292,11 +292,11 @@ def show_status(path: str) -> int:
             continue
         try:
             info = requests.get(PIPELINE_INFO_URL.format(instance_id=inst["id"]), timeout=10).json()
-            params = (info.get("request") or {}).get("parameters") or {}
-            # the stream path is the end of rtsp_location; the pipeline that was started is name/version of the instance
-            path = str(params.get("rtsp_location") or "").rsplit("/", 1)[-1]
-            if path:
-                by_path[path] = (inst, info.get("version") or info.get("name"), params)
+            request = info.get("request") or {}
+            frame = (request.get("destination") or {}).get("frame") or {}
+            if isinstance(frame, dict) and frame.get("path"):
+                # name is the generic group "user_defined_pipelines"; the pipeline that was started is the version
+                by_path[frame["path"]] = (inst, info.get("version") or info.get("name"), request.get("parameters") or {}, frame)
         except (requests.RequestException, ValueError):
             continue
     rows = [("camera", "asked for (file)", "running", "state", "fps", "matches")]
@@ -305,8 +305,11 @@ def show_status(path: str) -> int:
         if not found:
             rows.append((plan.camera_id, plan.pipeline, "-", "not running", "-", "-"))
             continue
-        inst, name, params = found
-        same = name == plan.pipeline and all(params.get(k) == v for k, v in plan.request["parameters"].items())
+        inst, name, params, frame = found
+        wanted_frame = plan.request["destination"]["frame"]
+        same = (name == plan.pipeline
+                and all(params.get(k) == v for k, v in plan.request["parameters"].items())
+                and (frame.get("overlay", True) is not False) == (wanted_frame.get("overlay", True) is not False))
         rows.append((plan.camera_id, plan.pipeline, name or "?", inst.get("state", "?"),
                      f"{inst.get('avg_fps') or 0:.1f}", "yes" if same else "NO: restart to apply the file"))
     widths = [max(len(str(r[i])) for r in rows) for i in range(len(rows[0]))]
@@ -435,10 +438,10 @@ def main() -> int:
         return 2
 
     if args.start_now:
-        start_cameras(active.plans)
-        print_stream_urls(active.plans)
-        log("Running without a vehicle. Press Ctrl+C to stop the cameras.")
-        try:
+        try:      # a signal while the cameras are still starting must stop the ones already started
+            start_cameras(active.plans)
+            print_stream_urls(active.plans)
+            log("Running without a vehicle. Press Ctrl+C to stop the cameras.")
             while True:
                 time.sleep(1)
         except KeyboardInterrupt:

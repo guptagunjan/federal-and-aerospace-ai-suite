@@ -89,41 +89,42 @@ only) and `uav_object_detection_<det>_<vlm>` (detection + captions), with
 
 ### Start a pipeline
 
-`POST /pipelines/user_defined_pipelines/<name>`. The body sets the `parameters` of the
-pipeline; DLSPS 2.0 does not apply the `default` of the schema, so send every parameter the pipeline needs (the
-camera file does). The pipeline pushes its own RTSP stream and publishes its own captions, so the request needs no
-`destination`. The response is `{"instance_id": "<uuid>"}`.
+`POST /pipelines/user_defined_pipelines/<name>`. The body sets the RTSP
+output path and any of the pipeline's `parameters`; everything omitted
+takes the pipeline's defaults (the `default` of its schema). The response is
+`{"instance_id": "<uuid>"}`.
 
 ```bash
 INSTANCE_ID=$(curl -k -s -X POST \
   https://<HOST_IP>/pipelines/user_defined_pipelines/uav_object_detection_gpu \
   -H 'Content-Type: application/json' \
   -d '{
+    "destination": {
+      "frame": {"type": "rtsp", "path": "uav-my-camera", "encode-gop-size": 15}
+    },
     "parameters": {
-      "video": "/home/pipeline-server/resources/videos/uav_sample_bottom.avi",
-      "detection_model": "/home/pipeline-server/resources/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
-      "detection_instance_id": "instgpu_yolo11s",
-      "overlay_label": ["my-camera-GPU"],
-      "rtsp_location": "rtsp://mediamtx:8555/uav-my-camera",
-      "overlay_displ_cfg": "thickness=6",
-      "detection_log_path": "/dev/null"
+      "video": "uav_sample_bottom.avi",
+      "overlay_label": ["my-camera-GPU"]
     }
   }' | python3 -c "import sys,json; print(json.load(sys.stdin)['instance_id'])")
 echo "Instance ID: $INSTANCE_ID"
 ```
 
-Request fields:
+Useful request fields:
 
 | Field | Purpose |
 | --- | --- |
-| `parameters.rtsp_location` | Where the stream is pushed: `rtsp://mediamtx:8555/<path>` (the `mediamtx` sidecar); the stream is then `rtsp://<HOST_IP>:8555/<path>`. The ground station finds the camera by this path. |
-| `parameters.overlay_displ_cfg` | `gvawatermark` `displ-cfg`: `thickness=6` is the detection box line width (1-10); `thickness=6,show-roi=none` hides the boxes and the telemetry text on the stream (the detection log keeps the detections). |
-| `parameters.mqtt_topic`, `mqtt_address` | Captioning pipelines: the topic (`uav/caption/<name>`) and the broker (`broker:1883`) the captions are published to, as a flat `{"result": "...", "metrics": {...}}` message. |
-| `parameters.detection_log_path` | Where the per-frame detection log (`json-lines`) goes: `/dev/null` for none, or `/home/pipeline-server/resources/<name>.jsonl`. Always send it: without it `gvametapublish` writes every frame to the server's output. A `destination.metadata` of type `file` works instead (see [Read and Filter Detection Logs](../../how-to-guides/view-detection-logs.md)); do not send both. |
-| `parameters.video` | Standalone mode: the full container path, `/home/pipeline-server/resources/videos/<name>`; DLSPS 2.0 replaces the whole `location` property. |
+| `destination.frame.path` | Stream name: `rtsp://<HOST_IP>:8555/<path>` (pushed to the `mediamtx` sidecar). Letters, digits, `_`, `-` and `/` only. The ground station finds the camera by this path. |
+| `destination.frame.overlay: false` | Hide the detection boxes and telemetry text. |
+| `destination.frame.overlay-properties` | Box line width of the overlay, for example `{"thickness": 6}` (1-10). |
+| `destination.frame.encode-bitrate`, `encode-gop-size` | Bit/s of the H.264 stream (the camera file sends `10000000`; the server's default is 4 Mbit/s) and the frames between keyframes (`15`). |
+| `destination.metadata` | Add `{"type": "file", "path": "/home/pipeline-server/resources/results.jsonl", "format": "json-lines"}` to keep a per-frame detection log (see [Read and Filter Detection Logs](../../how-to-guides/view-detection-logs.md)). Without it the log goes to `/dev/null`. |
+| `parameters.video` | Standalone mode: file name in `resources/videos`. |
 | `parameters.rtsp_url` | SDK mode: the camera's RTSP source. |
 | `parameters.detection_model` | Container path of the OpenVINO™ IR model (see [Modify the Detection Model](../model-and-video-management/modify-model.md)). |
-| `parameters.captioner_model_path`, `captioner_prompt`, `captioner_generation_config` (`max_new_tokens=<n>,num_beams=1,...`) | Captioning pipelines only (see [Change the Captioning Model](../model-and-video-management/vlm-model.md)). |
+| `parameters.overlay_label` | A one-item list: the label of the telemetry overlay. |
+| `parameters.captioner_model_path`, `captioner_prompt`, `captioner_max_new_tokens`, `mqtt_topic` | Captioning pipelines only (see [Change the Captioning Model](../model-and-video-management/vlm-model.md)). |
+| `parameters.mqtt_address` | Captioning pipelines: the broker (`broker:1883`) the captions are published to, as a flat `{"result": "...", "metrics": {...}}` message on `mqtt_topic`. |
 | `parameters.captioner_instance_id` | Captioning pipelines only. Streams with the same id share one loaded VLM (one copy in memory, requests served in turn). The camera manager sets it from the VLM device, model, and `max_new_tokens`, because the token limit belongs to the shared instance (the first stream's value wins); the prompt stays per stream. Use a different id only to give a stream its own VLM copy. |
 
 The full schema per pipeline is in the config file; see

@@ -155,19 +155,19 @@ def test_the_payload_is_valid_for_the_pipelines_it_is_sent_to(index):
     assert candidates
     for p in candidates:
         props = p["parameters"]["properties"]
-        assert set(payload["parameters"]) == set(props) - {"device", "camera_caps"}, f"{p['name']}: the payload must send every parameter (no defaults in DLSPS 2.0)"
+        assert set(payload["parameters"]) <= set(props), f"{p['name']}: parameters the pipeline does not declare"
         for key, value in payload["parameters"].items():
             pattern = props[key]["items"].get("pattern") if props[key]["type"] == "array" else props[key].get("pattern")
             for item in (value if isinstance(value, list) else [value]):
                 assert not pattern or re.search(pattern, item), f"{p['name']}.{key}={item!r}"
     assert expected in {p["name"] for p in va.pipeline_config("config-pymavlink")}
-    assert payload["parameters"]["rtsp_location"].endswith("/uav-e2e-stream") and "destination" not in payload
+    assert payload["destination"]["frame"]["path"] == "uav-e2e-stream"
     if captioning:
         assert re.fullmatch(r"uav/caption/[A-Za-z0-9_-]{1,48}", payload["parameters"]["mqtt_topic"])
 
 
 def test_the_sample_video_the_payload_uses_ships_with_the_application_or_is_downloaded():
-    name = re.search(r'"video":"[^"]*/([^"/]+)"', TEXT).group(1)
+    name = re.search(r'"video":"(?:[^"]*/)?([^"/]+)"', TEXT).group(1)
     where = [repo.VA / "Makefile", repo.VA / "scripts", repo.VA / "docs"]
     blob = "".join(p.read_text(encoding="utf-8", errors="ignore") for w in where for p in ([w] if w.is_file() else w.rglob("*")) if p.is_file())
     assert name in blob or name in (repo.VA / "configs/cameras-pymavlink.yaml").read_text(encoding="utf-8"), name

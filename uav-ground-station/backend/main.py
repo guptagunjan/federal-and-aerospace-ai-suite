@@ -231,25 +231,14 @@ async def _instances_with_requests(client: httpx.AsyncClient, base: str, running
 
 
 def _normalized_request(detail: dict) -> dict:
-    """DLSPS 2.0 keeps only the parameters in the request and names the pipeline at the top of the instance: rebuild the
-    request shape the rest of this module reads (pipeline, destination.frame, the 1.0 parameter names)."""
+    """DLSPS 2.0 names the pipeline at the top of the instance, not in the request: rebuild the request shape the rest of
+    this module reads (pipeline, destination.frame, parameters), and the overlay label a list holds as one string."""
     request = dict(detail.get("request") or {})
     params = dict(request.get("parameters") or {})
     if detail.get("version") and not request.get("pipeline"):
         request["pipeline"] = {"name": detail.get("name"), "version": detail["version"]}
-    if isinstance(params.get("rtsp_location"), str) and not request.get("destination"):
-        request["destination"] = {"frame": {"path": params["rtsp_location"].rsplit("/", 1)[-1],
-                                            "overlay": "show-roi=none" not in str(params.get("overlay_displ_cfg"))}}
-    if params.get("video"):
-        params["video"] = os.path.basename(params["video"])
     if isinstance(params.get("overlay_label"), list) and params["overlay_label"]:
         params["overlay_label"] = params["overlay_label"][0]
-    tokens = re.search(r"max_new_tokens=(\d+)", str(params.get("captioner_generation_config") or ""))
-    if tokens:
-        params["captioner_max_new_tokens"] = int(tokens.group(1))
-    size = re.search(r"width=(\d+),height=(\d+)", str(params.get("camera_caps") or ""))
-    if size:
-        params["camera_width"], params["camera_height"] = size.groups()
     request["parameters"] = params
     return request
 

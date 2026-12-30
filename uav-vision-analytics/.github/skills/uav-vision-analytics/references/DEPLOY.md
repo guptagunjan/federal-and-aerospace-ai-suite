@@ -328,7 +328,7 @@ uav-mission-compute-sdk:
 DL Streamer Pipeline Server container:
   MQTT subscriber → on ARMED → POST pipelines
   rtspsrc ← RTSP (:8554) [nadir/forward/rear]
-  vah264enc → rtspclientsink → mediamtx → RTSP output :8555
+  gvawatermark → openh264enc → rtspclientsink → mediamtx → RTSP output :8555
 ```
 
 ---

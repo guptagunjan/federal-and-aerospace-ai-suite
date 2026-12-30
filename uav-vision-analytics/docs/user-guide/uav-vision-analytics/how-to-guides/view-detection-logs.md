@@ -19,7 +19,7 @@ record of what the app detected, independent of the RTSP video stream.
 
 ## How it's configured
 
-Add this to the start request's `destination` (or set the `detection_log_path` parameter to the same path instead; use one of the two, GStreamer refuses a second `file-path`):
+Add this to the start request's `destination`:
 
 ```json
 "destination": {
@@ -27,7 +27,8 @@ Add this to the start request's `destination` (or set the `detection_log_path` p
     "type": "file",
     "path": "/home/pipeline-server/resources/results.jsonl",
     "format": "json-lines"
-  }
+  },
+  "frame": {"type": "rtsp", "path": "uav-my-camera", "encoding": "h264"}
 }
 ```
 

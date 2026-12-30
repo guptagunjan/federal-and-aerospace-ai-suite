@@ -30,7 +30,7 @@ def plan_request(det, vlm=None, **camera):
         cam["captioning"] = {"enabled": True, "device": vlm, "max_new_tokens": 20}
     plan = cc.build_plan(cc.parse_config({"cameras": [cam]}), check_files=False)[0]
     request = json.loads(json.dumps(plan.request))
-    request["parameters"]["rtsp_location"] = f"rtsp://mediamtx:8555/{stream()}"
+    request["destination"]["frame"]["path"] = stream()
     if "mqtt_topic" in request["parameters"]:
         request["parameters"]["mqtt_topic"] = "uav/caption/cu_test"
     return plan.pipeline, request
@@ -58,14 +58,14 @@ def test_the_request_the_camera_file_builds_runs_on_the_chosen_devices(cleanup_p
 
 @pytest.mark.parametrize("overlay", [True, False])
 def test_the_stream_is_served_with_the_overlay_flag_on_and_off(cleanup_pipelines, host_ip, overlay):
-    """overlay: false is accepted but not applied by DLSPS 2.0 for RTSP (see test_camera_config_plan): the stream is served either way."""
+    """overlay: false (no watermark) and true both serve the stream."""
     pipeline, request = plan_request("cpu", overlay=overlay)
     reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
     assert reply.status_code == 200, reply.text
     assert cleanup_pipelines.wait_running(stack.instance_id(reply), 120)
     if not stack.have("ffprobe"):
         pytest.skip("ffprobe is not installed")
-    video = stack.wait_for(lambda: stack.rtsp_probe(f"rtsp://{host_ip}:8555/{request['parameters']['rtsp_location'].rsplit('/', 1)[-1]}", timeout=8), 40, 1)
+    video = stack.wait_for(lambda: stack.rtsp_probe(f"rtsp://{host_ip}:8555/{request['destination']['frame']['path']}", timeout=8), 40, 1)
     assert video and video["codec_name"] == "h264"
 
 
@@ -139,7 +139,7 @@ def test_a_detection_model_that_does_not_exist_never_reaches_running(cleanup_pip
 def test_a_custom_prompt_and_caption_length_reach_the_caption(cleanup_pipelines, host_ip):
     pipeline, request = plan_request("cpu", "cpu")
     request["parameters"]["captioner_prompt"] = "Name the main colour in the scene."
-    request["parameters"]["captioner_generation_config"] = "max_new_tokens=12,num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1"
+    request["parameters"]["captioner_max_new_tokens"] = 12
     request["parameters"]["mqtt_topic"] = topic = f"uav/caption/cu_{int(time.time()) % 100000}"
     reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
     assert reply.status_code == 200, reply.text
@@ -162,8 +162,7 @@ def log_file():
 
 def test_the_detection_log_is_written_as_json_lines_and_can_be_copied_out(cleanup_pipelines, log_file, tmp_path):
     body = stack.pipeline_body(path=stream())
-    del body["parameters"]["detection_log_path"]     # the guide: use the destination or the parameter, not both (a second file-path is refused)
-    body["destination"] = {"metadata": {"type": "file", "path": log_file, "format": "json-lines"}}
+    body["destination"]["metadata"] = {"type": "file", "path": log_file, "format": "json-lines"}
     reply = cleanup_pipelines.start("uav_object_detection_cpu", body)
     assert reply.status_code == 200, reply.text
     instance = stack.instance_id(reply)

@@ -13,6 +13,7 @@ cc = va.camera_config()
 SHIPPED = repo.VA / "configs/config-pymavlink.json"
 GUIDE = repo.guide("modify-pipelines.md", "uav-vision-analytics")
 ELEMENT = re.compile(r"\bname=([A-Za-z0-9_]+)\b")
+INLINE = re.compile(r"\{\{\s*parameters\.([A-Za-z_]+)\s*\}\}")
 
 
 @pytest.fixture
@@ -32,11 +33,17 @@ def by_name(data, name):
 
 
 def placeholder_problems(pipeline):
-    """Parameters whose target element is not named in the string: DLSPS 2.0 would silently ignore them."""
+    """Parameters that reach nothing: neither `{{ parameters.<name> }}` in the string nor an element named in it
+    (DLSPS 2.0 would silently ignore them)."""
     named = set(ELEMENT.findall(pipeline["pipeline"]))
+    inline = set(INLINE.findall(pipeline["pipeline"]))
     problems = []
     for prop, spec in pipeline["parameters"]["properties"].items():
         element = spec.get("element")
+        if element is None:
+            if prop not in inline:
+                problems.append(prop)
+            continue
         for target in (element if isinstance(element, list) else [element]):
             if not target or target.get("name") not in named:
                 problems.append(prop)
@@ -65,8 +72,8 @@ def test_the_parameters_the_guide_lists_for_each_family_are_the_shipped_ones():
     cam = set(by_name(data, "uav_camera_npu")["parameters"]["properties"])
     for name in det | (vlm - det) | (cam - det):
         assert f"`{name}`" in section, f"the guide's parameter table does not name {name}"
-    assert vlm - det == {"captioner_model_path", "captioner_instance_id", "captioner_prompt", "captioner_generation_config", "mqtt_topic", "mqtt_address"}
-    assert cam - det == {"device", "camera_caps"} and "video" not in cam
+    assert vlm - det == {"captioner_model_path", "captioner_instance_id", "captioner_prompt", "captioner_max_new_tokens", "mqtt_topic", "mqtt_address"}
+    assert cam - det == {"device", "camera_width", "camera_height", "camera_fps"} and "video" not in cam
 
 
 def test_changing_an_element_property_keeps_the_file_loadable_and_the_placeholders_valid(config):

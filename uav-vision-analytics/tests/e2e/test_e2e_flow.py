@@ -68,8 +68,8 @@ def cameras(dlsps, host_ip, tmp_path_factory):
             for inst in dlsps.status():
                 if inst.get("state") != "RUNNING":
                     continue
-                params = (dlsps.instance(inst["id"]).get("request") or {}).get("parameters") or {}
-                found[str(params.get("rtsp_location", "")).rsplit("/", 1)[-1]] = inst
+                frame = ((dlsps.instance(inst["id"]).get("request") or {}).get("destination") or {}).get("frame") or {}
+                found[str(frame.get("path", ""))] = inst
             return found if all(p.rtsp_path in found for p in plans) else None
         assert stack.wait_for(running, 600, 5), f"not all of {[p.camera_id for p in plans]} reached RUNNING"
         yield plans
@@ -133,7 +133,7 @@ def test_the_ground_station_lists_the_cameras_with_what_runs_on_them(cameras, gs
         assert card["captioning"] is bool(plan.mqtt_topic) and card["mqtt_topic"] == plan.mqtt_topic
         assert card["overlay"] is (plan.overlay) and card["label"] == plan.request["parameters"]["overlay_label"][0]
         if plan.mqtt_topic:
-            assert card["max_new_tokens"] == int(plan.request["parameters"]["captioner_generation_config"].split(",")[0].split("=")[1])
+            assert card["max_new_tokens"] == plan.request["parameters"]["captioner_max_new_tokens"]
 
 
 def test_the_flight_summary_reports_the_captions_with_camera_filter_window_and_pdf(cameras, gs, gs_url, host_ip):

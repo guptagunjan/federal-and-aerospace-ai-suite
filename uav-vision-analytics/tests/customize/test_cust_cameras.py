@@ -33,8 +33,6 @@ def schema_errors(parameters, schema):
         if spec is None:
             problems.append(f"{key}: not a parameter of the pipeline (DLSPS 2.0 ignores it)")
             continue
-        if not spec.get("element"):
-            problems.append(f"{key}: no target element")
         if isinstance(value, list):
             for item in value:
                 if "pattern" in spec.get("items", {}) and not re.search(spec["items"]["pattern"], item):
@@ -94,7 +92,7 @@ def test_every_device_choice_for_a_live_camera_selects_a_realsense_pipeline_or_s
 @pytest.mark.parametrize("tokens", [1, 30, 70, 4096])
 def test_caption_length_choices_are_within_what_the_pipeline_accepts(tokens):
     plan = plan_of(camera("cpu", "cpu", captioning={"enabled": True, "device": "cpu", "max_new_tokens": tokens}))
-    assert plan.request["parameters"]["captioner_generation_config"].startswith(f"max_new_tokens={tokens},")
+    assert plan.request["parameters"]["captioner_max_new_tokens"] == tokens
     assert schema_errors(plan.request["parameters"], VIDEO_PIPELINES[plan.pipeline]) == []
 
 
@@ -118,7 +116,7 @@ def test_camera_names_give_stream_paths_and_topics_the_pipeline_accepts(name):
 def test_own_stream_path_and_topic_are_used_as_given(path, topic):
     plan = plan_of(camera("cpu", "cpu", rtsp_path=path, mqtt_topic=topic))
     assert plan.rtsp_path == path and plan.mqtt_topic == topic
-    assert plan.request["parameters"]["rtsp_location"].endswith("/" + path)
+    assert plan.request["destination"]["frame"]["path"] == path
     assert plan.request["parameters"]["mqtt_topic"] == topic
 
 
@@ -134,12 +132,11 @@ def test_a_caption_topic_outside_the_caption_namespace_is_refused(topic):
         plan_of(camera("cpu", "cpu", mqtt_topic=topic))
 
 
-def test_the_overlay_switch_only_adds_show_roi_none_to_the_watermark_when_off():
+def test_the_overlay_switch_only_sets_overlay_false_on_the_frame_destination_when_off():
     on, off = plan_of(camera("cpu")), plan_of(camera("cpu", overlay=False))
     assert on.overlay is True and off.overlay is False
-    assert on.request["parameters"]["overlay_displ_cfg"] == "thickness=6"
-    assert off.request["parameters"].pop("overlay_displ_cfg") == "thickness=6,show-roi=none"
-    on.request["parameters"].pop("overlay_displ_cfg")
+    assert "overlay" not in on.request["destination"]["frame"]
+    assert off.request["destination"]["frame"].pop("overlay") is False
     assert on.request == off.request
 
 
@@ -182,7 +179,7 @@ def test_own_detection_models_outside_the_models_folder_or_not_openvino_are_refu
 @pytest.mark.parametrize("video", ["a.avi", "my_clip-2.mp4", "x.mkv", "y.ts"])
 def test_own_videos_of_the_supported_kinds_are_accepted(video):
     plan = plan_of(camera("cpu", video=video))
-    assert plan.request["parameters"]["video"] == f"{RES}/videos/{video}"
+    assert plan.request["parameters"]["video"] == video
     assert schema_errors(plan.request["parameters"], VIDEO_PIPELINES[plan.pipeline]) == []
 
 

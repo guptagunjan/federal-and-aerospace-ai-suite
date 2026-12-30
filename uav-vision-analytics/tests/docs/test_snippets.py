@@ -75,6 +75,10 @@ REQUESTS = _requests()
 REQUEST_IDS = [f"{docs.relative(m)}:{n}" for m, n, _, _ in REQUESTS]
 
 
+def _pipeline_text(name):
+    return next(p["pipeline"] for key in va.CONFIG_FILES.values() for p in va.pipeline_config(key) if p["name"] == name)
+
+
 def _schemas_for(name, parameters):
     """The parameter schema of the config that defines `name` and every parameter the request sets."""
     candidates = []
@@ -101,11 +105,10 @@ def test_pipeline_start_requests_in_guides_are_valid(md, line, name, body):
         if spec.get("type") in ("integer", "number"):
             assert spec["minimum"] <= value <= spec.get("maximum", value), f"parameters.{param}={value}"
     destination = body.get("destination") or {}
-    # the pipelines push their own stream (rtsp_location) and publish their own captions: a destination.frame would make the
-    # image replace an appsink the pipeline does not have; only a detection-log file destination is a valid destination
-    assert "frame" not in destination, "destination.frame has no effect: the pipeline pushes its stream through the rtsp_location parameter"
-    location = (body.get("parameters") or {}).get("rtsp_location")
-    assert location is None or re.fullmatch(r"rtsp://mediamtx:8555/[A-Za-z0-9_-]{1,48}", location), location
+    frame = destination.get("frame")
+    if frame:     # the server attaches it to the pipeline's appsink
+        assert frame.get("type") == "rtsp" and re.fullmatch(r"[A-Za-z0-9_-]{1,48}", frame.get("path", "")), frame
+        assert "appsink name=appsink" in _pipeline_text(name), f"{name} has no appsink for a destination.frame"
     assert (destination.get("metadata") or {}).get("type", "file") == "file", "an mqtt metadata destination adds a second, per-frame sink"
     metadata = destination.get("metadata")
     if metadata:                                                  # P1: DLSPS 2.0 validates this path

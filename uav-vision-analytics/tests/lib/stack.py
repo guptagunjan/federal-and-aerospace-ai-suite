@@ -153,10 +153,10 @@ class Dlsps:
             if inst.get("state") not in ("RUNNING", "QUEUED"):
                 continue
             try:
-                params = (self.instance(inst["id"]).get("request") or {}).get("parameters") or {}
+                frame = ((self.instance(inst["id"]).get("request") or {}).get("destination") or {}).get("frame") or {}
             except (requests.RequestException, ValueError):
                 continue
-            if str(params.get("rtsp_location", "")).rsplit("/", 1)[-1].startswith(TEST_PATH_PREFIX):
+            if str(frame.get("path", "")).startswith(TEST_PATH_PREFIX):
                 self.stop(inst["id"])
 
 
@@ -167,22 +167,20 @@ def instance_id(reply) -> str:
 
 
 def pipeline_body(*, path: str, video="uav_sample_front.avi", extra=None) -> dict:
-    """A start request for the file-source pipelines, in the shape the pipeline manager sends.
-
-    DLSPS 2.0 sets whole element properties and applies no schema defaults, so every parameter the pipeline needs is sent,
-    with full paths; the pipeline pushes its own stream to `rtsp_location` (no destination.frame)."""
-    video = video if video.startswith("/") else f"{RESOURCES}/videos/{video}"
-    return {"parameters": {"video": video, "rtsp_location": f"rtsp://mediamtx:8555/{path}",
+    """A start request for the file-source pipelines, in the shape the pipeline manager sends: the stream goes out
+    through destination.frame; the model paths are full paths, the video is a file name."""
+    return {"destination": {"frame": {"type": "rtsp", "path": path, "encode-gop-size": 15, "encode-bitrate": 10_000_000,
+                                 "overlay-properties": {"thickness": 6}}},
+            "parameters": {"video": video,
                            "detection_model": f"{RESOURCES}/models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
-                           "detection_instance_id": "insttest_yolo11s", "overlay_label": ["uav-test"],
-                           "overlay_displ_cfg": "thickness=6", "detection_log_path": "/dev/null", **(extra or {})}}
+                           "detection_instance_id": "insttest_yolo11s", "overlay_label": ["uav-test"], **(extra or {})}}
 
 
 def caption_extra(topic: str, device="cpu", max_new_tokens=30) -> dict:
     """The extra parameters of a captioning pipeline (uav_object_detection_<det>_<cap>), as the pipeline manager sends them."""
     return {"captioner_model_path": f"{RESOURCES}/ov_models/{device}/InternVL2-1B", "captioner_instance_id": f"insttest_vlm_{device}",
             "captioner_prompt": "Describe the scene in one sentence.",
-            "captioner_generation_config": f"max_new_tokens={max_new_tokens},num_beams=1,do_sample=false,temperature=0.1,repetition_penalty=1.1",
+            "captioner_max_new_tokens": max_new_tokens,
             "mqtt_topic": topic, "mqtt_address": "broker:1883"}
 def rtsp_probe(url: str, timeout=15):
     """{'codec_name', 'width', 'height'} of the first video stream, or None."""
