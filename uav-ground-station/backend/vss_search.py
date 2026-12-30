@@ -18,6 +18,7 @@ below except ``/api/search/status`` returns 404.
 """
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import os
@@ -31,11 +32,12 @@ from typing import Any, Optional
 from urllib.parse import quote, unquote, urlencode
 
 import httpx
-import uav_naming
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
+
+import uav_naming
 
 logger = logging.getLogger("viz-backend.vss-search")
 
@@ -400,7 +402,7 @@ async def search_status():
             if status["reachable"]:
                 features = await client.get("/app/features")
                 if features.status_code == 200:
-                    status["search_enabled"] = features.json().get("search") == "FEATURE_ON"
+                    status["search_enabled"] = _json_object(features).get("search") == "FEATURE_ON"
     except (httpx.HTTPError, ValueError) as exc:
         logger.warning("VSS status check failed (%s): %s", VSS_MANAGER_URL, exc)
         status["error"] = "VSS is not reachable"
@@ -439,7 +441,7 @@ async def search(req: SearchRequest):
             for scope in scopes:
                 try:
                     outcomes.append(await _query_scope(client, body, scope))
-                except (HTTPException, httpx.HTTPError) as exc:
+                except (HTTPException, httpx.HTTPError, ValueError) as exc:  # one bad scope must not lose the others
                     outcomes.append(exc)
             failures = [o for o in outcomes if isinstance(o, BaseException)]
             if len(failures) == len(outcomes):
@@ -452,7 +454,7 @@ async def search(req: SearchRequest):
             try:
                 vresp = await client.get("/videos")
                 if vresp.status_code == 200:
-                    videos = {v.get("videoId"): v for v in vresp.json().get("videos", []) if isinstance(v, dict)}
+                    videos = {v.get("videoId"): v for v in _json_object(vresp).get("videos") or [] if isinstance(v, dict)}
             except (httpx.HTTPError, ValueError) as exc:
                 logger.warning("VSS video list lookup failed: %s", exc)
 
@@ -460,7 +462,7 @@ async def search(req: SearchRequest):
             try:
                 sresp = await client.get("/streams")
                 if sresp.status_code == 200:
-                    streams = {s.get("stream_id"): s for s in sresp.json().get("streams", []) if isinstance(s, dict)}
+                    streams = {s.get("stream_id"): s for s in _json_object(sresp).get("streams") or [] if isinstance(s, dict)}
             except (httpx.HTTPError, ValueError) as exc:
                 logger.debug("VSS stream list lookup failed: %s", exc)
     except httpx.HTTPError as exc:
@@ -578,6 +580,8 @@ async def search_video(
         status = upstream.status_code
         await upstream.aclose()
         await client.aclose()
+        if status == 416:  # a Range past the end of the clip: the browser's request, not the store, is wrong
+            raise HTTPException(status_code=416, detail="Requested range not satisfiable")
         raise HTTPException(status_code=404 if status in (403, 404) else 502, detail="Video not available")
 
     out_headers = {k: upstream.headers[k] for k in _PASSTHROUGH_VIDEO_HEADERS if k in upstream.headers}
@@ -674,6 +678,10 @@ async def _run_ffmpeg(args: list, stdin_data: Optional[bytes] = None, timeout: f
         proc.kill()
         await proc.wait()
         raise RuntimeError(f"ffmpeg timed out after {timeout:.0f}s") from None
+    except asyncio.CancelledError:  # the request went away: do not leave ffmpeg transcoding for nobody
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        raise
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg exited {proc.returncode}: {err.decode(errors='replace').strip()[-300:]}")
     return out
@@ -751,16 +759,17 @@ async def _ensure_preview(path: str) -> Path:
                         timeout=PREVIEW_TIMEOUT_SECONDS,
                     )
                     os.replace(part, out)
-            _prune_preview_cache()
+            _prune_preview_cache(keep=out)
             return out
     finally:
         if not lock.locked():
             _preview_locks.pop(key, None)
 
 
-def _prune_preview_cache() -> None:
+def _prune_preview_cache(keep: Optional[Path] = None) -> None:
+    """Delete the oldest previews until the cache fits VSS_PREVIEW_CACHE_MB; never `keep`, the one about to be served."""
     try:
-        files = sorted(VSS_PREVIEW_CACHE_DIR.glob("*.mp4"), key=lambda f: f.stat().st_mtime)
+        files = sorted((f for f in VSS_PREVIEW_CACHE_DIR.glob("*.mp4") if f != keep), key=lambda f: f.stat().st_mtime)
         total = sum(f.stat().st_size for f in files)
         limit = VSS_PREVIEW_CACHE_MB * 1024 * 1024
         while files and total > limit:
@@ -880,9 +889,15 @@ def _cap_per_camera(results: list, limit: int) -> list:
     return kept
 
 
+def _json_object(resp: httpx.Response) -> dict:
+    """The JSON object of a reply; {} for any other JSON value (raises ValueError for a body that is not JSON)."""
+    data = resp.json()
+    return data if isinstance(data, dict) else {}
+
+
 def _upstream_message(resp: httpx.Response) -> str:
     try:
-        data = resp.json()
+        data = _json_object(resp)
         msg = data.get("message") or data.get("detail") or data.get("error")
         if isinstance(msg, list):
             msg = "; ".join(str(m) for m in msg)

@@ -34,7 +34,9 @@ A hand-registered ``uav-<host_tag>--<camera>`` stream is adopted instead of
 duplicated. The older, pre-multi-UAV convention (bare ``uav-<camera>``, no
 embedded host) is still recognized and reconciled, it just can't be
 attributed to a specific host for search scoping (see
-uav_naming.LEGACY_NAME). Other VSS streams are never touched. Deregistering
+uav_naming.LEGACY_NAME). A stream under any other name that reads the same
+RTSP URL as a tracked camera is deregistered (it would hold a live-stream slot
+and keep that camera's feed queued); other VSS streams are never touched. Deregistering
 keeps the already-indexed footage and embeddings (no purge).
 
 Routes:
@@ -51,10 +53,11 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
 
 import httpx
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field, field_validator
+
 import uav_naming
 import vss_search
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
 
 logger = logging.getLogger("viz-backend.vss-live-sync")
 
@@ -120,6 +123,12 @@ class LiveSyncRequest(BaseModel):
     # actually looking at.
     background: bool = False
 
+    @field_validator("host")
+    @classmethod
+    def _canonical_host(cls, value: str) -> str:
+        """Host names are case-insensitive; one spelling per host keeps its stream names and RTSP URLs consistent."""
+        return value.lower()
+
 
 def _host_status(host: str) -> dict:
     state = _hosts.get(host, {})
@@ -166,6 +175,12 @@ def _summary(stream: dict, host: Optional[str]) -> dict:
         "last_error": stream.get("last_error"),
         "embeddings_created": stats.get("embeddings_created"),
     }
+
+
+def _stream_list(listing: Any) -> list:
+    """The stream records of a GET /streams reply; [] for a reply of any other shape."""
+    streams = listing.get("streams") if isinstance(listing, dict) else None
+    return [s for s in streams if isinstance(s, dict)] if isinstance(streams, list) else []
 
 
 async def _call(client: httpx.AsyncClient, method: str, url: str, **kwargs) -> Any:
@@ -288,8 +303,7 @@ async def _reconcile(client: httpx.AsyncClient, hosts: list, detections: list) -
     """One reconciliation pass over every tracked host; see the module docstring.
     Streams are paused first, then feeds are started host by host (the tab being
     viewed first) while VSS has free live-stream slots; the rest wait as "queued"."""
-    listing = await _call(client, "GET", "/streams")
-    streams = [s for s in (listing or {}).get("streams", []) if isinstance(s, dict)]
+    streams = _stream_list(await _call(client, "GET", "/streams"))
     now = time.monotonic()
     plans = [_plan_host(h, d, streams, now) for h, d in zip(hosts, detections, strict=True) if h in _hosts]
     free = LIVE_STREAM_MAX - sum(1 for s in streams if s.get("state") in ACTIVE_STATES)
@@ -371,8 +385,7 @@ async def _reconcile(client: httpx.AsyncClient, hosts: list, detections: list) -
                 else:
                     errors[host].append(str(exc))
 
-    listing = await _call(client, "GET", "/streams")
-    fresh = [s for s in (listing or {}).get("streams", []) if isinstance(s, dict)]
+    fresh = _stream_list(await _call(client, "GET", "/streams"))
     _capacity["active"] = sum(1 for s in fresh if s.get("state") in ACTIVE_STATES)
     stamp = datetime.now(timezone.utc).isoformat()
     for plan in plans:
@@ -496,9 +509,8 @@ async def live_sync_stop(req: Optional[LiveSyncRequest] = None):
             # footage already indexed stays put but new indexing stops.
             async with _lock, vss_search._client(timeout=20.0) as client:
                 try:
-                    listing = await _call(client, "GET", "/streams")
-                    for stream in (listing or {}).get("streams", []):
-                        name = stream.get("stream_name") if isinstance(stream, dict) else None
+                    for stream in _stream_list(await _call(client, "GET", "/streams")):
+                        name = stream.get("stream_name")
                         if name and uav_naming.is_managed_name(name) and _is_managed_for_host(name, host) and stream.get("state") not in IDLE_STATES:
                             await _call(client, "PATCH", f"/streams/{stream['stream_id']}", json={"state": "paused"})
                 except (RuntimeError, httpx.HTTPError) as exc:

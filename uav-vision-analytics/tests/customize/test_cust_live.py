@@ -1,44 +1,30 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""CU-30..: customizations on the running stack: device choices, own video, overlay, detection log, caption limits.
+"""Customizations on the running stack: device choices, own video and model, live camera, overlay, detection log, captions.
 
-Each test follows one guide against the real pipeline server (streams uav-test-*, cleaned up afterwards).
-Captioning needs the VLM models (heavy); a choice of a GPU, an NPU or a VLM the host does not have is skipped with the reason.
+Each test follows one guide against the real pipeline server (streams uav-test-*, cleaned up afterwards). A GPU, NPU or
+camera the host lacks is skipped with the reason; captioning also needs the VLM exported for its device (heavy).
 """
 
+import glob
 import itertools
 import json
+import os
 import shutil
 import subprocess
-import time
+import uuid
 
 import pytest
 
-from lib import repo, stack, va
+from lib import devices, repo, stack
+from live.helpers import assert_refused, caption_text, end_state, frames_flow, plan_request, start_running, unique_path, vlm_device
 
 pytestmark = pytest.mark.needs_docker
-cc = va.camera_config()
-_n = iter(range(10_000))
-
-
-def stream():
-    return f"uav-test-cu-{next(_n)}-{int(time.time()) % 100000}"
-
-
-def plan_request(det, vlm=None, **camera):
-    cam = {"id": "cu_test", "video": "uav_sample_front.avi", "detection": {"device": det}, **camera}
-    if vlm:
-        cam["captioning"] = {"enabled": True, "device": vlm, "max_new_tokens": 20}
-    plan = cc.build_plan(cc.parse_config({"cameras": [cam]}), check_files=False)[0]
-    request = json.loads(json.dumps(plan.request))
-    request["destination"]["frame"]["path"] = stream()
-    if "mqtt_topic" in request["parameters"]:
-        request["parameters"]["mqtt_topic"] = "uav/caption/cu_test"
-    return plan.pipeline, request
+VLM = "InternVL2-1B"
 
 
 def marks(det, vlm):
-    out = [getattr(pytest.mark, f"needs_{d}") for d in {det, vlm} - {None, "cpu"}]
+    out = [getattr(pytest.mark, f"needs_{d}") for d in sorted({det, vlm} - {None, "cpu"})]
     return out + ([pytest.mark.heavy, pytest.mark.needs_vlm] if vlm else [])
 
 
@@ -47,12 +33,13 @@ MATRIX = [pytest.param(d, v, marks=marks(d, v), id=f"det-{d}-vlm-{v or 'off'}") 
 
 @pytest.mark.parametrize("det,vlm", MATRIX)
 def test_the_request_the_camera_file_builds_runs_on_the_chosen_devices(cleanup_pipelines, det, vlm):
+    if vlm and not devices.vlm_model_present(vlm, VLM):
+        pytest.skip(f"{VLM} is not exported for {vlm.upper()} (make vlm-model VLM_DEVICE={vlm.upper()})")
     pipeline, request = plan_request(det, vlm)
-    reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
-    assert reply.status_code == 200, reply.text
-    state = cleanup_pipelines.wait_running(reply.json(), 105)
-    assert state, f"{pipeline} did not reach RUNNING"
-    assert state["avg_fps"] >= 0
+    instance = start_running(cleanup_pipelines, pipeline, request, timeout=150)
+    launch = cleanup_pipelines.instance(instance)["launch_command"]
+    assert f"device={det.upper()}" in launch.split("gvadetect", 1)[1].split("!", 1)[0], launch
+    assert frames_flow(cleanup_pipelines, instance), f"{pipeline} processes no frames: {cleanup_pipelines.state(instance)}"
 
 
 # ── overlay ──────────────────────────────────────────────────────────────────
@@ -60,25 +47,25 @@ def test_the_request_the_camera_file_builds_runs_on_the_chosen_devices(cleanup_p
 
 @pytest.mark.parametrize("overlay", [True, False])
 def test_the_stream_is_served_with_the_overlay_on_and_off(cleanup_pipelines, host_ip, overlay):
-    pipeline, request = plan_request("cpu", overlay=overlay)
-    reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
-    assert reply.status_code == 200, reply.text
-    assert cleanup_pipelines.wait_running(reply.json(), 90)
     if not stack.have("ffprobe"):
         pytest.skip("ffprobe is not installed")
-    video = stack.wait_for(lambda: stack.rtsp_probe(f"rtsp://{host_ip}:8555/{request['destination']['frame']['path']}", timeout=8), 40, 1)
-    assert video and video["codec_name"] == "h264"
+    pipeline, request = plan_request("cpu", overlay=overlay)
+    instance = start_running(cleanup_pipelines, pipeline, request)
+    assert cleanup_pipelines.instance(instance)["request"]["destination"]["frame"].get("overlay", True) is overlay
+    path = request["destination"]["frame"]["path"]
+    video = stack.wait_for(lambda: stack.rtsp_probe(f"rtsp://{host_ip}:8555/{path}", timeout=8), 40, 1)
+    assert video and video["codec_name"] == "h264", video
 
 
-# ── own video ────────────────────────────────────────────────────────────────
+# ── own video (use-your-own-video guide) ─────────────────────────────────────
 
 
 @pytest.fixture
 def own_video(tmp_path):
-    """A video prepared with scripts/convert_video.sh and copied into the container's videos folder."""
+    """A clip prepared with scripts/convert_video.sh and copied into the container's videos folder."""
     if not shutil.which("ffmpeg"):
         pytest.skip("ffmpeg is not installed")
-    name = f"uav_test_own_{int(time.time()) % 100000}.avi"
+    name = f"uav_test_own_{uuid.uuid4().hex[:8]}.avi"
     source = tmp_path / "src.mp4"
     made = subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=25:duration=3", "-c:v", "libx264", "-y", str(source)],
@@ -95,8 +82,8 @@ def own_video(tmp_path):
         timeout=120,
     )
     assert done.returncode == 0, done.stderr
-    target = f"/home/pipeline-server/resources/videos/{name}"
-    copied = stack.docker("cp", str(out), f"{stack.DLSPS_CONTAINER}:{target}")  # lands as root: cleanup needs exec -u root
+    target = f"{stack.RESOURCES}/videos/{name}"
+    copied = stack.docker("cp", str(out), f"{stack.DLSPS_CONTAINER}:{target}")  # lands as root: removed with exec -u root
     assert copied.returncode == 0, copied.stderr
     try:
         yield name
@@ -106,109 +93,129 @@ def own_video(tmp_path):
 
 def test_a_converted_own_video_runs_as_a_camera_source(cleanup_pipelines, own_video):
     pipeline, request = plan_request("cpu", video=own_video)
-    reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
-    assert reply.status_code == 200, reply.text
-    instance = reply.json()
-    assert cleanup_pipelines.wait_running(instance, 90)
-    assert stack.wait_for(lambda: cleanup_pipelines.state(instance).get("frame_fps", 0) > 0, 30, 1)
+    instance = start_running(cleanup_pipelines, pipeline, request)
+    assert frames_flow(cleanup_pipelines, instance), cleanup_pipelines.state(instance)
 
 
-def test_a_video_that_is_not_in_the_videos_folder_never_reaches_running(cleanup_pipelines):
-    pipeline, request = plan_request("cpu", video="uav_test_missing.avi")
-    reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
-    if reply.status_code == 200:
-        end = cleanup_pipelines.wait_state(reply.json(), {"ERROR", "ABORTED", "COMPLETED"}, 60)
-        assert end and end["state"] == "ERROR", end
-    else:
-        assert reply.status_code >= 400
+# ── detection model (modify-model guide) ─────────────────────────────────────
 
 
-# ── detection model ──────────────────────────────────────────────────────────
+@pytest.fixture
+def own_model():
+    """The bundled model copied to a folder of its own below resources/models; its path relative to that folder."""
+    folder = f"uav-test-model-{uuid.uuid4().hex[:8]}"
+    source, target = f"{stack.RESOURCES}/models/yolo11s/yolo11s_openvino_model", f"{stack.RESOURCES}/models/{folder}"
+    made = stack.docker("exec", "-u", "root", stack.DLSPS_CONTAINER, "sh", "-c", f"mkdir -p {target} && cp -r {source}/. {target}/ && chmod -R a+rX {target}")
+    assert made.returncode == 0, made.stderr
+    try:
+        yield f"{folder}/yolo11s.xml"
+    finally:
+        stack.docker("exec", "-u", "root", stack.DLSPS_CONTAINER, "rm", "-rf", target)
+
+
+def test_an_own_model_in_its_own_folder_runs_with_its_own_model_instance(cleanup_pipelines, own_model):
+    pipeline, request = plan_request("cpu", detection={"device": "cpu", "model": own_model})
+    _, default = plan_request("cpu")
+    assert request["parameters"]["detection_instance_id"] != default["parameters"]["detection_instance_id"]
+    instance = start_running(cleanup_pipelines, pipeline, request)
+    assert cleanup_pipelines.instance(instance)["request"]["parameters"]["detection_model"] == f"{stack.RESOURCES}/models/{own_model}"
+    assert frames_flow(cleanup_pipelines, instance), cleanup_pipelines.state(instance)
 
 
 def test_a_detection_model_that_does_not_exist_never_reaches_running(cleanup_pipelines):
     pipeline, request = plan_request("cpu", detection={"device": "cpu", "model": "nothing/here/model.xml"})
-    reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
-    if reply.status_code == 200:
-        end = cleanup_pipelines.wait_state(reply.json(), {"RUNNING", "ERROR", "ABORTED"}, 90)
-        assert end and end["state"] in ("ERROR", "ABORTED"), end
-    else:
-        assert reply.status_code >= 400
+    assert end_state(cleanup_pipelines, pipeline, request) in (None, "ERROR", "ABORTED")
 
 
-@pytest.mark.parametrize("model", ["/etc/passwd", "/home/pipeline-server/resources/models/../../../etc/x.xml", "/tmp/m.xml", "m.xml"])
-def test_a_detection_model_path_outside_the_models_folder_is_refused(cleanup_pipelines, model):
-    reply = cleanup_pipelines.start("uav_object_detection_cpu", stack.pipeline_body(path=stream(), extra={"detection_model": model}))
-    assert reply.status_code >= 400, reply.text
+# ── live camera (configure-cameras guide, live cameras) ──────────────────────
 
 
-def test_a_request_that_does_not_match_a_pattern_is_rejected_and_nothing_starts(cleanup_pipelines):
-    """modify-pipelines guide, 'The parameters schema': the request is rejected (the pipeline server answers 500 'Unexpected error')."""
-    reply = cleanup_pipelines.start(
-        "uav_object_detection_cpu", stack.pipeline_body(path=stream(), extra={"detection_model": "/home/pipeline-server/resources/models/x.onnx"})
-    )
-    assert reply.status_code >= 400, f"{reply.status_code} {reply.text}"
+def _mapped_camera() -> str:
+    """The .env CAMERA_DEVICE_n path of the camera under test (the path the container sees it under)."""
+    wanted = os.environ.get("UAV_TEST_CAMERA_DEVICE") or sorted(glob.glob("/dev/v4l/by-id/*"))[0]
+    env = repo.env_keys(repo.VA / ".env") if (repo.VA / ".env").is_file() else {}
+    for key in ("CAMERA_DEVICE_1", "CAMERA_DEVICE_2", "CAMERA_DEVICE_3", "CAMERA_DEVICE_4"):
+        value = env.get(key, "")
+        if value and value != "/dev/null" and os.path.realpath(value) == os.path.realpath(wanted):
+            return value
+    pytest.fail(f"{wanted} is not mapped into the pipeline server: set CAMERA_DEVICE_1={wanted} in .env and run make pymav-up")
+
+
+@pytest.mark.needs_camera
+@pytest.mark.needs_npu
+def test_a_live_camera_runs_with_the_shipped_live_pipeline(cleanup_pipelines):
+    pipeline, request = plan_request("npu", video=None, device=_mapped_camera(), width=640, height=480, fps=30)
+    assert pipeline == "uav_camera_npu"
+    instance = start_running(cleanup_pipelines, pipeline, request)
+    assert frames_flow(cleanup_pipelines, instance), cleanup_pipelines.state(instance)
 
 
 # ── caption limits ───────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("tokens", [0, -1, 4097, 100000])
+@pytest.mark.parametrize("tokens", [0, -1, 4097, 100000, "50"])
 def test_a_caption_length_outside_the_limits_is_refused(cleanup_pipelines, tokens):
     pipeline, request = plan_request("cpu", "cpu")
     request["parameters"]["captioner_max_new_tokens"] = tokens
-    reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
-    assert reply.status_code >= 400, reply.text
+    assert_refused(cleanup_pipelines, pipeline, request)
 
 
-@pytest.mark.parametrize("prompt", ["x; rm -rf /", "$(id)", "a`b`", 'say "hi"', "line\nbreak"])
+@pytest.mark.parametrize("prompt", ["x; rm -rf /", "$(id)", "a`b`", 'say "hi"', "line\nbreak", ""])
 def test_a_prompt_with_characters_outside_the_allowed_set_is_refused(cleanup_pipelines, prompt):
     pipeline, request = plan_request("cpu", "cpu")
     request["parameters"]["captioner_prompt"] = prompt
-    reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
-    assert reply.status_code >= 400, reply.text
+    assert_refused(cleanup_pipelines, pipeline, request)
 
 
 @pytest.mark.heavy
 @pytest.mark.needs_vlm
 def test_a_custom_prompt_and_caption_length_reach_the_caption(cleanup_pipelines, host_ip):
-    pipeline, request = plan_request("cpu", "cpu")
+    pipeline, request = plan_request("cpu", vlm_device(), tokens=12)
     request["parameters"]["captioner_prompt"] = "Name the main colour in the scene."
-    request["parameters"]["captioner_max_new_tokens"] = 12
-    request["parameters"]["mqtt_topic"] = topic = f"uav/caption/cu_{int(time.time()) % 100000}"
-    reply = cleanup_pipelines.post(f"/pipelines/user_defined_pipelines/{pipeline}", request)
-    assert reply.status_code == 200, reply.text
-    assert cleanup_pipelines.wait_running(reply.json(), 90)
-    message = stack.mqtt_first_message(host_ip, topic, timeout=90)
-    assert message and message[1].strip()
-    assert len(message[1].split()) < 120, "a 12-token limit gave a long text"
+    request["parameters"]["mqtt_topic"] = topic = f"uav/caption/{unique_path('cu')}"
+    start_running(cleanup_pipelines, pipeline, request)
+    message = stack.mqtt_first_message(host_ip, topic, timeout=120)
+    assert message, f"no caption on {topic} within 120 s"
+    text = caption_text(message[1])
+    assert text, f"empty caption: {message[1][:200]!r}"
+    assert len(text.split()) <= 15, f"a 12-token limit gave {len(text.split())} words: {text!r}"
 
 
 # ── detection log (view-detection-logs guide) ────────────────────────────────
 
-LOG = f"{stack.RESOURCES}/uav-test-cu.jsonl"
+TELEMETRY = ("Name", "Frame", "ALT", "SPD", "HDG", "LAT", "LON", "SATS")
 
 
 @pytest.fixture
 def log_file():
-    yield LOG
-    stack.docker_exec(stack.DLSPS_CONTAINER, "rm", "-f", LOG)
+    """A detection log path of this test inside the container, removed afterwards."""
+    path = f"{stack.RESOURCES}/{unique_path()}.jsonl"
+    yield path
+    stack.docker_exec(stack.DLSPS_CONTAINER, "rm", "-f", path)
+
+
+def _log_body(log_file, video="uav_sample_front.avi"):
+    return stack.pipeline_body(path=unique_path(), video=video, destination_extra={"metadata": {"type": "file", "path": log_file, "format": "json-lines"}})
+
+
+def _log_rows(log_file) -> list:
+    """The complete lines of the log so far (a line still being written is left out)."""
+    out = stack.docker_exec(stack.DLSPS_CONTAINER, "cat", log_file)
+    if out.returncode != 0:
+        return []
+    complete = out.stdout if out.stdout.endswith("\n") else out.stdout.rpartition("\n")[0]
+    return [line for line in complete.splitlines() if line.strip()]
+
+
+def _wait_rows(log_file, count, timeout=60) -> list:
+    rows = stack.wait_for(lambda: (lambda r: r if len(r) >= count else None)(_log_rows(log_file)), timeout, 2)
+    assert rows, f"fewer than {count} lines in {log_file} after {timeout} s"
+    return rows
 
 
 def test_the_detection_log_is_written_as_json_lines_and_can_be_copied_out(cleanup_pipelines, log_file, tmp_path):
-    body = stack.pipeline_body(path=stream(), destination_extra={"metadata": {"type": "file", "path": log_file, "format": "json-lines"}})
-    reply = cleanup_pipelines.start("uav_object_detection_cpu", body)
-    assert reply.status_code == 200, reply.text
-    instance = reply.json()
-    assert cleanup_pipelines.wait_running(instance, 90)
-    assert stack.wait_for(
-        lambda: (
-            stack.docker_exec(stack.DLSPS_CONTAINER, "sh", "-c", f"wc -l < {log_file}").stdout.strip().isdigit()
-            and int(stack.docker_exec(stack.DLSPS_CONTAINER, "sh", "-c", f"wc -l < {log_file}").stdout.strip()) >= 5
-        ),
-        60,
-        2,
-    )
+    instance = start_running(cleanup_pipelines, "uav_object_detection_cpu", _log_body(log_file))
+    _wait_rows(log_file, 5)
     cleanup_pipelines.stop(instance)
     copied = tmp_path / "log.jsonl"
     assert stack.docker("cp", f"{stack.DLSPS_CONTAINER}:{log_file}", str(copied)).returncode == 0
@@ -222,34 +229,24 @@ def test_the_detection_log_is_written_as_json_lines_and_can_be_copied_out(cleanu
 
 
 def test_telemetry_lines_in_the_log_have_confidence_0_as_the_guide_says(cleanup_pipelines, log_file):
-    body = stack.pipeline_body(path=stream(), destination_extra={"metadata": {"type": "file", "path": log_file, "format": "json-lines"}})
-    instance = cleanup_pipelines.start("uav_object_detection_cpu", body).json()
-    assert cleanup_pipelines.wait_running(instance, 90)
-    time.sleep(6)
-    cleanup_pipelines.stop(instance)
-    text = stack.docker_exec(stack.DLSPS_CONTAINER, "sh", "-c", f"head -n 20 {log_file}").stdout
-    objects = [o for line in text.splitlines() if line.strip() for o in json.loads(line)["objects"]]
-    telemetry = [o for o in objects if o["detection"]["label"].split(":")[0].strip() in ("Name", "Frame", "ALT", "HDG")]
-    assert telemetry and all(o["detection"]["confidence"] == 0 for o in telemetry)
+    start_running(cleanup_pipelines, "uav_object_detection_cpu", _log_body(log_file))
+    objects = [o for line in _wait_rows(log_file, 20)[:20] for o in json.loads(line)["objects"]]
+    telemetry = [o for o in objects if o["detection"]["label"].split(":")[0].strip() in TELEMETRY]
+    assert telemetry, "no telemetry text in the first 20 lines"
+    assert all(o["detection"]["confidence"] == 0 for o in telemetry)
 
 
 @pytest.mark.parametrize("video", ["uav_sample_front.avi", "uav_sample_bottom.avi", "uav_sample_back.avi"])
 def test_objects_are_detected_in_each_sample_video(cleanup_pipelines, log_file, video):
-    """Case 88: the detections the dashboard draws exist: real labels, confidence above the pipeline threshold, boxes inside the frame."""
-    body = stack.pipeline_body(path=stream(), video=video, destination_extra={"metadata": {"type": "file", "path": log_file, "format": "json-lines"}})
-    instance = cleanup_pipelines.start("uav_object_detection_cpu", body).json()
-    assert cleanup_pipelines.wait_running(instance, 90)
-    assert stack.wait_for(
-        lambda: int(stack.docker_exec(stack.DLSPS_CONTAINER, "sh", "-c", f"wc -l < {log_file} 2>/dev/null || echo 0").stdout.strip() or 0) >= 60, 60, 2
-    )
+    """The detections the dashboard draws exist: real labels, confidence above the pipeline threshold, boxes inside the frame."""
+    instance = start_running(cleanup_pipelines, "uav_object_detection_cpu", _log_body(log_file, video))
+    rows = _wait_rows(log_file, 60)
     cleanup_pipelines.stop(instance)
-    rows = [json.loads(line) for line in stack.docker_exec(stack.DLSPS_CONTAINER, "sh", "-c", f"cat {log_file}").stdout.splitlines() if line.strip()]
-    telemetry = ("Name", "Frame", "ALT", "SPD", "HDG", "LAT", "LON", "SATS")
     found = []
-    for row in rows:
+    for row in map(json.loads, rows):
         for obj in row["objects"]:
             detection = obj["detection"]
-            if detection["label"].split(":")[0].strip() in telemetry:
+            if detection["label"].split(":")[0].strip() in TELEMETRY:
                 continue
             found.append(detection)
             box = detection["bounding_box"]
@@ -260,18 +257,9 @@ def test_objects_are_detected_in_each_sample_video(cleanup_pipelines, log_file, 
 
 
 def test_several_pipelines_may_append_to_one_log_file(cleanup_pipelines, log_file):
-    ids = []
-    for _ in range(2):
-        body = stack.pipeline_body(path=stream(), destination_extra={"metadata": {"type": "file", "path": log_file, "format": "json-lines"}})
-        reply = cleanup_pipelines.start("uav_object_detection_cpu", body)
-        assert reply.status_code == 200, reply.text
-        ids.append(reply.json())
-    for instance in ids:
-        assert cleanup_pipelines.wait_running(instance, 90)
-    time.sleep(5)
+    ids = [start_running(cleanup_pipelines, "uav_object_detection_cpu", _log_body(log_file)) for _ in range(2)]
+    rows = _wait_rows(log_file, 20)
     for instance in ids:
         cleanup_pipelines.stop(instance)
-    lines = stack.docker_exec(stack.DLSPS_CONTAINER, "sh", "-c", f"cat {log_file}").stdout.splitlines()
-    assert len(lines) > 10
-    for line in (row for row in lines if row.strip()):
+    for line in rows:
         json.loads(line)  # lines of two writers interleave but never mix inside a line

@@ -14,10 +14,11 @@
 #             workflows (make lint). Fails on any formatting difference; `make fmt` fixes it.
 #
 #   pr-suite  Offline tests (no GPU, NPU or camera): static, docs, skills, unit and
-#             package. The package tests build uav-mission-apps.zip, check what is in
-#             it, unzip it and run `make init` in both apps. Takes about a minute.
+#             package, with line coverage. The package tests build uav-mission-apps.zip,
+#             check what is in it, unzip it and run `make init` in both apps. About a minute.
 #
-#   e2e       The user journey of the guides, on a CPU-only runner: build the ZIP,
+#   e2e       Skipped when only guides or skills changed (Markdown, docs/, .github/skills/).
+#             The user journey of the guides, on a CPU-only runner: build the ZIP,
 #             unzip it, `make init`, build the detection model, start the vision
 #             analytics stack, run one pipeline and read its RTSP stream, start the
 #             ground station and check the stream is on the dashboard relay.
@@ -32,7 +33,7 @@
 # with the guides' own curl command, so a broken release shows up without waiting for the next PR.
 #
 # The live tests against a running stack run when the label `run-live-tests` is
-# added to the pull request: see uav-live-tests.yaml.
+# on the pull request: see uav-live-tests.yaml.
 # =============================================================================
 
 name: "UAV tests"
@@ -68,17 +69,15 @@ jobs:
       pull-requests: read
     outputs:
       uav: ${{ steps.mode.outputs.uav }}
+      runtime: ${{ steps.mode.outputs.runtime }}
       package: ${{ steps.mode.outputs.package }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@8edcb1bdb4e267140fa742c62e395cd74f332709
-        with:
-          persist-credentials: false
-
+      # For a pull request the filter asks the GitHub API for the changed files: no checkout needed.
       - id: filter
         if: github.event_name == 'pull_request'
         uses: dorny/paths-filter@de90cc6fb38fc0963ad72b210f1f284cd68cea36
         with:
+          list-files: json
           filters: |
             uav:
               - 'uav-mission-compute-sdk/**'
@@ -87,16 +86,24 @@ jobs:
               - 'Makefile'
               - '.github/workflows/uav-*.yaml'
 
+      # runtime=false when only guides or skills changed (Markdown, docs/, .github/skills/): the docs and skills tiers of
+      # pr-suite check those; the e2e journey runs only for a change that can alter what gets installed and run.
       - id: mode
         env:
           EVENT: ${{ github.event_name }}
           FILTERED: ${{ steps.filter.outputs.uav }}
+          FILES: ${{ steps.filter.outputs.uav_files }}
           CHOSEN: ${{ inputs.package }}
         run: |
           case "$EVENT" in
-            pull_request) echo "uav=${FILTERED:-false}" >> "$GITHUB_OUTPUT"; echo "package=built" >> "$GITHUB_OUTPUT" ;;
-            schedule) echo "uav=true" >> "$GITHUB_OUTPUT"; echo "package=published" >> "$GITHUB_OUTPUT" ;;
-            *) echo "uav=true" >> "$GITHUB_OUTPUT"; echo "package=${CHOSEN:-built}" >> "$GITHUB_OUTPUT" ;;
+            pull_request)
+              runtime=false
+              while IFS= read -r file; do
+                case "$file" in *.md | */docs/* | */.github/skills/*) ;; *) runtime=true; break ;; esac
+              done < <(jq -r '.[]' <<< "${FILES:-[]}")
+              { echo "uav=${FILTERED:-false}"; echo "runtime=$runtime"; echo "package=built"; } >> "$GITHUB_OUTPUT" ;;
+            schedule) { echo "uav=true"; echo "runtime=true"; echo "package=published"; } >> "$GITHUB_OUTPUT" ;;
+            *) { echo "uav=true"; echo "runtime=true"; echo "package=${CHOSEN:-built}"; } >> "$GITHUB_OUTPUT" ;;
           esac
 
   lint:
@@ -115,6 +122,8 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: uav-vision-analytics/tests/requirements*.txt
 
       - name: Lint
         run: make -C uav-vision-analytics/tests lint
@@ -135,12 +144,11 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: uav-vision-analytics/tests/requirements*.txt
 
-      - name: Run the PR suite
-        run: make -C uav-vision-analytics/tests test
-
-      - name: Report the coverage of the applications' Python code
-        run: make -C uav-vision-analytics/tests test-coverage
+      - name: Run the PR suite, with the line coverage of the applications' Python code
+        run: make -C uav-vision-analytics/tests test COVERAGE=1
 
       - name: Upload the test report
         if: always()
@@ -153,7 +161,7 @@ jobs:
   e2e:
     name: End to end (ZIP, make init, pipeline, dashboard stream)
     needs: changes
-    if: needs.changes.outputs.uav == 'true'
+    if: needs.changes.outputs.runtime == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -184,6 +192,8 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: uav-vision-analytics/tests/requirements*.txt
 
       - name: Install ffmpeg (stream probe) and a browser (dashboard check)
         run: |
@@ -239,12 +249,15 @@ jobs:
       - name: Require the UAV tests to pass when they were needed
         env:
           NEEDED: ${{ needs.changes.outputs.uav }}
+          RUNTIME: ${{ needs.changes.outputs.runtime }}
           CHANGES: ${{ needs.changes.result }}
           LINT: ${{ needs.lint.result }}
           SUITE: ${{ needs.pr-suite.result }}
           E2E: ${{ needs.e2e.result }}
         run: |
-          echo "changes=$CHANGES uav-needed=$NEEDED lint=$LINT pr-suite=$SUITE e2e=$E2E"
+          echo "changes=$CHANGES uav-needed=$NEEDED runtime=$RUNTIME lint=$LINT pr-suite=$SUITE e2e=$E2E"
           [[ "$CHANGES" == "success" ]] || { echo "::error::could not detect the changed files"; exit 1; }
           if [[ "$NEEDED" != "true" ]]; then echo "No UAV file changed: nothing to test."; exit 0; fi
-          [[ "$LINT" == "success" && "$SUITE" == "success" && "$E2E" == "success" ]] || { echo "::error::UAV tests did not pass"; exit 1; }
+          [[ "$LINT" == "success" && "$SUITE" == "success" ]] || { echo "::error::UAV lint or PR suite did not pass"; exit 1; }
+          if [[ "$RUNTIME" != "true" ]]; then echo "Only guides or skills changed: the e2e journey was not needed."; exit 0; fi
+          [[ "$E2E" == "success" ]] || { echo "::error::UAV end-to-end journey did not pass"; exit 1; }

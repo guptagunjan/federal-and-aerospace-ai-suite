@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""GS-15: the streams of the ground-station backend (metrics, captions), TLS settings, session keep-warm, pipeline lookups."""
+"""The streams of the ground-station backend (metrics, captions), TLS settings, session keep-warm, pipeline lookups."""
 
 import asyncio
 import json
@@ -155,9 +155,8 @@ def test_a_status_error_is_raised_for_the_caller(monkeypatch):
 # ── keeping the caption subscribers warm ───────────────────────────────────────
 
 
-def test_every_connected_host_with_captions_is_kept_warm_and_a_down_host_is_skipped(monkeypatch):
+def test_every_connected_host_with_captions_is_kept_warm_and_a_down_host_is_skipped(monkeypatch, patch_asyncio):
     noted, sleeps = [], []
-    main._sessions.clear()
     main._sessions.update({"10.0.0.1": {}, "10.0.0.2": {}})
     monkeypatch.setattr(main, "_remote_base", lambda host: f"http://{host}")
 
@@ -181,15 +180,13 @@ def test_every_connected_host_with_captions_is_kept_warm_and_a_down_host_is_skip
         raise asyncio.CancelledError
 
     monkeypatch.setattr(main.caption_log, "note_active", note)
-    monkeypatch.setattr(main.asyncio, "sleep", stop_after_one)
+    patch_asyncio(main, sleep=stop_after_one)
     with pytest.raises(asyncio.CancelledError):
         run(main._sessions_keepwarm_loop())
-    main._sessions.clear()
     assert noted == [("10.0.0.1", "front", "uav/caption/front")] and sleeps == [main._SESSION_KEEPWARM_INTERVAL_SECONDS]
 
 
-def test_an_unexpected_error_does_not_end_the_keep_warm_loop(monkeypatch, caplog):
-    main._sessions.clear()
+def test_an_unexpected_error_does_not_end_the_keep_warm_loop(monkeypatch, caplog, patch_asyncio):
     main._sessions["10.0.0.1"] = {}
     rounds = []
 
@@ -202,10 +199,9 @@ def test_an_unexpected_error_does_not_end_the_keep_warm_loop(monkeypatch, caplog
             raise asyncio.CancelledError
 
     monkeypatch.setattr(main, "_instances_with_requests", explode)
-    monkeypatch.setattr(main.asyncio, "sleep", stop_on_second)
+    patch_asyncio(main, sleep=stop_on_second)
     with pytest.raises(asyncio.CancelledError):
         run(main._sessions_keepwarm_loop())
-    main._sessions.clear()
     assert len(rounds) == 2 and "unexpected error in keep-warm loop" in caplog.text
 
 
@@ -279,11 +275,36 @@ def test_a_host_that_cannot_be_reached_is_reported_and_retried(monkeypatch):
     assert all(e["host"] == "10.0.0.1" and "refused" in e["error"] for e in events) and len(attempts) >= 2
 
 
-@pytest.mark.parametrize("hosts", ["", ",,", "a b", "http://evil", "1.2.3.4/../x"])
+@pytest.mark.parametrize(
+    "hosts",
+    [
+        "",
+        ",,",
+        "a b",
+        "http://evil",
+        "1.2.3.4/../x",
+        "10.0.0.1,-bad",
+        "10.0.0.1\n",
+    ],
+)
 def test_a_bad_host_list_is_refused(hosts):
     with pytest.raises(HTTPException) as caught:
         run(main.metrics_stream_multi(hosts=hosts))
     assert caught.value.status_code == 400
+
+
+def test_a_frame_that_is_not_an_object_does_not_end_the_host_stream(monkeypatch):
+    mock_httpx(monkeypatch, _sse(200, b'data: [1]\n\ndata: {"cpu": 7}\n\n'))
+    monkeypatch.setattr(main, "METRICS_RECONNECT_DELAY_S", 0)
+
+    async def go():
+        response = await main.metrics_stream_multi(hosts="10.0.0.1")
+        try:
+            return await asyncio.wait_for(take(response, 1), 0.1)
+        except asyncio.TimeoutError:
+            return []
+
+    assert [json.loads(e[len("data: ") :]) for e in run(go())] == [{"cpu": 7, "host": "10.0.0.1"}]
 
 
 # ── caption streams over MQTT ──────────────────────────────────────────────────
@@ -370,7 +391,17 @@ def test_an_unreachable_broker_is_a_502(mqtt):
     assert caught.value.status_code == 502 and "no route" in caught.value.detail
 
 
-@pytest.mark.parametrize("topics", ["", ",", "other/topic", "uav/caption/a,../x", "uav/caption/" + "x" * 60])
+@pytest.mark.parametrize(
+    "topics",
+    [
+        "",
+        ",",
+        "other/topic",
+        "uav/caption/a,../x",
+        "uav/caption/" + "x" * 60,
+        "uav/caption/a\n",
+    ],
+)
 def test_a_bad_topic_list_is_refused(mqtt, topics):
     with pytest.raises(HTTPException) as caught:
         run(main.captions_stream_multi(host="10.0.0.1", topics=topics))

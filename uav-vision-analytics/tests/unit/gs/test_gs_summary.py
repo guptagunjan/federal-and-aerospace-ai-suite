@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""GS-10: the flight summary built from the caption history, and its PDF."""
+"""The flight summary built from the caption history, and its PDF."""
 
 import re
 from collections import deque
@@ -26,15 +26,13 @@ def entry(ts, text):
 @pytest.fixture
 def history():
     """Seed the caption buffers: history({'cam': [(seconds_ago, 'text'), ...]})."""
-    caption_log._subscribers.clear()
 
     def seed(per_camera, host=HOST):
         for camera, items in per_camera.items():
             entries = sorted((entry(NOW - ago, text) for ago, text in items), key=lambda e: e.ts)
             caption_log._subscribers[(host, camera)] = SimpleNamespace(buffer=deque(entries))
 
-    yield seed
-    caption_log._subscribers.clear()
+    return seed
 
 
 def build(cameras, window=15, highlights=20, **kw):
@@ -74,20 +72,19 @@ def test_the_window_decides_which_captions_count(history):
     assert build(["a"], window=1)["total_captions"] == 0
 
 
-def test_keywords_ignore_stopwords_and_are_limited_to_ten(history):
-    history({"a": [(100 - i, f"The truck and the tractor near word{chr(97 + i)}x") for i in range(1, 15)]})
+def test_keywords_ignore_stopwords_and_short_words_and_are_limited_to_ten(history):
+    history({"a": [(100 - i, f"The truck and the tractor near an ox at word{chr(97 + i)}x") for i in range(1, 15)]})
     keywords = build(["a"])["keywords"]
-    assert "truck" in keywords and "tractor" in keywords
-    assert "the" not in keywords and "and" not in keywords and len(keywords) <= vss_summary.TOP_KEYWORDS
+    assert keywords[:2] == ["truck", "tractor"] and len(keywords) == vss_summary.TOP_KEYWORDS
+    assert not {"the", "and", "near", "an", "ox", "at"} & set(keywords)
 
 
 def test_the_overview_counts_captions_scenes_and_names_the_cameras(history):
     history({"a": [(100, "one thing"), (50, "another thing")], "b": [(80, "third thing")]})
     overview = build(["a", "b"])["overview"]
     assert "2 cameras (a, b)" in overview and "3 scene caption(s)" in overview and "3 distinct scene(s)" in overview
-    single = build(["a"])["overview"]
-    assert "Over the last 15 minutes, a produced 2" in single
-    assert "1 minute," in build(["a"], window=1)["overview"] or "No captions" in build(["a"], window=1)["overview"]
+    assert build(["a"])["overview"].startswith("Over the last 15 minutes, a produced 2 scene caption(s)")
+    assert build(["a"], window=1)["overview"].startswith("Over the last 1 minute, a produced 1 scene caption(s)")
 
 
 def test_highlights_are_grouped_by_camera_in_the_given_order(history):
@@ -102,7 +99,7 @@ def test_the_highlight_budget_is_shared_between_cameras_and_keeps_first_and_last
     history({"a": [(900 - 10 * i, f"scene number {i} alpha") for i in range(40)], "b": [(890 - 10 * i, f"scene number {i} beta") for i in range(40)]})
     report = build(["a", "b"], highlights=10)
     per_camera = {g["camera"]: g["highlights"] for g in report["highlights_by_camera"]}
-    assert len(report["highlights"]) <= 10 and len(per_camera["a"]) == len(per_camera["b"]) == 5
+    assert len(report["highlights"]) == 10 and len(per_camera["a"]) == len(per_camera["b"]) == 5
     assert per_camera["a"][0]["text"] == "scene number 0 alpha" and per_camera["a"][-1]["text"] == "scene number 39 alpha"
     assert report["highlights_total_scenes"] == 80
 
@@ -112,6 +109,25 @@ def test_a_quiet_camera_does_not_waste_the_slots_a_busy_one_can_use(history):
     report = build(["quiet", "busy"], highlights=10)
     per_camera = {g["camera"]: len(g["highlights"]) for g in report["highlights_by_camera"]}
     assert per_camera == {"quiet": 1, "busy": 9}
+
+
+def scenes(*spans):
+    """Scenes from (start, end, occurrences)."""
+    return [vss_summary.Scene(camera="a", text=f"s{i}", start_ts=start, end_ts=end, occurrences=count) for i, (start, end, count) in enumerate(spans)]
+
+
+@pytest.mark.parametrize(
+    "spans,budget,kept",
+    [
+        ([(0, 1, 1), (2, 3, 1)], 5, ["s0", "s1"]),  # within the budget: everything
+        ([(0, 1, 1), (2, 3, 1)], 0, []),  # no slot: nothing
+        ([(0, 1, 1), (2, 30, 4), (40, 41, 1)], 1, ["s1"]),  # one slot: the longest scene
+        ([(0, 0, 1), (1, 1, 1), (2, 60, 9), (70, 70, 1), (80, 80, 1)], 3, ["s0", "s2", "s4"]),  # first, last, then the most notable
+        ([(i, i, 1) for i in range(10)], 4, ["s0", "s1", "s5", "s9"]),  # nothing notable: an even sample
+    ],
+)
+def test_downsampling_keeps_the_ends_and_the_notable_scenes(spans, budget, kept):
+    assert [s.text for s in vss_summary._downsample(scenes(*spans), budget)] == kept
 
 
 def test_a_unknown_camera_is_an_empty_group_not_an_error(history):
@@ -181,9 +197,9 @@ def test_pdf_of_an_empty_window_is_still_a_valid_pdf(client, history):
     assert b"No scene captions were available" in response.content
 
 
-@pytest.mark.parametrize("cameras", ["", ",", "a b", "a/b", "a,../b"])
+@pytest.mark.parametrize("cameras", ["", ",", " , ", "a b", "a/b", "a,../b", "x" * 49])
 def test_pdf_rejects_bad_camera_lists(client, cameras):
-    assert client.get("/api/summary.pdf", params={"host": HOST, "cameras": cameras}).status_code in (400, 422)
+    assert client.get("/api/summary.pdf", params={"host": HOST, "cameras": cameras}).status_code == 400
 
 
 def test_pdf_window_limits(client):
@@ -201,17 +217,108 @@ def test_the_host_in_the_pdf_file_name_is_validated_like_everywhere_else(client)
 # ── the PDF writer ────────────────────────────────────────────────────────────
 
 
-def test_the_writer_paginates_wraps_and_escapes():
+def test_the_writer_paginates_and_escapes():
     doc = pdf_writer.PdfReport(title="T", subtitle="S")
     doc.heading("H")
     for i in range(300):
         doc.bullet(f"line {i} with (parentheses), a back\\slash and a very long run " + "word " * 40)
     data = doc.render()
-    assert data.startswith(b"%PDF-") and data.count(b"/Type /Page\n") + data.count(b"/Type /Page ") >= 2
+    pages = int(re.search(rb"/Type /Pages /Kids \[[^\]]*\] /Count (\d+)", data).group(1))
+    assert data.startswith(b"%PDF-1.4") and data.endswith(b"%%EOF") and pages > 2
+    assert data.count(b"/Type /Page ") == pages
     assert b"\\(parentheses\\)" in data and b"back\\\\slash" in data
 
 
-def test_the_writer_survives_text_outside_latin_1():
-    doc = pdf_writer.PdfReport(title="Titel", subtitle="Café – 日本語 ✓")
-    doc.paragraph("Ünïcödé and emoji 🚁")
-    assert doc.render().startswith(b"%PDF-")
+def test_the_cross_reference_table_points_at_every_object():
+    data = pdf_writer.PdfReport(title="T").paragraph("p").render()
+    xref = int(data.rsplit(b"startxref\n", 1)[1].split(b"\n")[0])
+    assert data[xref:].startswith(b"xref\n")
+    offsets = [int(line[:10]) for line in data[xref:].split(b"\n")[3:] if line.endswith(b" n ")]
+    assert [data[o:].split(b" ", 1)[0] for o in offsets] == [str(i).encode() for i in range(1, len(offsets) + 1)]
+
+
+def test_every_content_stream_has_its_exact_length():
+    data = pdf_writer.PdfReport(title="Café (draft)").paragraph("x" * 3000).render()
+    for length, body in re.findall(rb"<< /Length (\d+) >>\nstream\n(.*?)\nendstream", data, re.S):
+        assert int(length) == len(body)
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("a (b) c", b"(a \\(b\\) c) Tj"),
+        ("back\\slash", b"(back\\\\slash) Tj"),
+        (")(", b"(\\)\\() Tj"),
+        ("Café", b"(Caf\xe9) Tj"),
+        ("日本 🚁", b"(?? ?) Tj"),
+    ],
+)
+def test_text_is_escaped_and_reduced_to_latin_1(text, expected):
+    assert expected in pdf_writer.PdfReport(title=text).render()
+
+
+def test_latin_1_text_is_drawn_with_a_latin_1_encoding():
+    assert b"/Encoding /WinAnsiEncoding" in pdf_writer.PdfReport(title="Café").render()
+
+
+def test_lines_are_wrapped_to_the_page_width_and_hard_breaks_are_kept():
+    text = "word " * 200 + "\n\nnext paragraph " + "x" * 300
+    lines = pdf_writer._wrap(text, 10, pdf_writer.CONTENT_WIDTH)
+    assert "" in lines and lines[-1] == "x" * 300, "a single word longer than a line is not split"
+    assert all(pdf_writer._text_width(line, 10) <= pdf_writer.CONTENT_WIDTH for line in lines[:-1])
+    assert " ".join(w for line in lines for w in line.split()) == " ".join(text.split())
+
+
+def test_an_empty_report_is_one_page():
+    data = pdf_writer.PdfReport(title="").render()
+    assert b"/Count 1" in data and data.startswith(b"%PDF-")
+
+
+def test_the_pdf_shows_the_search_clips_and_the_camera_groups():
+    report = build(
+        ["a"], search_context=vss_summary.SearchContext(query="red car", clips=[vss_summary.SearchContextClip(camera="a", score=87.5, filename="f.mp4"), {}])
+    )
+    report["highlights_by_camera"] = [{"camera": "a", "highlights": [{"start": "t0", "occurrences": 3, "text": "a red car"}]}]
+    report["highlights"] = report["highlights_by_camera"][0]["highlights"]
+    data = vss_summary._render_pdf(report)
+    for text in (b'search for: "red car"', b"camera a \xb7 88% relevance \xb7 f.mp4", b"- matched clip", b"Camera: a", b"t0 \\(x3\\) - a red car"):
+        assert text in data, text
+
+
+# ── budget and input edge cases ───────────────────────────────────────────────
+
+
+def test_the_highlight_budget_holds_with_more_cameras_than_highlights(history):
+    history({c: [(100 - i, f"scene {c} {i}") for i in range(5)] for c in "abc"})
+    assert len(build(list("abc"), highlights=1)["highlights"]) <= 1
+
+
+def test_a_camera_listed_twice_is_reported_once(history):
+    history({"a": [(100 - i, f"scene {i}") for i in range(10)]})
+    report = build(["a", "a"], highlights=4)
+    assert len(report["highlights"]) <= 4 and report["cameras"] == ["a"]
+
+
+def test_post_summary_validates_the_host_like_the_pdf_route(client):
+    assert client.post("/api/summary", json={"host": "a b/../c", "cameras": ["a"]}).status_code == 422
+
+
+def test_a_rule_is_drawn_across_the_text_width():
+    def rules(report):
+        return re.findall(rb"([\d.]+) [\d.]+ m ([\d.]+) [\d.]+ l S", report.render())
+
+    without = rules(pdf_writer.PdfReport(title="t").paragraph("above").paragraph("below"))
+    with_rule = rules(pdf_writer.PdfReport(title="t").paragraph("above").rule().paragraph("below"))
+    assert len(with_rule) == len(without) + 1
+    assert all((float(x0), float(x1)) == (pdf_writer.MARGIN, pdf_writer.PAGE_WIDTH - pdf_writer.MARGIN) for x0, x1 in with_rule)
+
+
+def test_a_pdf_that_cannot_be_rendered_is_a_500_not_a_traceback(client, monkeypatch, history):
+    history({"a": [(100, "scene")]})
+
+    def broken(_report):
+        raise ValueError("render failed")
+
+    monkeypatch.setattr(vss_summary, "_render_pdf", broken)
+    reply = client.get("/api/summary.pdf", params={"host": "10.0.0.1", "cameras": "a"})
+    assert reply.status_code == 500 and reply.json()["detail"] == "Failed to render PDF report"

@@ -1,10 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""CU-01..: customization of cameras (configure-cameras guide): every choice a user can make in cameras-pymavlink.yaml
-produces a start request that the registered pipeline accepts. Needs no stack and no hardware.
-
-Customization tests run with `make test-live`, against the running stack.
-"""
+"""Customization of cameras (configure-cameras guide): every choice a user can make in cameras-pymavlink.yaml
+produces a start request that the registered pipeline accepts. Needs no stack and no hardware."""
 
 import itertools
 import re
@@ -17,8 +14,8 @@ from lib import repo, va
 cc = va.camera_config()
 REFUSED = (cc.ConfigError, ValidationError)
 RES = "/home/pipeline-server/resources"
-VIDEO_PIPELINES = {p["name"]: p["parameters"]["properties"] for p in va.pipeline_config("config-pymavlink")}
-LIVE_PIPELINES = {p["name"]: p["parameters"]["properties"] for p in va.pipeline_config("config-pymavlink-realsense")}
+REGISTERED = {p["name"]: p["parameters"]["properties"] for p in va.pipeline_config("config-pymavlink")}
+REALSENSE = {p["name"]: p["parameters"]["properties"] for p in va.pipeline_config("config-pymavlink-realsense")}
 DEVICES = ("cpu", "gpu", "npu")
 VLMS = (None, "cpu", "gpu")
 
@@ -60,8 +57,8 @@ def camera(det="cpu", vlm=None, **extra):
 @pytest.mark.parametrize("det,vlm", list(itertools.product(DEVICES, VLMS)))
 def test_every_device_choice_gives_a_request_the_registered_pipeline_accepts(det, vlm):
     plan = plan_of(camera(det, vlm))
-    assert plan.pipeline in VIDEO_PIPELINES, plan.pipeline
-    assert schema_errors(plan.request["parameters"], VIDEO_PIPELINES[plan.pipeline]) == []
+    assert plan.pipeline in REGISTERED, plan.pipeline
+    assert schema_errors(plan.request["parameters"], REGISTERED[plan.pipeline]) == []
 
 
 @pytest.mark.parametrize("det,vlm", list(itertools.product(DEVICES, VLMS)))
@@ -75,27 +72,31 @@ def test_every_device_choice_has_the_device_in_the_pipeline_it_selects(det, vlm)
 
 
 @pytest.mark.parametrize("det,vlm", list(itertools.product(DEVICES, VLMS)))
-def test_every_device_choice_for_a_live_camera_selects_a_realsense_pipeline_or_says_it_is_missing(det, vlm):
-    plan = plan_of(camera(det, vlm, video=None, device="/dev/video0"), pipelines=None)
-    if plan.pipeline in LIVE_PIPELINES:
-        assert schema_errors(plan.request["parameters"], LIVE_PIPELINES[plan.pipeline]) == []
+def test_every_device_choice_for_a_live_camera_is_registered_or_check_cameras_says_where_to_copy_it_from(det, vlm):
+    cam = camera(det, vlm, video=None, device="/dev/video0")
+    plan = plan_of(cam)
+    assert plan.pipeline in REALSENSE, f"{plan.pipeline} is not in config-pymavlink-realsense.json"
+    assert schema_errors(plan.request["parameters"], REALSENSE[plan.pipeline]) == []
+    config = cc.parse_config({"cameras": [cam]})
+    if plan.pipeline in REGISTERED:
+        assert cc.build_plan(config, check_files=False, pipelines=set(REGISTERED))[0].pipeline == plan.pipeline
     else:
-        with pytest.raises(cc.ConfigError, match="not in the pipeline server's config.json"):
-            cc.build_plan(cc.parse_config({"cameras": [camera(det, vlm, video=None, device="/dev/video0")]}), check_files=False, pipelines=set(VIDEO_PIPELINES))
+        with pytest.raises(cc.ConfigError, match="copy it from configs/config-pymavlink-realsense.json"):
+            cc.build_plan(config, check_files=False, pipelines=set(REGISTERED))
 
 
 @pytest.mark.parametrize("tokens", [1, 30, 70, 4096])
 def test_caption_length_choices_are_within_what_the_pipeline_accepts(tokens):
     plan = plan_of(camera("cpu", "cpu", captioning={"enabled": True, "device": "cpu", "max_new_tokens": tokens}))
     assert plan.request["parameters"]["captioner_max_new_tokens"] == tokens
-    assert schema_errors(plan.request["parameters"], VIDEO_PIPELINES[plan.pipeline]) == []
+    assert schema_errors(plan.request["parameters"], REGISTERED[plan.pipeline]) == []
 
 
 @pytest.mark.parametrize("prompt", ["Describe what you see.", "How many cars, trucks? It's busy - very.", "x", "A" * 400])
 def test_prompts_the_guide_allows_are_accepted_by_the_pipeline(prompt):
     plan = plan_of(camera("cpu", None, captioning={"enabled": True, "device": "cpu", "prompt": prompt}))
     assert plan.request["parameters"]["captioner_prompt"] == prompt
-    assert schema_errors(plan.request["parameters"], VIDEO_PIPELINES[plan.pipeline]) == []
+    assert schema_errors(plan.request["parameters"], REGISTERED[plan.pipeline]) == []
 
 
 @pytest.mark.parametrize("name", ["front_camera", "a", "cam_1", "x" * 32, "bottom_camera"])
@@ -103,7 +104,7 @@ def test_camera_names_give_stream_paths_and_topics_the_pipeline_accepts(name):
     plan = plan_of(camera("cpu", "cpu", id=name))
     assert re.fullmatch(r"[A-Za-z0-9_-]{1,48}", plan.rtsp_path) and plan.rtsp_path == "uav-" + name.replace("_", "-")
     assert plan.mqtt_topic == f"uav/caption/{name}"
-    assert schema_errors(plan.request["parameters"], VIDEO_PIPELINES[plan.pipeline]) == []
+    assert schema_errors(plan.request["parameters"], REGISTERED[plan.pipeline]) == []
 
 
 @pytest.mark.parametrize("path,topic", [("my-stream", "uav/caption/mine"), ("A_b-1", "uav/caption/X_y-2"), ("s" * 48, "uav/caption/" + "t" * 48)])
@@ -147,7 +148,7 @@ def test_cameras_that_share_a_model_share_one_loaded_instance_and_different_mode
     assert same[0].request["parameters"][key] == same[1].request["parameters"][key]
     assert other[0].request["parameters"][key] != other[1].request["parameters"][key]
     for p in (*same, *other):
-        assert schema_errors(p.request["parameters"], VIDEO_PIPELINES[p.pipeline]) == []
+        assert schema_errors(p.request["parameters"], REGISTERED[p.pipeline]) == []
 
 
 def test_the_same_model_file_name_in_two_folders_does_not_share_an_instance():
@@ -169,7 +170,7 @@ def test_the_same_model_file_name_in_two_folders_does_not_share_an_instance():
 def test_own_detection_models_inside_the_models_folder(model):
     plan = plan_of(camera("cpu", detection={"device": "cpu", "model": model}))
     assert plan.request["parameters"]["detection_model"] == f"{RES}/models/{model}"
-    assert schema_errors(plan.request["parameters"], VIDEO_PIPELINES[plan.pipeline]) == []
+    assert schema_errors(plan.request["parameters"], REGISTERED[plan.pipeline]) == []
 
 
 @pytest.mark.parametrize("model", ["../x.xml", "/etc/x.xml", "a/../../x.xml", "m.bin", "m.onnx", "m.pt", "m", "a b.xml", "a;b.xml", "$(x).xml", ""])
@@ -182,7 +183,7 @@ def test_own_detection_models_outside_the_models_folder_or_not_openvino_are_refu
 def test_own_videos_of_the_supported_kinds_are_accepted(video):
     plan = plan_of(camera("cpu", video=video))
     assert plan.request["parameters"]["video"] == video
-    assert schema_errors(plan.request["parameters"], VIDEO_PIPELINES[plan.pipeline]) == []
+    assert schema_errors(plan.request["parameters"], REGISTERED[plan.pipeline]) == []
 
 
 @pytest.mark.parametrize("video", ["../a.avi", "a b.avi", "a.mov", "a.avi;x", "/etc/a.avi", "a", ".avi", "x.AVI"])
@@ -274,9 +275,12 @@ def test_a_missing_file_is_reported_by_name_for_every_kind(tmp_path):
     assert "gone.avi" in text and "m/x.xml" in text and "InternVL2-1B" in text
 
 
-def test_the_shipped_realsense_file_and_the_standard_file_both_select_registered_pipelines():
-    for file, registered in (("cameras-pymavlink.yaml", VIDEO_PIPELINES),):
-        config = cc.load_config(str(repo.VA / "configs" / file))
-        for p in cc.build_plan(config, check_files=False):
-            assert p.pipeline in registered
-            assert schema_errors(p.request["parameters"], registered[p.pipeline]) == []
+def test_every_camera_of_the_shipped_file_selects_a_registered_pipeline_once_enabled():
+    """The guide tells the user to set enabled: true on the disabled live camera once it is plugged in."""
+    raw = repo.load_yaml(repo.VA / "configs" / "cameras-pymavlink.yaml")
+    for cam in raw["cameras"]:
+        cam["enabled"] = True
+    plans = cc.build_plan(cc.parse_config(raw), check_files=False, pipelines=set(REGISTERED))
+    assert len(plans) == len(raw["cameras"])
+    for p in plans:
+        assert schema_errors(p.request["parameters"], REGISTERED[p.pipeline]) == [], p.camera_id

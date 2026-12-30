@@ -169,6 +169,9 @@ model: LICENSE_NAME = YOLO11s
 model: LICENSE_BY = Ultralytics
 model: LICENSE_URL = https://github.com/ultralytics/ultralytics/blob/main/LICENSE
 model: _confirm_model_license _check_venv_pkg ## Download YOLO11s (COCO-pretrained) and export to OpenVINO FP16
+	@python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' || { \
+		echo "❌ 'make model' needs Python 3.12 or newer (found $$(python3 -V 2>&1)): the pinned export packages have no wheels for older versions."; \
+		exit 1; }
 	@echo "[model] Creating virtualenv..."
 	python3 -m venv $(VENV)
 	@echo "[model] Installing dependencies..."

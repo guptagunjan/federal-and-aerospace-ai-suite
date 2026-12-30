@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""ST-01..03: required files, executable scripts, every script, YAML and JSON file parses."""
+"""Required files, executable scripts, every script, YAML and JSON file parses."""
 
 import json
 import os
@@ -97,7 +97,7 @@ def test_python_files_compile(component):
     bad = []
     for path in _all(component, "*.py"):
         try:
-            compile(path.read_text(encoding="utf-8"), str(path), "exec")
+            compile(repo.text(path), str(path), "exec")
         except SyntaxError as exc:
             bad.append(f"{path.relative_to(repo.ROOT)}:{exc.lineno}: {exc.msg}")
     assert not bad, "\n".join(bad)
@@ -110,7 +110,7 @@ def test_yaml_files_parse(component):
         if path.suffix not in (".yml", ".yaml"):
             continue
         try:
-            list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
+            list(yaml.safe_load_all(repo.text(path)))
         except yaml.YAMLError as exc:
             bad.append(f"{path.relative_to(repo.ROOT)}: {str(exc).splitlines()[0]}")
     assert not bad, "\n".join(bad)
@@ -121,13 +121,7 @@ def test_json_files_parse(component):
     bad = []
     for path in _all(component, "*.json"):
         try:
-            json.loads(path.read_text(encoding="utf-8"))
+            json.loads(repo.text(path))
         except ValueError as exc:
             bad.append(f"{path.relative_to(repo.ROOT)}: {exc}")
     assert not bad, "\n".join(bad)
-
-
-def test_components_have_docs_index():
-    for component in ("va", "gs"):
-        base = repo.COMPONENTS[component]
-        assert (base / "README.md").is_file(), f"{component}: README.md"

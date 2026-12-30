@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""ST-04, ST-05: compose files are valid, bind published ports to HOST_IP, and use only variables that are defined."""
+"""Compose files are valid, bind published ports to HOST_IP, and use only variables that are defined."""
 
 import json
 import os
@@ -36,6 +36,13 @@ GENERATED = ("configs/nginx/ssl", "resources", "configs/certs", "data")
 
 def _path(component, name):
     return repo.COMPONENTS[component] / name
+
+
+@pytest.mark.parametrize("component", COMPOSE)
+def test_every_compose_file_is_checked(component):
+    """A new compose file must be added to COMPOSE (and STACKS), or none of the checks below would read it."""
+    shipped = {p.name for p in repo.COMPONENTS[component].glob("docker-compose*.yml") if not repo.is_skipped(p)}
+    assert shipped == set(COMPOSE[component])
 
 
 @pytest.mark.parametrize("component,name", CASES, ids=IDS)
@@ -166,17 +173,12 @@ def test_env_example_has_no_orphans(component):
     """Every setting of .env.example is read by a compose file, the Makefile, a script or the backend."""
     base = repo.COMPONENTS[component]
     keys = repo.env_keys(base / ".env.example")
-    corpus = ""
-    for path in repo.files(base, "*"):
-        if path.name == ".env.example" or path.suffix in (".md", ".avi", ".png", ".jpg", ".svg", ".gif", ".pyc"):
-            continue
-        if any(part in str(path) for part in ("/docs/", "/.github/", "/skills/", "/.claude/")):
-            continue
-        try:
-            corpus += path.read_text(encoding="utf-8") + "\n"
-        except (UnicodeDecodeError, OSError):
-            continue
-    orphans = sorted(key for key in keys if not re.search(rf"\b{re.escape(key)}\b", corpus))
+    corpus = "\n".join(
+        content
+        for path, content in repo.text_files(base)
+        if path.name != ".env.example" and path.suffix != ".md" and not any(part in str(path) for part in ("/docs/", "/.github/", "/.claude/"))
+    )
+    orphans = sorted(set(keys) - set(re.findall(r"\w+", corpus)))
     assert not orphans, f"in .env.example but read nowhere: {orphans}"
 
 

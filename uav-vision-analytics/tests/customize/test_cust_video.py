@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""CU-20..: using your own video (use-your-own-video / change-video-source guides): scripts/convert_video.sh."""
+"""Converting a custom video for a camera source (use-your-own-video and change-video-source guides): scripts/convert_video.sh."""
 
 import json
 import shutil
@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from lib import repo
+from lib import repo, va
 
 SCRIPT = repo.VA / "scripts/convert_video.sh"
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is not installed")
@@ -199,8 +199,4 @@ def test_a_file_that_is_not_a_video_fails_cleanly(tmp_path):
 
 
 def test_a_converted_file_name_is_one_the_cameras_file_accepts(converted):
-    from lib import va
-
-    cc = va.camera_config()
-    name = converted.name
-    assert cc.parse_config({"cameras": [{"id": "a", "video": name}]})
+    assert va.camera_config().parse_config({"cameras": [{"id": "a", "video": converted.name}]})

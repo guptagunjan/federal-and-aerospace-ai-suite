@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""SK-01..: the agent skills are well formed, find their files and their examples are usable (P10)."""
+"""The agent skills are well formed, find their files and their examples are usable."""
 
 import ast
 import json
@@ -12,12 +12,13 @@ import yaml
 
 from lib import docs, repo
 
-SKILLS = sorted(p for c in (repo.VA, repo.GS, repo.ROOT / ".github") for p in c.rglob("SKILL.md") if not repo.is_skipped(p))
+SKILL_ROOTS = (repo.VA / ".github/skills", repo.GS / ".github/skills")
+SKILLS = sorted(p for root in SKILL_ROOTS for p in root.glob("*/SKILL.md") if not repo.is_skipped(p))
 IDS = [docs.relative(p) for p in SKILLS]
 
 
 def _front_matter(path: Path):
-    text = path.read_text(encoding="utf-8")
+    text = repo.text(path)
     match = re.match(r"^---\s*\n(.*?)\n---\s*\n", text, re.S)
     assert match, "no YAML front matter (--- ... ---) at the top of the file"
     return yaml.safe_load(match.group(1))
@@ -25,6 +26,12 @@ def _front_matter(path: Path):
 
 def test_skills_are_found():
     assert len(SKILLS) >= 8, f"found only {IDS}"
+
+
+def test_every_skill_folder_has_a_skill_file():
+    """An agent only loads a folder with a SKILL.md; a renamed or lost one hides the skill."""
+    folders = [d for root in SKILL_ROOTS for d in root.iterdir() if d.is_dir() and not repo.is_skipped(d / "SKILL.md")]
+    assert [d for d in folders if not (d / "SKILL.md").is_file()] == []
 
 
 @pytest.mark.parametrize("skill", SKILLS, ids=IDS)
@@ -39,7 +46,7 @@ def test_skill_front_matter(skill):
 
 @pytest.mark.parametrize("skill", SKILLS, ids=IDS)
 def test_skill_files_it_mentions_exist(skill):
-    text = skill.read_text(encoding="utf-8")
+    text = repo.text(skill)
     missing = []
     for match in re.finditer(r"`((?:references|example-prompts|evals|benchmark)/[A-Za-z0-9_./-]+\.(?:md|json))`", text):
         if not (skill.parent / match.group(1)).exists():
@@ -47,12 +54,12 @@ def test_skill_files_it_mentions_exist(skill):
     assert not missing, missing
 
 
-EVALS = sorted(p for c in (repo.VA,) for p in c.rglob("evals.json") if not repo.is_skipped(p))
+EVALS = sorted(p for root in SKILL_ROOTS for p in root.glob("*/evals/evals.json"))
 
 
 @pytest.mark.parametrize("evals", EVALS, ids=[docs.relative(p) for p in EVALS])
 def test_evals_are_complete(evals):
-    data = json.loads(evals.read_text(encoding="utf-8"))
+    data = json.loads(repo.text(evals))
     cases = data.get("cases") or data.get("evals") or []
     assert cases, "no cases"
     for case in cases:
@@ -63,20 +70,21 @@ def test_evals_are_complete(evals):
 
 
 def test_skill_expectations_state_the_current_ports():
-    """The VA skill lists the ports nginx publishes; it must be the compose truth."""
-    data = json.loads((repo.VA / ".github/skills/uav-vision-analytics/evals/evals.json").read_text(encoding="utf-8"))
-    text = json.dumps(data)
-    published = {"80", "443", "8555", "1883"}
-    assert all(port in text for port in published)
+    """The VA skill's evals list the ports nginx publishes; they must be the compose file's."""
+    text = json.dumps(json.loads(repo.text(repo.VA / ".github/skills/uav-vision-analytics/evals/evals.json")))
+    published = {hp for svc, _ip, hp, _cp, _proto in repo.published_ports(repo.VA / "docker-compose-pymavlink.yml") if svc == "nginx"}
+    assert published, "nginx publishes no port"
+    missing = sorted(port for port in published if not re.search(rf"(?<![\d.]){port}(?![\d.])", text))
+    assert not missing, f"the evals do not name nginx's port(s) {missing}"
 
 
-REFERENCE_DOCS = [p for p in repo.files(repo.VA, "*.md") if "/.github/skills/" in str(p) and "/references/" in str(p)]
+REFERENCE_DOCS = sorted(p for root in SKILL_ROOTS for p in root.glob("*/references/*.md"))
 
 
 @pytest.mark.parametrize("md", REFERENCE_DOCS, ids=[docs.relative(p) for p in REFERENCE_DOCS])
 def test_skill_reference_code_blocks_parse(md):
     bad = []
-    for fence in docs.fences(md.read_text(encoding="utf-8")):
+    for fence in docs.file_fences(md):
         if fence.lang == "python":
             try:
                 ast.parse(fence.body)
@@ -102,12 +110,12 @@ IN_CONTAINER_PORT = "8081"
 
 def test_skill_examples_do_not_use_localhost_for_the_published_endpoints():
     """nginx and the RTSP/MQTT passthrough bind HOST_IP, so https://localhost and rtsp://localhost:8555 are refused once
-    `make init` wrote a LAN address (P10). Use the host's address."""
+    `make init` wrote a LAN address. Use the host's address."""
     bad = []
     for md in docs.md_files(repo.VA, repo.GS):
         if "/skills/" not in str(md) and "/.github/" not in str(md):
             continue
-        for number, line in enumerate(md.read_text(encoding="utf-8").splitlines(), 1):
+        for number, line in enumerate(repo.text(md).splitlines(), 1):
             for match in LOOPBACK_URL.finditer(line):
                 if match.group(1) != IN_CONTAINER_PORT:
                     bad.append(f"{docs.relative(md)}:{number}: {line.strip()[:90]}")

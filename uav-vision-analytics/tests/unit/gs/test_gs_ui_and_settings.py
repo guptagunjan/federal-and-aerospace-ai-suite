@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""GS-13, GS-14: the dashboard files, the API calls they make, and the settings the backend reads."""
+"""The dashboard files, the API calls they make, and the settings the backend reads."""
 
 import re
 import shutil
@@ -11,7 +11,10 @@ import pytest
 from lib import gs, repo
 
 STATIC = repo.GS / "backend" / "static"
-JS_FILES = sorted((STATIC / "js").rglob("*.js"))
+JS_FILES = sorted(p for p in (STATIC / "js").rglob("*.js") if "vendor" not in p.relative_to(STATIC).parts)
+INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
+# src="js/app.js?v=59": the path, without the cache-busting query string
+PAGE_REFS = re.findall(r'(?:src|href)="/?([^"#:?]+\.(?:js|css|svg|png|ico))(?:\?[^"]*)?"', INDEX)
 
 
 # ── served files ──────────────────────────────────────────────────────────────
@@ -33,28 +36,20 @@ def test_api_responses_are_not_given_the_static_cache_header(client):
     assert client.get("/api/sessions").headers.get("cache-control") != "no-cache"
 
 
-def test_unknown_paths_are_404(client):
-    assert client.get("/nope.html").status_code == 404
+@pytest.mark.parametrize("path", ["/nope.html", "/main.py", "/../main.py", "/%2e%2e/main.py", "/css/..%2f..%2fmain.py", "/static/index.html"])
+def test_unknown_paths_and_the_backend_source_are_404(client, path):
+    assert client.get(path).status_code == 404
 
 
 def test_every_script_and_stylesheet_the_page_loads_exists():
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
-    missing = []
-    for ref in re.findall(r'(?:src|href)="(/?[^"#:]+\.(?:js|css|svg|png|ico))"', html):
-        if ref.startswith("js/vendor/"):
-            continue  # fetched by the Dockerfile at image build time
-        if not (STATIC / ref.lstrip("/")).is_file():
-            missing.append(ref)
+    assert "css/styles.css" in PAGE_REFS and "js/app.js" in PAGE_REFS, PAGE_REFS
+    missing = [ref for ref in PAGE_REFS if not ref.startswith("js/vendor/") and not (STATIC / ref).is_file()]  # vendor/: fetched at image build time
     assert not missing, f"index.html loads files that do not exist: {missing}"
 
 
 def test_every_script_is_loaded_by_the_page():
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
-    for js in JS_FILES:
-        rel = js.relative_to(STATIC).as_posix()
-        assert rel in html or js.name in html or any(js.stem in other.read_text(encoding="utf-8") for other in JS_FILES if other != js), (
-            f"{rel} is not referenced by index.html or another script"
-        )
+    unused = [js.relative_to(STATIC).as_posix() for js in JS_FILES if js.relative_to(STATIC).as_posix() not in PAGE_REFS]
+    assert not unused, f"scripts that index.html never loads: {unused}"
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node not installed")
@@ -92,11 +87,11 @@ def test_the_dashboard_makes_api_calls():
 
 
 def test_every_element_id_a_script_looks_up_exists_in_the_page_or_is_created_by_a_script():
-    html = (STATIC / "index.html").read_text(encoding="utf-8")
-    page_ids = set(re.findall(r'\bid="([^"]+)"', html))
+    page_ids = set(re.findall(r'\bid="([^"]+)"', INDEX))
     scripts = "\n".join(js.read_text(encoding="utf-8") for js in JS_FILES)
     created = set(re.findall(r"""\bid\s*=\s*["'`]([A-Za-z0-9_-]+)["'`]""", scripts)) | set(re.findall(r"""\.id\s*=\s*["'`]([A-Za-z0-9_-]+)""", scripts))
     looked_up = set(re.findall(r"""getElementById\(\s*["']([A-Za-z0-9_-]+)["']\s*\)""", scripts))
+    assert len(looked_up) > 10, "the lookup pattern matches (almost) nothing in the scripts"
     missing = sorted(i for i in looked_up if i not in page_ids and i not in created and not re.search(rf"""id=["'`][^"'`]*{re.escape(i)}""", scripts))
     assert not missing, f"scripts look up ids that exist nowhere: {missing}"
 

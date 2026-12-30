@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""GS-08, GS-09: host-qualified stream names (several UAVs, same camera names) and the caption history."""
+"""Host-qualified stream names (several UAVs, same camera names) and the caption history."""
 
 import asyncio
 import json
@@ -14,16 +14,6 @@ from lib import gs
 gs.load()  # puts backend/ on sys.path
 import caption_log  # noqa: E402
 import uav_naming as naming  # noqa: E402
-
-
-@pytest.fixture(autouse=True)
-def clean_naming():
-    naming._registry.clear()
-    naming._known.clear()
-    yield
-    naming._registry.clear()
-    naming._known.clear()
-
 
 # ── host tags and stream names ────────────────────────────────────────────────
 
@@ -133,11 +123,7 @@ def captions(monkeypatch):
     FakeMqtt.instances = []
     monkeypatch.setattr(caption_log.mqtt, "Client", FakeMqtt)
     monkeypatch.setattr(caption_log, "CAPTION_BUFFER_SIZE", 50)
-    caption_log._subscribers.clear()
-    monkeypatch.setattr(caption_log, "_lock", None)
-    monkeypatch.setattr(caption_log, "_gc_task", None)
-    yield caption_log
-    caption_log._subscribers.clear()
+    return caption_log
 
 
 def message(payload):
@@ -245,24 +231,40 @@ def test_known_cameras_of_a_host_are_sorted(captions):
     run(scenario())
 
 
-def test_idle_subscribers_are_dropped_and_disconnected(captions, monkeypatch):
-    monkeypatch.setattr(captions, "GC_INTERVAL_SECONDS", 0.01)
-    monkeypatch.setattr(captions, "IDLE_TTL_SECONDS", 0.0)
+def test_idle_subscribers_are_dropped_and_disconnected_and_the_cleanup_ends(captions, monkeypatch):
+    monkeypatch.setattr(captions, "GC_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(captions, "IDLE_TTL_SECONDS", -1.0)
 
     async def scenario():
         await captions.note_active("h", "c", "t")
-        await asyncio.sleep(0.15)
+        await asyncio.wait_for(captions._gc_task, 1)
         assert captions._subscribers == {} and FakeMqtt.instances[0].stopped and FakeMqtt.instances[0].disconnected
 
     run(scenario())
 
 
 def test_active_subscribers_survive_the_cleanup(captions, monkeypatch):
-    monkeypatch.setattr(captions, "GC_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(captions, "GC_INTERVAL_SECONDS", 0)
 
     async def scenario():
         await captions.note_active("h", "c", "t")
-        await asyncio.sleep(0.1)
-        assert ("h", "c") in captions._subscribers
+        for _ in range(20):  # twenty cleanup rounds
+            await asyncio.sleep(0)
+        assert ("h", "c") in captions._subscribers and not captions._gc_task.done()
+        assert not FakeMqtt.instances[0].stopped
+
+    run(scenario())
+
+
+def test_only_one_cleanup_task_runs_and_a_finished_one_is_restarted(captions):
+    async def scenario():
+        await captions.note_active("h", "a", "t")
+        first = captions._gc_task
+        await captions.note_active("h", "b", "t")
+        assert captions._gc_task is first
+        first.cancel()
+        await asyncio.sleep(0)
+        await captions.note_active("h", "a", "t")
+        assert captions._gc_task is not first and not captions._gc_task.done()
 
     run(scenario())

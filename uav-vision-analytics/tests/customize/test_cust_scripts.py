@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""CU-50..: the benchmark script and the other helper scripts the guides tell users to run: their command lines."""
+"""The benchmark script and the other helper scripts the guides tell users to run: their command lines."""
 
 import os
+import re
 import subprocess
 
 import pytest
@@ -69,8 +70,6 @@ def test_the_device_choices_in_the_help_are_the_ones_the_application_supports(op
 
 
 def test_the_benchmark_commands_of_the_guide_use_options_the_script_has():
-    import re
-
     guide = (repo.VA / "docs/user-guide/benchmarking/run-uav-benchmarks.md").read_text(encoding="utf-8")
     commands = re.findall(r"^\./calc_stream_density\.sh(.*)$", guide, re.M)
     assert len(commands) >= 6, "the guide shows few benchmark commands"
@@ -87,6 +86,6 @@ def test_the_benchmark_commands_of_the_guide_use_options_the_script_has():
 
 
 def test_the_benchmark_without_a_reachable_server_says_so():
-    """--list-pipelines against an address that does not answer exits 0 and prints nothing."""
+    """--list-pipelines against an address that does not answer fails with a message."""
     out = run("--url", "https://192.0.2.1", "--list-pipelines", timeout=90)
-    assert out.returncode != 0 or out.stdout.strip() or out.stderr.strip(), "no message and exit code 0"
+    assert out.returncode != 0 and "[ERROR] Cannot reach the pipeline server" in out.stdout + out.stderr, out.stdout + out.stderr

@@ -1,12 +1,9 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""SK-20..: every file a skill sends the agent to exists, with the path written the way an agent can follow it.
+"""Every file a skill sends the agent to exists, written as a path an agent at the repository root can follow.
 
-A skill says "read this file in the target repo first". The agent runs at the repository root (the folder that holds
-uav-vision-analytics/ and uav-ground-station/, also the root of the unzipped package), so a guide is named from that root:
-`uav-vision-analytics/docs/user-guide/uav-vision-analytics/troubleshooting.md#pipelines`. A path such as
-`docs/user-guide/how-to-guides/troubleshooting.md` names no file from there; it used to pass because the guide test treated
-"how-to-customize" as a user's own file ("custom").
+The agent runs at the repository root (the folder that holds uav-vision-analytics/ and uav-ground-station/, also the root
+of the unzipped package), so a guide is named from there: `uav-vision-analytics/docs/user-guide/...`.
 """
 
 import re
@@ -19,6 +16,8 @@ SKILL_DIRS = sorted(p.parent for c in (repo.VA, repo.GS) for p in c.rglob("SKILL
 IDS = [docs.relative(p) for p in SKILL_DIRS]
 SUFFIXES = (".md", ".py", ".sh", ".yaml", ".yml", ".json", ".conf", ".html", ".js", ".example")
 APP_FOLDERS = ("uav-vision-analytics/", "uav-ground-station/", "uav-mission-compute-sdk/")
+# Relative to an application folder.
+APP_DIRS = ("configs/", "scripts/", "gvapython/", "backend/", "benchmark/", "docker-compose", "resources/", "infra/", ".github/")
 # Relative to the skill's own folder.
 SKILL_PARTS = ("references/", "example-prompts/", "evals/", "assets/")
 TOKEN = re.compile(
@@ -53,7 +52,7 @@ def _app_relative(token, skill_dir):
 
 def _references(skill_dir):
     for source in _text_files(skill_dir):
-        for number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+        for number, line in enumerate(repo.text(source).splitlines(), 1):
             for match in TOKEN.finditer(line):
                 token = match.group(1)
                 if docs.is_user_or_generated(token) or "/tmp/" in line and token.startswith("tmp/"):
@@ -73,14 +72,14 @@ def _problems(skill_dir):
             continue
         target = _resolve(token, source, skill_dir)
         if target is None:
-            if not bare.startswith(("configs/", "scripts/", "gvapython/", "backend/", "benchmark/", "docker-compose", "resources/", "infra/")):
+            if not bare.startswith(APP_DIRS):
                 continue
             if not any(c.exists() for c in _app_relative(bare, skill_dir)):
                 problems.append(f"{where}: `{token}` exists in no application folder")
             continue
         if not target.exists():
             problems.append(f"{where}: `{token}` does not exist")
-        elif anchor and target.suffix == ".md" and anchor not in docs.anchors(target.read_text(encoding="utf-8")):
+        elif anchor and target.suffix == ".md" and anchor not in docs.file_anchors(target):
             problems.append(f"{where}: `{token}#{anchor}` has no such heading")
     return problems
 
@@ -92,7 +91,7 @@ def test_every_file_a_skill_names_exists_from_the_repository_root(skill_dir):
 
 
 def test_the_path_check_is_not_blind_to_the_old_wrong_paths(tmp_path):
-    """Negative: the shape that used to slip through is reported (docs/... without the application folder, a missing anchor)."""
+    """A guide named without its application folder, a missing anchor and a missing guide are each reported."""
     skill = tmp_path / "uav-vision-analytics" / ".github" / "skills" / "demo"
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text(

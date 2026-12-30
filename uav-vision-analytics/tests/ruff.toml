@@ -15,4 +15,5 @@ ignore = ["E501"]
 "gvapython/*" = ["I001"]      # imported by the pipeline server by file path: keep gstgva after the standard library as written
 
 [lint.isort]
-known-first-party = ["lib"]
+# The applications' own modules and the suite's helpers are first-party, whatever folder ruff runs from.
+known-first-party = ["lib", "live", "camera_config", "caption_log", "pdf_writer", "uav_naming", "vss_live_sync", "vss_search", "vss_summary"]

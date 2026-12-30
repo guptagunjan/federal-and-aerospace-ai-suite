@@ -89,6 +89,12 @@ UAV_EXCLUDES := '$(UAVVA_SRC)/tests/*' \
 	'$(UAVVA_SRC)/.cache/*' '$(UAVVA_SRC)/benchmark/results/*' '$(UAVVA_SRC)/.model_download_logs/*' \
 	'*/__pycache__/*' '*.pyc' '*/.pytest_cache/*' '*/.ruff_cache/*' '*/.coverage'
 
+# The same exclusions for the rsync staging of the full-solution ZIP.
+UAV_RSYNC_EXCLUDES := --exclude='/$(UAVVA_SRC)/tests' --exclude='/$(UAVVA_SRC)/.env' --exclude='/$(UAVGS_SRC)/.env' \
+	--exclude='/$(UAVVA_SRC)/configs/nginx/ssl/*' --exclude='/$(UAVVA_SRC)/resources/venv' --exclude='/$(UAVVA_SRC)/resources/models/*' \
+	--exclude='/$(UAVVA_SRC)/resources/ov_models/*' --exclude='/$(UAVVA_SRC)/.cache' --exclude='/$(UAVVA_SRC)/benchmark/results/*' \
+	--exclude='/$(UAVVA_SRC)/.model_download_logs' --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' --exclude='.ruff_cache'
+
 # The same folders pruned from the dependency scan (a deployed checkout holds a venv and models).
 UAV_PRUNE := \( -path '$(UAVVA_SRC)/tests' -o -path '$(UAVVA_SRC)/resources/venv' -o -path '$(UAVVA_SRC)/resources/models' \
 	-o -path '$(UAVVA_SRC)/resources/ov_models' -o -path '$(UAVVA_SRC)/.cache' -o -name __pycache__ -o -name .pytest_cache -o -name .ruff_cache \) -prune
@@ -121,7 +127,7 @@ $(DOCASSIST_ZIP): $(shell find $(DOCASSIST_SRC) \( -path '$(DOCASSIST_SRC)/data'
 SOLUTION_STAGE := $(BUILD_DIR)/federal-and-aerospace-ai-suite
 
 $(SOLUTION_ZIP): \
-    $(shell find $(HANDHELD_SRC) $(DTD_SRC) $(UAVSDK_SRC) $(UAVVA_SRC) $(UAVGS_SRC) docs $(UAV_PRUNE) -o -type f -print 2>/dev/null) \
+		$(shell find $(HANDHELD_SRC) $(DTD_SRC) $(UAVSDK_SRC) $(UAVVA_SRC) $(UAVGS_SRC) docs $(UAV_PRUNE) -o -type f -print 2>/dev/null) \
 		$(shell find $(DOCASSIST_SRC) \( -path '$(DOCASSIST_SRC)/data' -o -path '*/node_modules' \) -prune \
 			-o -type f -print 2>/dev/null) \
 		README.md
@@ -138,7 +144,7 @@ $(SOLUTION_ZIP): \
 		--exclude='handheld-multi-modal/docs/application' \
 		--exclude='handheld-multi-modal/.env' \
 		--exclude='handheld-multi-modal/.demo-assets.lock' \
-    --exclude='$(UAVVA_SRC)/tests' \
+		$(UAV_RSYNC_EXCLUDES) \
 		$(foreach p,$(DOCASSIST_EXCLUDED),--exclude='/$(DOCASSIST_SRC)/$(p)') \
 		$(foreach c,$(DOCASSIST_CACHES),--exclude='/$(DOCASSIST_SRC)/$(c)' --exclude='/$(DOCASSIST_SRC)/**/$(c)') \
 		./ "$(SOLUTION_STAGE)/federal-and-aerospace-ai-suite/"

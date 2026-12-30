@@ -6,6 +6,7 @@ import html
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -13,6 +14,8 @@ from collections import Counter, OrderedDict
 from pathlib import Path
 
 STATUS_ORDER = ["failed", "error", "xpassed", "passed", "xfailed", "skipped"]
+OFFLINE_TIERS = ("static", "docs", "skills", "unit", "package")  # make test: no stack, no devices
+TIERS = (*OFFLINE_TIERS, "live", "customize", "e2e")
 
 
 def _git(*args):
@@ -50,7 +53,7 @@ class ReportPlugin:
                 "id": item.nodeid,
                 "file": item.nodeid.split("::")[0],
                 "name": item.nodeid.split("::", 1)[1] if "::" in item.nodeid else item.nodeid,
-                "tier": next((m for m in ("static", "docs", "skills", "unit", "live", "customize", "e2e") if item.nodeid.split("/", 1)[0] == m), ""),
+                "tier": next((m for m in TIERS if item.nodeid.split("/", 1)[0] == m), ""),
                 "markers": marks,
                 "description": doc[0].strip() if doc else "",
                 "status": "not run",
@@ -222,3 +225,12 @@ def _skip_reason(report):
 def default_directory(base: Path, tiers: str) -> Path:
     override = os.environ.get("UAV_TESTS_REPORT_DIR")
     return Path(override) if override else base / f"{tiers}-{time.strftime('%Y%m%d-%H%M%S')}"
+
+
+def prune(base: Path, keep: int) -> None:
+    """Delete all but the newest `keep` run folders below base (the `latest` link and other files stay)."""
+    if keep <= 0 or not base.is_dir():
+        return
+    runs = sorted((p for p in base.iterdir() if p.is_dir() and not p.is_symlink() and (p / "report.json").is_file()), key=lambda p: p.stat().st_mtime)
+    for old in runs[: max(0, len(runs) - keep + 1)]:
+        shutil.rmtree(old, ignore_errors=True)

@@ -22,6 +22,7 @@ PLAY_TIMEOUT_S = 90
 
 
 def run(dashboard, uav_host, camera, screenshot, headed=False):
+    from playwright.sync_api import Error as PlaywrightError
     from playwright.sync_api import TimeoutError as PlaywrightTimeout
     from playwright.sync_api import sync_playwright
 
@@ -42,11 +43,11 @@ def run(dashboard, uav_host, camera, screenshot, headed=False):
                 iframe.wait_for(state="attached", timeout=IFRAME_TIMEOUT_MS)
             except PlaywrightTimeout:
                 return False, f"no camera card with a video player for {camera} appeared on the dashboard"
-            frame = iframe.element_handle().content_frame()
             deadline = time.time() + PLAY_TIMEOUT_S
-            size = (0, 0)
+            video, size = None, (0, 0)
             while time.time() < deadline:
-                video = frame.query_selector("video")
+                frame = iframe.element_handle().content_frame()  # None until the viewer page has loaded
+                video = frame.query_selector("video") if frame else None
                 if video:
                     size = tuple(video.evaluate("v => [v.videoWidth, v.videoHeight]"))
                     if size[0] > 0 and size[1] > 0:
@@ -59,15 +60,13 @@ def run(dashboard, uav_host, camera, screenshot, headed=False):
             second = video.evaluate("v => v.currentTime")
             if not second > first:
                 return False, f"the picture is frozen (currentTime {first:.2f} -> {second:.2f})"
-            if screenshot:
-                page.screenshot(path=screenshot)
             return True, f"{camera} plays on the dashboard at {size[0]}x{size[1]} (currentTime {first:.1f} -> {second:.1f})"
         finally:
             if screenshot:
                 try:
                     page.screenshot(path=screenshot)
-                except Exception:
-                    pass
+                except PlaywrightError as exc:
+                    print(f"no screenshot: {exc}")
             browser.close()
 
 

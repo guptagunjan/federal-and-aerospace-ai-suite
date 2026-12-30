@@ -34,8 +34,9 @@ import time
 # received a MAVLink 2 packet, which breaks the camera protocol's extension fields.
 os.environ.setdefault("MAVLINK20", "1")
 
-import camera_config  # noqa: E402  pylint: disable=wrong-import-position
 import requests  # noqa: E402  pylint: disable=wrong-import-position
+
+import camera_config  # noqa: E402  pylint: disable=wrong-import-position
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -71,7 +72,11 @@ LOCK_FILE = os.getenv("PIPELINE_MANAGER_LOCK", "/tmp/pipeline_manager.lock")
 
 def _single_instance_lock():
     """An exclusive lock held while this process lives (the OS drops it on exit or crash); None when another manager has it."""
-    handle = open(LOCK_FILE, "a+")
+    try:
+        handle = open(LOCK_FILE, "a+")
+    except OSError as exc:
+        log(f"[pipeline] Cannot open the lock file {LOCK_FILE} ({exc.strerror}); set PIPELINE_MANAGER_LOCK to a writable path.")
+        return None
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -192,6 +197,7 @@ def _start_one(plan) -> bool:
         if _wait_until_running(plan.camera_id, instance_id):
             return True
         _delete(instance_id)
+        _wait_until_stopped(instance_id)  # its stream path is held until it has stopped
         running_instances.pop(plan.camera_id, None)
         if attempt < START_ATTEMPTS:
             delay = START_RETRY_DELAY * attempt
@@ -233,6 +239,8 @@ def rtsp_available(url: str) -> bool:
 
 def start_cameras(plans: list) -> None:
     """Start the pipeline of every planned camera, one after the other."""
+    if running_instances:  # a stop that failed earlier: those pipelines still hold their stream paths
+        stop_cameras()
     running_instances.clear()
     npu_device = os.getenv("NPU_DEVICE", "/dev/null")
     for plan in plans:
@@ -257,7 +265,8 @@ def _wait_until_stopped(instance_id: str) -> bool:
     while time.time() < deadline:
         try:
             resp = requests.get(PIPELINE_STATUS_URL.format(instance_id=instance_id), timeout=5)
-            state = resp.json().get("state") if resp.status_code == 200 else "GONE"
+            # 4xx: the server no longer knows the instance; 5xx: busy, ask again
+            state = resp.json().get("state") if resp.status_code == 200 else "GONE" if resp.status_code < 500 else None
         except (requests.RequestException, ValueError):
             state = None
         if state in ("ABORTED", "COMPLETED", "ERROR", "GONE"):
@@ -271,16 +280,19 @@ def stop_cameras() -> None:
     if not running_instances:
         log("[pipeline] No running instances; nothing to stop.")
         return
+    not_stopped = {}
     for camera_id, instance_id in list(running_instances.items()):
         try:
             resp = requests.delete(PIPELINE_DELETE_URL.format(instance_id=instance_id), timeout=10)
             log(f"[pipeline] Stop camera '{camera_id}' ({instance_id}) → {resp.status_code}")
         except requests.RequestException as exc:
-            log(f"[pipeline] Failed to stop camera '{camera_id}' ({instance_id}): {exc}")
+            log(f"[pipeline] Failed to stop camera '{camera_id}' ({instance_id}): {exc}; retried at the next stop or arming")
+            not_stopped[camera_id] = instance_id  # still running: keep it, or it would hold its stream path unseen
             continue
         if not _wait_until_stopped(instance_id):
             log(f"[pipeline] Camera '{camera_id}' did not report stopped within {STOP_WAIT_TIMEOUT}s")
     running_instances.clear()
+    running_instances.update(not_stopped)
     time.sleep(STREAM_RELEASE_DELAY)
 
 
@@ -412,9 +424,10 @@ def armed_from_payload(payload) -> "bool | None":
         data = json.loads(payload)
     except (TypeError, ValueError):
         return None
-    if not isinstance(data, dict) or "armed" not in data:
-        return None
-    return bool(data["armed"])
+    armed = data.get("armed") if isinstance(data, dict) else None
+    if isinstance(armed, bool) or (type(armed) is int and armed in (0, 1)):
+        return bool(armed)
+    return None  # a string ("false") or null must not arm or disarm the vehicle
 
 
 def monitor_mqtt(active: ActiveConfig) -> None:

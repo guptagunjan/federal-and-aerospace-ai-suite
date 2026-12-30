@@ -16,7 +16,7 @@ sys.path.insert(0, str(HERE))
 
 from lib import devices, repo, report, stack  # noqa: E402
 
-TIERS = ("static", "docs", "skills", "unit", "package", "live", "customize", "e2e")
+OFFLINE_TIERS, TIERS = report.OFFLINE_TIERS, report.TIERS
 COMPONENT_DIRS = ("va", "gs")
 
 
@@ -31,8 +31,6 @@ def _docker_ok() -> bool:
 
 @lru_cache(maxsize=1)
 def _network_ok() -> bool:
-    import requests
-
     try:
         return requests.head("https://github.com", timeout=6).status_code < 500
     except requests.RequestException:
@@ -66,13 +64,13 @@ def pytest_configure(config):
     if config.getoption("--no-report"):
         return
     chosen = config.getoption("--report-dir")
-    tiers = "-".join(sorted({Path(a).parts[0] for a in config.args if Path(a).parts and Path(a).parts[0] in TIERS})) or "run"
-    if tiers == "docs-skills-static-unit":
-        tiers = "offline"
+    chosen_tiers = {Path(a).parts[0] for a in config.args if Path(a).parts and Path(a).parts[0] in TIERS}
+    tiers = "offline" if chosen_tiers == set(OFFLINE_TIERS) else "-".join(sorted(chosen_tiers)) or "run"
     if chosen:
         directory = Path(chosen)
     else:
         directory = report.default_directory(HERE / "reports", tiers if len(tiers) < 40 else "all")
+        report.prune(HERE / "reports", keep=int(os.environ.get("UAV_TESTS_KEEP_REPORTS", "20")))
     info = {
         "capabilities": ", ".join(f"{n[6:]}={'yes' if c() else 'no'}" for n, (c, _) in CAPABILITIES.items() if n != "needs_network"),
         "dlsps_image": _env_value("DLSTREAMER_PIPELINE_SERVER_IMAGE"),
@@ -85,10 +83,12 @@ def pytest_configure(config):
 
 
 def _env_value(key: str) -> str:
-    try:
-        return repo.env_keys(repo.VA / ".env.example").get(key, "")
-    except OSError:
-        return ""
+    """The value the deployed stack uses (.env), else the shipped default (.env.example)."""
+    for name in (".env", ".env.example"):
+        path = repo.VA / name
+        if path.is_file() and repo.env_keys(path).get(key):
+            return repo.env_keys(path)[key]
+    return ""
 
 
 def pytest_report_header(config):
@@ -98,7 +98,7 @@ def pytest_report_header(config):
 
 def pytest_collection_modifyitems(config, items):
     for item in items:
-        parts = Path(str(item.fspath)).resolve().relative_to(HERE).parts
+        parts = item.path.resolve().relative_to(HERE).parts
         if parts[0] in TIERS:
             item.add_marker(getattr(pytest.mark, parts[0]))
         if len(parts) > 2 and parts[0] == "unit" and parts[1] in COMPONENT_DIRS:
@@ -121,7 +121,9 @@ def _tracked_state() -> dict:
     """(size, mtime) of every tracked file of the applications; {} when the tree is not a git checkout."""
     if not stack.have("git"):
         return {}
-    listing = stack.run("git", "-C", str(repo.ROOT), "ls-files", "-z", "uav-vision-analytics", "uav-ground-station", timeout=30)
+    listing = stack.run(
+        "git", "-C", str(repo.ROOT), "ls-files", "-z", "--", "uav-vision-analytics", "uav-ground-station", ":!uav-vision-analytics/tests", timeout=30
+    )
     state = {}
     for name in filter(None, (listing.stdout if listing.returncode == 0 else "").split("\0")):
         try:

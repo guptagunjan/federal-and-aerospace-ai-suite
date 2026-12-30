@@ -1,8 +1,12 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""GS-01, GS-02: sessions, and what the backend accepts as input."""
+"""Sessions, and what the backend accepts as input."""
+
+from urllib.parse import quote
 
 import pytest
+
+from lib import gs
 
 
 def boot_id(client):
@@ -90,7 +94,25 @@ def test_runtime_config_tells_the_browser_where_the_relay_is(client, gs_main):
 # ── input validation (the host ends up in URLs; the camera in a path) ─────────
 
 GOOD_HOSTS = ["10.0.0.5", "uav1", "uav-1.example.com", "a", "A1.b2", "192.168.100.200"]
-BAD_HOSTS = ["", " ", "10.0.0.5/evil", "a b", "host;rm", "a@b", "http://x", "-bad", "bad-", "a..b", "x" * 300, "10.0.0.5:443", "a%2fb", "[::1]", "a\nb"]
+BAD_HOSTS = [
+    "",
+    " ",
+    "10.0.0.5/evil",
+    "a b",
+    "host;rm",
+    "a@b",
+    "http://x",
+    "-bad",
+    "bad-",
+    "a..b",
+    "x" * 300,
+    "10.0.0.5:443",
+    "a%2fb",
+    "[::1]",
+    "a\nb",
+    "a\n",
+    "a.",
+]
 CAMERAS = ["uav-front-camera", "front_camera", "a", "x" * 48]
 BAD_CAMERAS = ["", "a b", "a/b", "a.b", "x" * 49, "../x", "a;b", "a%00"]
 
@@ -104,7 +126,7 @@ def test_valid_hosts_are_accepted(client, uav, host):
 def test_hostile_hosts_are_rejected_with_422(client, host):
     for path in ("/api/detect-pipelines", "/api/metrics-stream", "/api/pipeline-info?camera=a", "/api/relay-status?camera=a"):
         sep = "&" if "?" in path else "?"
-        response = client.get(path + sep + "host=" + __import__("urllib.parse", fromlist=["quote"]).quote(host, safe=""))
+        response = client.get(path + sep + "host=" + quote(host, safe=""))
         assert response.status_code == 422, f"{path} accepted host {host!r}"
 
 
@@ -116,7 +138,7 @@ def test_hostile_camera_names_are_rejected(client, camera):
 
 
 def test_pipeline_info_needs_the_camera(client):
-    """P2: the guides must tell users to pass camera=<name>; without it the route answers 422."""
+    """Both the host and the camera are required."""
     assert client.get("/api/pipeline-info", params={"host": "10.0.0.5"}).status_code == 422
     assert client.get("/api/pipeline-info", params={"camera": "a"}).status_code == 422
 
@@ -134,17 +156,17 @@ def test_session_bodies_are_validated(client):
     assert client.request("DELETE", "/api/sessions", json={"host": "a/b"}).status_code == 422
 
 
-@pytest.mark.parametrize("topic", ["uav/caption/front", "uav/caption/a_b-1"])
-def test_caption_topics_that_are_valid(client, gs_main, monkeypatch, topic):
-    # an unreachable broker is a 502, not a validation error
-    monkeypatch.setattr(gs_main, "REMOTE_MQTT_PORT", 9)
+@pytest.mark.parametrize("topic", ["uav/caption/front", "uav/caption/a_b-1", "uav/caption/" + "x" * 48])
+def test_caption_topics_that_are_valid(client, gs_main, monkeypatch, refused_port, topic):
+    """A valid topic gets as far as the broker: unreachable here, so a 502 rather than a validation error."""
+    monkeypatch.setattr(gs_main, "REMOTE_MQTT_PORT", refused_port)
     assert client.get("/api/captions-stream", params={"host": "127.0.0.1", "topic": topic}).status_code == 502
 
 
 @pytest.mark.parametrize("topic", ["#", "uav/#", "uav/caption/", "uav/other/x", "uav/caption/a/b", "uav/caption/" + "x" * 49, "+"])
 def test_caption_topics_that_could_read_more_than_one_camera_are_rejected(client, topic):
     assert client.get("/api/captions-stream", params={"host": "10.0.0.5", "topic": topic}).status_code == 422
-    assert client.get("/api/captions-stream-multi", params={"host": "10.0.0.5", "topics": topic}).status_code in (400, 422)
+    assert client.get("/api/captions-stream-multi", params={"host": "10.0.0.5", "topics": topic}).status_code == 400
 
 
 def test_multi_endpoints_reject_empty_and_mixed_lists(client):
@@ -153,3 +175,27 @@ def test_multi_endpoints_reject_empty_and_mixed_lists(client):
     assert client.get("/api/metrics-stream-multi", params={"hosts": ""}).status_code == 400
     assert client.get("/api/metrics-stream-multi", params={"hosts": "10.0.0.5,a b"}).status_code == 400
     assert client.get("/api/metrics-stream-multi").status_code == 422
+
+
+def test_the_keep_warm_loop_lives_exactly_as_long_as_the_server(gs_main, monkeypatch):
+    """Started by the lifespan, held (not garbage collected) while serving, cancelled on shutdown."""
+    import asyncio
+
+    from fastapi.testclient import TestClient
+
+    events = []
+
+    async def loop():
+        events.append("started")
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            events.append("cancelled")
+            raise
+
+    monkeypatch.setattr(gs_main, "_sessions_keepwarm_loop", loop)
+    monkeypatch.chdir(gs.BACKEND)
+    with TestClient(gs_main.app) as running:
+        assert running.get("/api/sessions").status_code == 200
+        assert events == ["started"]
+    assert events == ["started", "cancelled"]

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""LV-01..: the deployed Vision Analytics stack: containers, nginx, exposed ports, registered pipelines, MQTT."""
+"""The deployed Vision Analytics stack: containers, nginx, exposed ports, registered pipelines, MQTT."""
 
 import re
 import socket
@@ -43,17 +43,33 @@ def test_https_answers_with_the_security_headers(dlsps):
     assert headers["X-Frame-Options"] == "SAMEORIGIN"
 
 
-def test_tls_1_2_is_served_and_tls_1_0_is_not(host_ip):
-    def handshake(version):
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
-        context.minimum_version = context.maximum_version = version
-        with socket.create_connection((host_ip, 443), timeout=8) as raw, context.wrap_socket(raw) as tls:
-            return tls.version()
+def _handshake(host, version):
+    """The TLS version nginx agrees to when the client offers only `version`."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
+    context.set_ciphers("ALL:@SECLEVEL=0")  # let the client offer old protocols, so a refusal is the server's
+    context.minimum_version = context.maximum_version = version
+    with socket.create_connection((host, 443), timeout=8) as raw, context.wrap_socket(raw) as tls:
+        return tls.version()
 
-    assert handshake(ssl.TLSVersion.TLSv1_2) == "TLSv1.2"
-    with pytest.raises((ssl.SSLError, OSError)):
-        handshake(ssl.TLSVersion.TLSv1)
+
+@pytest.mark.parametrize("version,name", [(ssl.TLSVersion.TLSv1_2, "TLSv1.2"), (ssl.TLSVersion.TLSv1_3, "TLSv1.3")])
+def test_tls_1_2_and_1_3_are_served(host_ip, version, name):
+    assert _handshake(host_ip, version) == name
+
+
+@pytest.mark.filterwarnings("ignore:ssl.TLSVersion.TLSv1:DeprecationWarning")  # offering the old versions is the point of the test
+@pytest.mark.parametrize("version", [ssl.TLSVersion.TLSv1, ssl.TLSVersion.TLSv1_1])
+def test_tls_before_1_2_is_refused_by_the_server(host_ip, version):
+    try:
+        agreed = _handshake(host_ip, version)
+    except ssl.SSLError as exc:
+        if exc.reason == "NO_PROTOCOLS_AVAILABLE":
+            pytest.skip(f"this client's OpenSSL cannot offer {version.name}, so the server's answer cannot be tested")
+        return
+    except OSError:
+        return  # the server closed the connection
+    pytest.fail(f"nginx accepted {agreed}")
 
 
 @pytest.mark.parametrize("port,what", [(80, "HTTP redirect"), (443, "REST"), (8555, "RTSP"), (1883, "MQTT")])
@@ -63,8 +79,9 @@ def test_the_ports_nginx_publishes_are_open(host_ip, port, what):
 
 @pytest.mark.parametrize("name", ["uav-va-dlstreamer-pipeline-server", "uav-va-broker", "uav-va-px4", "uav-va-metrics-manager"])
 def test_the_container_publishes_no_port_to_the_host(name):
-    published = stack.docker("port", name).stdout.strip()
-    assert published == "", f"{name} publishes {published}"
+    result = stack.docker("port", name)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "", f"{name} publishes {result.stdout.strip()}"
 
 
 def test_only_the_expected_ports_are_published_by_the_stack():
@@ -77,9 +94,11 @@ def test_only_the_expected_ports_are_published_by_the_stack():
     assert all(not v for k, v in published.items() if k not in ("uav-va-nginx", "uav-va-mavlink-router"))
 
 
-def test_rest_is_published_on_the_configured_host_address_only(host_ip):
-    out = stack.docker("port", "uav-va-nginx", "443").stdout.strip()
-    assert out.startswith(f"{host_ip}:") or "0.0.0.0" not in out, out
+@pytest.mark.parametrize("port", [80, 443, 8555, 1883])
+def test_nginx_publishes_on_the_configured_host_address_only(host_ip, port):
+    bindings = stack.docker("port", "uav-va-nginx", str(port)).stdout.split()
+    assert bindings, f"port {port} is not published"
+    assert all(b == f"{host_ip}:{port}" for b in bindings), f"port {port} is published on {bindings}, expected only {host_ip}"
 
 
 def test_registered_pipelines_are_the_ones_of_the_config_file(dlsps):
@@ -103,6 +122,11 @@ def test_the_pipeline_listing_is_json_and_nginx_does_not_cache_it(dlsps):
 
 def test_an_unknown_url_is_not_a_5xx(dlsps):
     assert dlsps.get("/no-such-page").status_code in (404, 405)
+
+
+def test_the_pipeline_server_port_is_reachable_only_through_nginx(host_ip):
+    """manage-pipelines guide: port 8081 is not published to the host."""
+    assert not stack.tcp_open(host_ip, 8081)
 
 
 def test_the_models_and_videos_the_config_needs_are_in_the_container(dlsps):

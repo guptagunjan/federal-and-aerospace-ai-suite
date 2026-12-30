@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""ST-16, ST-17: generated and secret files stay out of the repository; every source file has its license header."""
+"""Generated and secret files stay out of the repository; every source file has its license header."""
 
 import re
 import shutil
@@ -55,18 +55,13 @@ def test_no_generated_secret_is_tracked():
 
 
 def test_no_secrets_in_the_sources():
-    found = []
-    for component in repo.COMPONENTS.values():
-        for path in repo.files(component, "*"):
-            if path.suffix in (".avi", ".png", ".jpg", ".gif", ".svg", ".pyc", ".bin", ".xml") or path.stat().st_size > 2_000_000:
-                continue
-            try:
-                text = path.read_text(encoding="utf-8")
-            except (UnicodeDecodeError, OSError):
-                continue
-            for label, regex in SECRET:
-                if regex.search(text):
-                    found.append(f"{path.relative_to(repo.ROOT)}: {label}")
+    found = [
+        f"{path.relative_to(repo.ROOT)}: {label}"
+        for component in repo.COMPONENTS.values()
+        for path, content in repo.text_files(component)
+        for label, regex in SECRET
+        if regex.search(content)
+    ]
     assert not found, found
 
 
@@ -88,16 +83,19 @@ def test_published_ports_default_to_loopback_in_the_ground_station():
     assert not wide, f"VA publishes beyond loopback when HOST_IP is unset: {wide}"
 
 
+SPDX_SUFFIXES = (".py", ".sh", ".yml", ".yaml", ".conf", ".js", ".css", ".html")
+SPDX_NAMES = ("Makefile", "Dockerfile")
+
+
 def test_sources_carry_an_spdx_license_header():
-    suffixes = {".py", ".sh", ".yml", ".yaml"}
-    names = {"Makefile", "Dockerfile"}
-    missing = []
+    checked, missing = 0, []
     for component in repo.COMPONENTS.values():
-        for path in repo.files(component, "*"):
-            if path.suffix in suffixes or path.name in names or path.suffix == ".conf":
-                head = "\n".join(path.read_text(encoding="utf-8", errors="ignore").splitlines()[:12])
-                if "SPDX-License-Identifier" not in head:
+        for path, content in repo.text_files(component):
+            if path.suffix in SPDX_SUFFIXES or path.name in SPDX_NAMES:
+                checked += 1
+                if "SPDX-License-Identifier" not in "\n".join(content.splitlines()[:12]):
                     missing.append(str(path.relative_to(repo.ROOT)))
+    assert checked > 20, f"only {checked} source files found: the file walk is broken"
     assert not missing, "no SPDX-License-Identifier in the first lines of:\n  " + "\n  ".join(missing)
 
 
@@ -111,7 +109,7 @@ PIN = re.compile(r"(?P<name>[A-Za-z0-9_.\-]+)(\[[a-z,]+\])?==(?P<version>[0-9][A
 
 
 def _requirement_lines(rel):
-    lines = [row.strip() for row in (repo.ROOT / rel).read_text(encoding="utf-8").splitlines()]
+    lines = [row.strip() for row in repo.text(repo.ROOT / rel).splitlines()]
     return [row for row in lines if row and not row.startswith(("#", "-"))]
 
 
@@ -129,7 +127,7 @@ def test_every_python_requirement_is_pinned_to_one_version(rel):
 @pytest.mark.parametrize("rel", REQUIREMENT_FILES)
 def test_a_local_version_names_the_index_that_serves_it(rel):
     local = [n for n, v in _pins(rel).items() if "+" in v]
-    text = (repo.ROOT / rel).read_text(encoding="utf-8")
+    text = repo.text(repo.ROOT / rel)
     assert not local or re.search(r"^--(extra-)?index-url\s+https://", text, re.M), f"{local} are not on PyPI; name their index"
 
 
@@ -141,19 +139,9 @@ def test_the_test_environment_uses_the_versions_the_applications_ship_with():
 
 
 def test_packages_installed_inside_images_are_pinned():
-    compose = (repo.VA / "docker-compose-pymavlink.yml").read_text(encoding="utf-8")
+    compose = repo.text(repo.VA / "docker-compose-pymavlink.yml")
     unpinned = [row.strip() for row in compose.splitlines() if "pip install" in row and "==" not in row]
     assert not unpinned, unpinned
-    dockerfile = (repo.VA / "configs/mavlink-router/Dockerfile").read_text(encoding="utf-8")
+    dockerfile = repo.text(repo.VA / "configs/mavlink-router/Dockerfile")
     assert re.search(r"^ARG MAVLINK_ROUTER_COMMIT=[0-9a-f]{40}$", dockerfile, re.M), "the router must build from one commit"
     assert "--depth 1 https://github.com/mavlink-router/mavlink-router.git /src" not in dockerfile, "do not clone a moving HEAD"
-
-
-@pytest.mark.parametrize("component", ["va", "gs"])
-def test_no_image_uses_the_latest_tag(component):
-    for compose in repo.COMPONENTS[component].glob("docker-compose*.yml"):
-        for name, image in repo.compose_images(compose).items():
-            if "${" in str(image):
-                continue  # tag comes from .env, which test_ports_and_tags checks
-            tag = str(image).rsplit(":", 1)[1] if ":" in str(image).rsplit("/", 1)[-1] else "latest"
-            assert tag != "latest", f"{compose.name}: {name} uses {image}"

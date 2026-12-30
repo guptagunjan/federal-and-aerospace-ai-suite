@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""DC-02: every `make <target>` a guide tells the reader to run exists in a Makefile of the product it describes."""
+"""Every `make <target>` a guide tells the reader to run exists in a Makefile of the product it describes."""
 
 import re
 import shlex
@@ -10,16 +10,11 @@ import pytest
 
 from lib import docs, repo
 
-DOCS = docs.md_files(repo.VA, repo.GS)
-IDS = [docs.relative(p) for p in DOCS]
-# Guides of other products are left out here, not skipped at run time.
-GUIDES = [p for p in DOCS if not docs.is_foreign(p)]
+GUIDES = docs.guides()
 GUIDE_IDS = [docs.relative(p) for p in GUIDES]
 NAMES = {"va": "uav-vision-analytics", "gs": "uav-ground-station"}
 SHELL_LANGS = {"bash", "sh", "shell", "console", "zsh", ""}
-# Guides about other products (the Edge AI packages) run their own Makefiles.
-FOREIGN_GUIDES = ("docs/user-guide/infrastructure/", "benchmarking/run-edge-benchmarks.md", "install-oep-sdks.md", "infrastructure-setup.md")
-
+INLINE_MAKE = re.compile(r"`make ([a-z][\w-]*)(?:[^`]*)`")
 # Targets of the UAV Mission Compute SDK and of the application's SDK mode, which are being removed.
 SDK_MODE_TARGETS = re.compile(r"^(up|down)-(sim|usb|realsense|ethernet)(-.*)?$|^uavsdk-(up|down)$|^logs-infra$|^apps(-.*)?$")
 
@@ -76,18 +71,14 @@ def _make_calls(command):
     return calls
 
 
-def _mentions(text, key):
-    return NAMES[key] in text
-
-
 @pytest.mark.parametrize("md", GUIDES, ids=GUIDE_IDS)
 def test_make_targets_in_the_guide_exist(md):
     own = _own_component(md)
-    text = md.read_text(encoding="utf-8")
+    text = repo.text(md)
     known_here = _ROOT_TARGETS[own] | _nearest_makefile_targets(md)
     everywhere = set().union(*_ROOT_TARGETS.values()) | known_here
     bad = []
-    for fence in docs.fences(text):
+    for fence in docs.file_fences(md):
         if fence.lang not in SHELL_LANGS:
             continue
         foreign = False
@@ -112,7 +103,7 @@ def test_make_targets_in_the_guide_exist(md):
                         bad.append(f"line {fence.line}: `{command[:80]}` -> no target '{target}' in any Makefile")
                     elif target not in known_here:
                         owners = [k for k in NAMES if target in _ROOT_TARGETS[k]]
-                        if not any(_mentions(text, k) for k in owners):
+                        if not any(NAMES[k] in text for k in owners):
                             bad.append(f"line {fence.line}: `make {target}` belongs to {NAMES[owners[0]]} but the guide never says so")
     assert not bad, "\n".join(bad)
 
@@ -122,8 +113,8 @@ def test_make_in_running_text_names_a_real_target(md):
     """Inline `make x` outside code blocks (tables, sentences)."""
     everywhere = set().union(*_ROOT_TARGETS.values()) | _nearest_makefile_targets(md)
     bad = []
-    for number, line in enumerate(md.read_text(encoding="utf-8").splitlines(), 1):
-        for match in re.finditer(r"`make ([a-z][\w-]*)(?:[^`]*)`", line):
+    for number, line in enumerate(repo.text(md).splitlines(), 1):
+        for match in INLINE_MAKE.finditer(line):
             target = match.group(1)
             if target.endswith("-") or target in everywhere or SDK_MODE_TARGETS.match(target):  # `make up-<profile>` is a pattern, not a target
                 continue

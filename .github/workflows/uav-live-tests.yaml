@@ -13,9 +13,10 @@
 # runner lacks skip themselves with the reason. A larger runner needs no change here.
 #
 # It is started on purpose:
-#   - add the label `run-live-tests` to a pull request (a pull request from a fork is not run: it would get no secrets
-#     and could run its own code with this workflow's permissions)
-#   - or start it by hand: Actions > "UAV live tests" > Run workflow
+#   - add the label `run-live-tests` (exact name) to a pull request; while the label stays, every new push to the pull request
+#     runs it again. Pull requests from forks run too: a `pull_request` run gets a read-only token and no secrets, and only
+#     maintainers can add labels.
+#   - or start it by hand: Actions > "UAV live tests" > Run workflow (once this file is on the default branch)
 #
 # It is not part of the required checks. The report is in the job summary and in the artifacts.
 # =============================================================================
@@ -25,11 +26,17 @@ run-name: "UAV live tests (by @${{ github.actor }} via ${{ github.event_name }})
 
 on:
   pull_request:
-    types: [labeled]
+    types: [labeled, synchronize, reopened]
   workflow_dispatch:
 
+# Only a run that tests cancels an older one of the same pull request: adding another label must not cancel the live tests.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{
+    (github.event_name == 'workflow_dispatch'
+     || (github.event.action == 'labeled' && github.event.label.name == 'run-live-tests')
+     || (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'run-live-tests')))
+    && 'live' || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -37,15 +44,12 @@ permissions:
 
 jobs:
   live:
-    name: Live tests against the stacks (CPU only)
-    if: |
+    name: Live tests against the running stacks
+    if: >-
       github.event_name == 'workflow_dispatch' ||
-      (
-        github.event_name == 'pull_request' &&
-        github.actor != 'dependabot[bot]' &&
-        github.event.pull_request.head.repo.full_name == github.repository &&
-        github.event.label.name == 'run-live-tests'
-      )
+      (github.actor != 'dependabot[bot]' &&
+       ((github.event.action == 'labeled' && github.event.label.name == 'run-live-tests') ||
+        (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'run-live-tests'))))
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -58,6 +62,8 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: uav-vision-analytics/tests/requirements*.txt
 
       - name: Install ffmpeg (stream probe) and a browser (dashboard check)
         run: |

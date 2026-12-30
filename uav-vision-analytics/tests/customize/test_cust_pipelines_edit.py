@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""CU-40..: modify-pipelines guide: edits made on a COPY of config-pymavlink.json (the shipped file is never touched)."""
+"""Modify-pipelines guide: edits made on a COPY of config-pymavlink.json (the shipped file is never touched)."""
 
 import copy
 import json
@@ -62,6 +62,10 @@ def test_the_parameters_the_guide_lists_for_each_family_are_the_shipped_ones():
     det = set(by_name(data, "uav_object_detection_cpu")["parameters"]["properties"])
     vlm = set(by_name(data, "uav_object_detection_cpu_cpu")["parameters"]["properties"])
     assert documented["uav_object_detection_<det>"] == det
+    live = set(by_name(data, "uav_camera_npu")["parameters"]["properties"])
+    assert live == det - {"video"} | {"device", "camera_width", "camera_height", "camera_fps"}, (
+        "the guide: as the file-source pipelines, with device and camera_* instead of video"
+    )
     assert documented["uav_object_detection_<det>_<vlm>"] - {"the above plus"} <= vlm
     assert vlm - det == {
         "captioner_model_path",
@@ -142,11 +146,11 @@ def test_a_pipeline_with_a_name_outside_the_convention_is_not_selectable_by_a_ca
             assert cc.build_plan(cc.parse_config({"cameras": [cam]}), check_files=False)[0].pipeline != "my_special_pipeline"
 
 
-def test_a_duplicate_pipeline_name_is_a_mistake_the_file_check_can_see(config):
-    data, _ = config
-    data["config"]["pipelines"].append(copy.deepcopy(by_name(data, "uav_object_detection_cpu")))
-    names = [p["name"] for p in data["config"]["pipelines"]]
-    assert len(names) != len(set(names))
+@pytest.mark.parametrize("name", ["config-pymavlink", "config-pymavlink-realsense"])
+def test_the_shipped_pipeline_names_are_unique(name):
+    """load_pipeline_names() returns a set, so a duplicate name in a config file would go unnoticed by check-cameras."""
+    names = [p["name"] for p in va.pipeline_config(name)]
+    assert len(names) == len(set(names)), sorted(n for n in names if names.count(n) > 1)
 
 
 def test_the_pipeline_names_of_a_missing_or_broken_file_are_not_guessed(tmp_path):

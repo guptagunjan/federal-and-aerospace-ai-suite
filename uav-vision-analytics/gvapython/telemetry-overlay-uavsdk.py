@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
 import json
 import os
 import threading
@@ -37,24 +39,30 @@ class MqttReceiver(threading.Thread):
             data = json.loads(message.payload.decode())
         except (ValueError, IndexError):
             return
+        if not isinstance(data, dict):
+            return
+
+        def number(key):
+            value = data.get(key)
+            return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
 
         with lock:
             if msg_type == "position":
-                latest_data["altitude"] = data.get("relative_altitude_m", 0.0)
-                latest_data["latitude"] = data.get("latitude_deg", 0.0)
-                latest_data["longitude"] = data.get("longitude_deg", 0.0)
-                latest_data["gps_altitude"] = data.get("absolute_altitude_m", 0.0)
+                latest_data["altitude"] = number("relative_altitude_m")
+                latest_data["latitude"] = number("latitude_deg")
+                latest_data["longitude"] = number("longitude_deg")
+                latest_data["gps_altitude"] = number("absolute_altitude_m")
             elif msg_type == "attitude":
-                latest_data["heading"] = data.get("yaw_deg", 0.0)
+                latest_data["heading"] = number("yaw_deg")
             elif msg_type == "velocity":
-                north = data.get("north_m_s", 0.0)
-                east = data.get("east_m_s", 0.0)
-                down = data.get("down_m_s", 0.0)
+                north = number("north_m_s")
+                east = number("east_m_s")
+                down = number("down_m_s")
 
                 latest_data["speed"] = (north**2 + east**2 + down**2) ** 0.5
             elif msg_type == "gps":
-                latest_data["gps_fix"] = data.get("fix_type", "")
-                latest_data["satellites"] = data.get("num_satellites", 0)
+                latest_data["gps_fix"] = data.get("fix_type") or ""
+                latest_data["satellites"] = int(number("num_satellites"))
 
     def run(self):
         print("Connecting to MQTT broker...")

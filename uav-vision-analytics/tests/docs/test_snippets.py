@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""DC-03, DC-04: configuration and request examples in the guides are accepted by the code that reads them (P1, P2)."""
+"""Configuration and request examples in the guides are accepted by the code that reads them."""
 
 import json
 import re
@@ -12,13 +12,15 @@ from lib import docs, repo, va
 
 DOCS = docs.md_files(repo.VA, repo.GS)
 RES = "/home/pipeline-server/resources"
+START_URL = re.compile(r"/pipelines/user_defined_pipelines/([A-Za-z0-9_]+)\b")
+BODY = re.compile(r"(?:-d|--data(?:-raw|-binary)?)\s+'")
 CAMERA_KEYS = {"enabled", "video", "rtsp", "device", "width", "height", "fps", "overlay", "detection", "captioning", "rtsp_path", "mqtt_topic"}
 
 
 def _yaml_blocks():
     found = []
     for md in DOCS:
-        for fence in docs.fences(md.read_text(encoding="utf-8")):
+        for fence in docs.file_fences(md):
             if fence.lang in ("yaml", "yml") and ("cameras:" in fence.body or "captioning:" in fence.body or "detection:" in fence.body):
                 found.append((md, fence))
     return found
@@ -52,13 +54,12 @@ def _requests():
     found = []
     decoder = json.JSONDecoder()
     for md in DOCS:
-        text = md.read_text(encoding="utf-8")
-        for fence in docs.fences(text):
+        for fence in docs.file_fences(md):
             for chunk in re.split(r"(?=\bcurl\b)", fence.body):
-                match = re.search(r"/pipelines/user_defined_pipelines/([A-Za-z0-9_]+)\b", chunk)
+                match = START_URL.search(chunk)
                 if not match:
                     continue
-                at = re.search(r"-d\s+'", chunk)
+                at = BODY.search(chunk)
                 if not at:
                     continue
                 try:
@@ -105,9 +106,11 @@ def test_pipeline_start_requests_in_guides_are_valid(md, line, name, body):
     for frame in frames:
         assert frame.get("type") == "rtsp" and re.fullmatch(r"[A-Za-z0-9_-]{1,48}", frame.get("path", "")), frame
     metadata = destination.get("metadata")
-    if metadata:  # P1: rc3 validates this path
-        assert metadata.get("path", "").startswith(RES + "/"), f"destination.metadata.path {metadata.get('path')!r} must be below {RES}/ (DLSPS rc3)"
+    if metadata:  # the pipeline server validates this path
+        assert metadata.get("path", "").startswith(RES + "/"), (
+            f"destination.metadata.path {metadata.get('path')!r} must be below {RES}/ (the pipeline server refuses others)"
+        )
 
 
-def test_the_guides_show_at_least_one_start_request():
-    assert REQUESTS, "no pipeline start request found in the guides; the extraction broke"
+def test_the_guides_show_start_requests_and_camera_files():
+    assert REQUESTS and YAML, "no pipeline start request or camera YAML found in the guides: the extraction broke"

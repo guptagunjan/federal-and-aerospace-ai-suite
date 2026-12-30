@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""ST-08: the Makefiles parse, document their targets, and call the manager the way the guides say (P9)."""
+"""The Makefiles parse, document their targets, and call the manager the way the guides say."""
 
 import re
 import shutil
@@ -35,6 +35,7 @@ def test_make_help_lists_the_documented_targets(component):
     result = _make(component, "help")
     assert result.returncode == 0, result.stderr[:300]
     documented = repo.makefile_help_targets(repo.COMPONENTS[component] / "Makefile")
+    assert set(MAIN_TARGETS[component]) <= documented, "a main target has no `## description`"
     listed = set(re.findall(r"^\s*(?:\x1b\[[0-9;]*m)?([A-Za-z0-9_-]+)", result.stdout, re.M))
     missing = [t for t in documented if not t.startswith("_") and t not in listed]
     assert not missing, f"`make help` does not list {missing}"
@@ -73,22 +74,22 @@ def test_check_and_status_targets_call_the_documented_tools():
 
 def test_pymav_up_builds_only_when_images_are_missing_and_never_forces_a_pull():
     """Offline demos: `make pymav-up` must not contact a registry once the images exist."""
-    text = (repo.VA / "Makefile").read_text(encoding="utf-8")
+    text = repo.text(repo.VA / "Makefile")
     body = text[text.index("pymav-up:") : text.index("pymav-down:")]
     assert "docker image inspect" in body and "up -d --no-build" in body
-    compose = (repo.VA / "docker-compose-pymavlink.yml").read_text(encoding="utf-8")
+    compose = repo.text(repo.VA / "docker-compose-pymavlink.yml")
     assert "pull_policy: build" not in compose and "pull_policy: always" not in compose
 
 
 def test_the_manager_flags_the_makefile_and_guides_rely_on_exist():
-    manager = (repo.VA / "scripts/mavlink_pipeline_manager.py").read_text(encoding="utf-8")
+    manager = repo.text(repo.VA / "scripts/mavlink_pipeline_manager.py")
     for flag in ("--config", "--start-now", "--status"):
         assert f'"{flag}"' in manager, flag
 
 
 def test_make_init_targets_write_every_variable_the_compose_files_need():
     """`make init` sets HOST_IP and the device paths; each must exist as a key in .env.example to be replaced."""
-    text = (repo.VA / "Makefile").read_text(encoding="utf-8")
+    text = repo.text(repo.VA / "Makefile")
     keys = repo.env_keys(repo.VA / ".env.example")
     for var in ("HOST_IP", "GPU_DEVICE", "GPU_RENDER_DEVICE"):
         assert var in keys, f"{var} missing from .env.example, so `make init` cannot set it"

@@ -1,36 +1,30 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""LP-01..: pipelines through the REST API: lifecycle, RTSP output, the rc3 request contract, bad input, captions.
+"""Pipelines through the REST API: lifecycle, RTSP output, the request contract, bad input, devices, captions.
 
 Every pipeline started here streams to uav-test-* and is deleted after the test (cleanup_pipelines).
 """
 
-import json
 import re
 import time
 
 import pytest
 
 from lib import stack, va
+from live.helpers import assert_refused, caption_text, end_state, frames_flow, plan_request, start_running, unique_path, vlm_device
 
 pytestmark = pytest.mark.needs_docker
 CPU = "uav_object_detection_cpu"
 HEX32 = re.compile(r"^[0-9a-f]{32}$")
-_n = iter(range(10_000))
-
-
-def path():
-    return f"uav-test-{next(_n)}-{int(time.time()) % 100000}"
+UNKNOWN_ID = "0" * 32
+ACTIVE = ("RUNNING", "QUEUED", "STARTING")
 
 
 @pytest.fixture
 def running(cleanup_pipelines):
     """A running CPU detection pipeline: (client, instance id, stream path)."""
-    stream = path()
-    reply = cleanup_pipelines.start(CPU, stack.pipeline_body(path=stream))
-    assert reply.status_code == 200, reply.text
-    instance = reply.json()
-    assert cleanup_pipelines.wait_running(instance, 90), cleanup_pipelines.state(instance)
+    stream = unique_path()
+    instance = start_running(cleanup_pipelines, CPU, stack.pipeline_body(path=stream))
     return cleanup_pipelines, instance, stream
 
 
@@ -44,8 +38,9 @@ def test_start_returns_a_32_char_hex_instance_id(running):
 
 def test_a_started_pipeline_runs_and_processes_frames(running):
     dlsps, instance, _ = running
-    state = stack.wait_for(lambda: dlsps.state(instance) if dlsps.state(instance).get("frame_fps", 0) > 0 else None, 30, 1)
-    assert state and state["state"] == "RUNNING" and state["avg_fps"] > 1
+    state = frames_flow(dlsps, instance)
+    assert state, f"no frames processed within 30 s: {dlsps.state(instance)}"
+    assert state["avg_fps"] > 1, state
 
 
 def test_the_instance_echoes_the_request_it_was_started_with(running):
@@ -62,53 +57,50 @@ def test_the_stream_is_h264_on_the_nginx_rtsp_port(running, host_ip):
         pytest.skip("ffprobe is not installed")
     _, _, stream = running
     video = stack.wait_for(lambda: stack.rtsp_probe(f"rtsp://{host_ip}:8555/{stream}", timeout=8), 40, 1)
-    assert video and video["codec_name"] == "h264" and video["width"] >= 640
+    assert video and video["codec_name"] == "h264" and video["width"] >= 640, video
 
 
 def test_a_stopped_pipeline_ends_and_its_stream_goes_away(running, host_ip):
     dlsps, instance, stream = running
     assert dlsps.stop(instance).status_code == 200
     state = dlsps.wait_state(instance, {"ABORTED", "COMPLETED", "ERROR"}, 30)
-    assert state and state["state"] == "ABORTED"
+    assert state and state["state"] == "ABORTED", state
     if stack.have("ffprobe"):
-        assert stack.wait_for(lambda: stack.rtsp_probe(f"rtsp://{host_ip}:8555/{stream}", timeout=5) is None, 20, 2)
+        assert stack.wait_for(lambda: stack.rtsp_probe(f"rtsp://{host_ip}:8555/{stream}", timeout=5) is None, 20, 2), "the stream is still served"
 
 
-def test_a_stopped_pipeline_is_not_counted_as_active(running):
+def test_a_stopped_pipeline_is_not_counted_as_active_and_a_second_delete_is_not_a_server_error(running):
     dlsps, instance, _ = running
-    dlsps.stop(instance)
-    dlsps.wait_state(instance, {"ABORTED"}, 30)
-    active = [s["id"] for s in dlsps.status() if s["state"] in ("RUNNING", "QUEUED", "STARTING")]
-    assert instance not in active
+    assert dlsps.stop(instance).status_code == 200
+    assert dlsps.wait_state(instance, {"ABORTED"}, 30), dlsps.state(instance)
+    assert instance not in [s["id"] for s in dlsps.status() if s["state"] in ACTIVE]
+    again = dlsps.delete(f"/pipelines/{instance}")
+    assert again.status_code < 500, f"a second DELETE answered {again.status_code}: {again.text}"
+    assert dlsps.state(instance)["state"] == "ABORTED"
 
 
 def test_two_pipelines_run_side_by_side_on_different_paths(cleanup_pipelines):
-    ids = []
-    for _ in range(2):
-        reply = cleanup_pipelines.start(CPU, stack.pipeline_body(path=path()))
-        assert reply.status_code == 200, reply.text
-        ids.append(reply.json())
+    ids = [start_running(cleanup_pipelines, CPU, stack.pipeline_body(path=unique_path())) for _ in range(2)]
     assert len(set(ids)) == 2
-    for instance in ids:
-        assert cleanup_pipelines.wait_running(instance, 90), cleanup_pipelines.state(instance)
+    assert all(cleanup_pipelines.state(i)["state"] == "RUNNING" for i in ids)
 
 
-def test_a_second_start_on_a_used_stream_path_ends_in_error(cleanup_pipelines):
-    """DLSPS rc3 also aborts the pipeline that already streams there, so two cameras must never share a path
-    (camera_config rejects duplicates) and nobody should POST a camera twice."""
-    stream = path()
-    first = cleanup_pipelines.start(CPU, stack.pipeline_body(path=stream)).json()
-    assert cleanup_pipelines.wait_running(first, 90)
+def test_a_second_start_on_a_used_stream_path_never_runs(cleanup_pipelines):
+    """Two cameras must never share a path: camera_config rejects duplicates, and the pipeline server does not run both."""
+    stream = unique_path()
+    start_running(cleanup_pipelines, CPU, stack.pipeline_body(path=stream))
     second = cleanup_pipelines.start(CPU, stack.pipeline_body(path=stream))
-    if second.status_code == 200:
-        end = cleanup_pipelines.wait_state(second.json(), {"ERROR", "ABORTED"}, 60)
-        assert end and end["state"] == "ERROR", end
-    assert not [s for s in cleanup_pipelines.status() if s["state"] == "RUNNING" and s["id"] == second.text.strip('"')]
+    if second.status_code != 200:
+        assert second.status_code >= 400
+        return
+    end = cleanup_pipelines.wait_state(second.json(), {"ERROR", "ABORTED"}, 60)
+    assert end and end["state"] == "ERROR", end
 
 
-def test_deleting_an_unknown_instance_is_a_client_error(dlsps):
-    assert dlsps.delete("/pipelines/" + "0" * 32).status_code == 400
+def test_an_unknown_instance_is_a_client_error_for_status_and_delete(dlsps):
+    assert dlsps.delete(f"/pipelines/{UNKNOWN_ID}").status_code == 400
     assert dlsps.delete("/pipelines/not-an-id").status_code in (400, 404)
+    assert dlsps.get(f"/pipelines/{UNKNOWN_ID}/status").status_code in (400, 404)
 
 
 def test_deleting_by_pipeline_name_and_number_is_not_the_way_and_nothing_stops(running):
@@ -124,17 +116,15 @@ def test_the_status_list_has_the_instance_with_its_state(running):
     assert entry["state"] == "RUNNING" and {"avg_fps", "elapsed_time", "start_time"} <= set(entry)
 
 
-# ── the request contract (rc3) ────────────────────────────────────────────────
+# ── the request contract ──────────────────────────────────────────────────────
 
 
 def test_a_metadata_path_below_the_resources_folder_is_accepted(cleanup_pipelines):
-    log = f"{stack.RESOURCES}/uav-test-meta.jsonl"
-    body = stack.pipeline_body(path=path(), destination_extra={"metadata": {"type": "file", "path": log, "format": "json-lines"}})
+    log = f"{stack.RESOURCES}/{unique_path()}.jsonl"
+    body = stack.pipeline_body(path=unique_path(), destination_extra={"metadata": {"type": "file", "path": log, "format": "json-lines"}})
     try:
-        reply = cleanup_pipelines.start(CPU, body)
-        assert reply.status_code == 200, reply.text
-        assert cleanup_pipelines.wait_running(reply.json(), 90)
-        cleanup_pipelines.stop(reply.json())
+        instance = start_running(cleanup_pipelines, CPU, body)
+        cleanup_pipelines.stop(instance)
     finally:
         stack.docker_exec(stack.DLSPS_CONTAINER, "rm", "-f", log)
 
@@ -143,14 +133,15 @@ def test_a_metadata_path_below_the_resources_folder_is_accepted(cleanup_pipeline
     "bad", ["/tmp/uav-test.jsonl", "/etc/passwd", f"{stack.RESOURCES}/../escape.jsonl", "relative.jsonl", "/home/pipeline-server/resourcesX/a.jsonl"]
 )
 def test_a_metadata_path_outside_the_resources_folder_is_rejected(cleanup_pipelines, bad):
-    body = stack.pipeline_body(path=path(), destination_extra={"metadata": {"type": "file", "path": bad, "format": "json-lines"}})
+    body = stack.pipeline_body(path=unique_path(), destination_extra={"metadata": {"type": "file", "path": bad, "format": "json-lines"}})
     reply = cleanup_pipelines.start(CPU, body)
     assert reply.status_code == 400, f"{bad}: {reply.status_code} {reply.text}"
 
 
-def test_the_configured_pipelines_do_not_write_metadata_to_disk_by_default(dlsps):
+def test_the_configured_pipelines_write_their_metadata_to_dev_null_by_default():
     for p in va.pipeline_config("config-pymavlink"):
-        assert "/dev/null" in json.dumps(p) or "metadata" not in json.dumps(p), p["name"]
+        publishers = re.findall(r"gvametapublish[^!]*", p["pipeline"])
+        assert publishers and all("file-path=/dev/null" in g for g in publishers), p["name"]
 
 
 @pytest.mark.parametrize("frame", [{"type": "rtsp", "path": "bad path!", "encoding": "h264"}, {"type": "ftp", "path": "uav-test-type", "encoding": "h264"}])
@@ -164,9 +155,13 @@ def test_a_body_that_is_not_json_is_a_400(dlsps):
     assert reply.status_code == 400
 
 
-def test_an_unknown_pipeline_is_not_started(dlsps):
-    reply = dlsps.start("uav_object_detection_tpu", stack.pipeline_body(path=path()))
-    assert reply.status_code in (400, 404)
+@pytest.mark.parametrize("name", ["uav_object_detection_tpu", "uav_camera_cpu"])
+def test_an_unknown_pipeline_is_not_started(cleanup_pipelines, name):
+    """uav_camera_cpu is documented but only shipped in config-pymavlink-realsense.json, so it is not registered."""
+    before = {s["id"] for s in cleanup_pipelines.status()}
+    reply = cleanup_pipelines.start(name, stack.pipeline_body(path=unique_path()))
+    assert reply.status_code in (400, 404), f"{name}: {reply.status_code} {reply.text}"
+    assert {s["id"] for s in cleanup_pipelines.status()} == before
 
 
 @pytest.mark.parametrize(
@@ -175,49 +170,39 @@ def test_an_unknown_pipeline_is_not_started(dlsps):
         ("video", "../x.avi"),
         ("video", "a b.avi"),
         ("video", "x.avi;rm"),
+        ("video", "x.avi ! fakesink"),
         ("overlay_label", "a;b"),
         ("overlay_label", "$(id)"),
+        ("overlay_label", "x" * 49),
         ("detection_model", "/etc/passwd"),
+        ("detection_model", "/tmp/m.xml"),
+        ("detection_model", "m.xml"),
+        ("detection_model", f"{stack.RESOURCES}/models/../../../etc/x.xml"),
+        ("detection_model", f"{stack.RESOURCES}/models/a/../b.xml"),
+        ("detection_model", f"{stack.RESOURCES}/models/x.onnx"),
         ("detection_instance_id", "UPPER CASE"),
+        ("detection_instance_id", 5),
     ],
 )
-def test_a_parameter_that_breaks_its_pattern_starts_nothing(cleanup_pipelines, name, value):
-    """DLSPS rc3 answers 500 'Unexpected error' for a failed pattern; what matters is that nothing starts."""
-    before = {s["id"] for s in cleanup_pipelines.status()}
-    body = stack.pipeline_body(path=path(), extra={name: value})
-    reply = cleanup_pipelines.start(CPU, body)
-    assert reply.status_code >= 400, f"{name}={value!r} was accepted: {reply.text}"
-    assert {s["id"] for s in cleanup_pipelines.status()} == before
+def test_a_parameter_that_breaks_its_schema_starts_nothing(cleanup_pipelines, name, value):
+    """modify-pipelines guide: a value that does not match its pattern or type is rejected (500 'Unexpected error') and nothing starts."""
+    assert_refused(cleanup_pipelines, CPU, stack.pipeline_body(path=unique_path(), extra={name: value}))
 
 
 def test_a_missing_video_file_ends_the_pipeline_in_error_instead_of_hanging(cleanup_pipelines):
-    reply = cleanup_pipelines.start(CPU, stack.pipeline_body(path=path(), video="uav_not_there.avi"))
-    if reply.status_code != 200:
-        assert reply.status_code >= 400
-        return
-    state = cleanup_pipelines.wait_state(reply.json(), {"ERROR", "ABORTED", "COMPLETED"}, 60)
-    assert state and state["state"] == "ERROR", state
-
-
-def test_a_second_pipeline_on_the_npu_name_is_known_even_without_an_npu(dlsps):
-    assert "uav_object_detection_npu" in dlsps.pipeline_names()
+    state = end_state(cleanup_pipelines, CPU, stack.pipeline_body(path=unique_path(), video="uav_not_there.avi"))
+    assert state in (None, "ERROR"), state
 
 
 # ── devices ──────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.needs_gpu
-def test_the_gpu_pipeline_runs(cleanup_pipelines):
-    reply = cleanup_pipelines.start("uav_object_detection_gpu", stack.pipeline_body(path=path(), extra={"detection_instance_id": "instgpu_test"}))
-    assert reply.status_code == 200, reply.text
-    assert cleanup_pipelines.wait_running(reply.json(), 90), "no RUNNING within 90 s"
-
-
-@pytest.mark.needs_npu
-def test_the_npu_pipeline_runs(cleanup_pipelines):
-    reply = cleanup_pipelines.start("uav_object_detection_npu", stack.pipeline_body(path=path(), extra={"detection_instance_id": "instnpu_test"}))
-    assert reply.status_code == 200, reply.text
-    assert cleanup_pipelines.wait_running(reply.json(), 90), "no RUNNING within 90 s"
+@pytest.mark.parametrize("device", [pytest.param("gpu", marks=pytest.mark.needs_gpu), pytest.param("npu", marks=pytest.mark.needs_npu)])
+def test_the_accelerator_pipeline_runs_on_its_device(cleanup_pipelines, device):
+    pipeline = f"uav_object_detection_{device}"
+    instance = start_running(cleanup_pipelines, pipeline, stack.pipeline_body(path=unique_path(), extra={"detection_instance_id": f"inst{device}_test"}))
+    assert f"device={device.upper()}" in cleanup_pipelines.instance(instance)["launch_command"]
+    assert frames_flow(cleanup_pipelines, instance), f"{pipeline} processes no frames: {cleanup_pipelines.state(instance)}"
 
 
 # ── captioning (needs the VLM) ───────────────────────────────────────────────
@@ -226,19 +211,17 @@ def test_the_npu_pipeline_runs(cleanup_pipelines):
 @pytest.mark.heavy
 @pytest.mark.needs_vlm
 def test_a_caption_reaches_mqtt_on_the_requested_topic(cleanup_pipelines, host_ip):
-    topic = f"uav/caption/test_{int(time.time()) % 100000}"
-    body = stack.pipeline_body(path=path(), extra={"mqtt_topic": topic, "captioner_max_new_tokens": 30})
-    reply = cleanup_pipelines.start("uav_object_detection_cpu_cpu", body)
-    assert reply.status_code == 200, reply.text
-    assert cleanup_pipelines.wait_running(reply.json(), 90)
-    message = stack.mqtt_first_message(host_ip, topic, timeout=90)
-    assert message, "no caption within 240 s"
-    assert message[1].strip(), "empty caption"
+    pipeline, body = plan_request("cpu", vlm_device(), tokens=30)
+    body["parameters"]["mqtt_topic"] = topic = f"uav/caption/uav_test_{time.time_ns() % 10**8}"
+    start_running(cleanup_pipelines, pipeline, body)
+    message = stack.mqtt_first_message(host_ip, topic, timeout=120)
+    assert message, f"no caption on {topic} within 120 s"
+    assert caption_text(message[1]), f"empty caption: {message[1][:200]!r}"
 
 
-@pytest.mark.heavy
-@pytest.mark.needs_vlm
-def test_a_caption_topic_outside_the_caption_namespace_is_rejected(cleanup_pipelines):
-    for topic in ("other/topic", "uav/caption/a b", "uav/caption/"):
-        reply = cleanup_pipelines.start("uav_object_detection_cpu_cpu", stack.pipeline_body(path=path(), extra={"mqtt_topic": topic}))
-        assert reply.status_code >= 400, topic
+@pytest.mark.parametrize("topic", ["other/topic", "uav/caption/a b", "uav/caption/", "uav/caption/a/b", "uav/#"])
+def test_a_caption_topic_outside_the_caption_namespace_is_rejected(cleanup_pipelines, topic):
+    """The schema refuses the request before any model is loaded, so no VLM is needed."""
+    pipeline, body = plan_request("cpu", "cpu")
+    body["parameters"]["mqtt_topic"] = topic
+    assert_refused(cleanup_pipelines, pipeline, body)

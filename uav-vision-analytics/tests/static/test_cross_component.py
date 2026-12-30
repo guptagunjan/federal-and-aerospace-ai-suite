@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""ST-13: the three components agree on names, topics, stream paths and the arm trigger."""
+"""The three components agree on names, topics, stream paths and the arm trigger."""
 
 import re
 
@@ -8,7 +8,7 @@ import pytest
 
 from lib import repo, va
 
-GS_MAIN = (repo.GS / "backend/main.py").read_text(encoding="utf-8")
+GS_MAIN = repo.text(repo.GS / "backend/main.py")
 
 
 def _gs_regex(name):
@@ -26,8 +26,8 @@ def test_ground_station_recognises_every_pipeline(name):
     """Otherwise the camera card shows no detection device or captions for it."""
     match = _gs_regex("_PIPELINE_NAME").match(name)
     assert match, f"GS _PIPELINE_NAME does not match {name}"
-    kind, det, vlm = re.match(r"^uav_(object_detection|camera)_(cpu|gpu|npu)(?:_(cpu|gpu))?$", name).groups()
-    assert match.group(1) == det and match.group(2) == vlm
+    _kind, det, vlm = re.match(r"^uav_(object_detection|camera)_(cpu|gpu|npu)(?:_(cpu|gpu))?$", name).groups()
+    assert (match.group(1), match.group(2)) == (det, vlm), "the GS reads other devices from the name than the pipeline uses"
 
 
 @pytest.mark.parametrize("file", ["cameras-pymavlink.yaml"])
@@ -45,7 +45,7 @@ def test_default_cameras_produce_names_the_ground_station_accepts(file):
 def test_default_camera_order_of_the_ground_station_matches_the_default_cameras():
     cc = va.camera_config()
     env = repo.env_keys(repo.GS / ".env.example")["VIZ_CAMERA_ORDER"].split(",")
-    compose = (repo.GS / "docker-compose.yml").read_text(encoding="utf-8")
+    compose = repo.text(repo.GS / "docker-compose.yml")
     assert f"${{VIZ_CAMERA_ORDER:-{','.join(env)}}}" in compose, "compose default differs from .env.example"
     ids = [c.id for c in cc.load_config(str(repo.VA / "configs/cameras-pymavlink.yaml")).cameras if c.enabled and not c.device]
     ranks = []
@@ -62,8 +62,7 @@ def test_caption_topic_length_limits_agree():
     assert "{1,48}" in gs and "{1,48}" in cc._TOPIC.pattern
 
 
-def test_standalone_arms_from_mavlink_and_listens_where_the_router_broadcasts():
-    compose = repo.load_yaml(repo.VA / "docker-compose-pymavlink.yml")["services"]["dlstreamer-pipeline-server"]
-    assert not any(str(e).startswith("ARM_SOURCE=") for e in compose["environment"]), "standalone arms from MAVLink"
-    manager = (repo.VA / "scripts/mavlink_pipeline_manager.py").read_text(encoding="utf-8")
-    assert 'os.getenv("MAVLINK_CONNECTION", "udpin:0.0.0.0:14541")' in manager
+def test_standalone_arms_from_mavlink():
+    """The SDK mode arms from MQTT (ARM_SOURCE=mqtt); the standalone stack must keep the MAVLink default."""
+    compose = repo.compose_services(repo.VA / "docker-compose-pymavlink.yml")["dlstreamer-pipeline-server"]
+    assert not any(str(e).startswith("ARM_SOURCE=") for e in compose["environment"])

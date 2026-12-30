@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""ST-16: the UAV Mission Compute SDK (MAVSDK) mode. Its pipelines read an RTSP stream; the validation cases
+"""The UAV Mission Compute SDK (MAVSDK) mode. Its pipelines read an RTSP stream; the validation cases
 12-17 and 31-36 run them on CPU, GPU and NPU, Option A (managed) and Option B (manual REST).
 
 The CPU pipelines must differ from the GPU and NPU ones only by the device (and its tuning), so a CPU-only fault

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""ST-14, ST-15: nginx, mavlink-router and mosquitto files state what the guides say."""
+"""Nginx, mavlink-router and mosquitto files state what the guides say."""
 
 import re
 
@@ -12,7 +12,12 @@ CONFS = ["nginx-pymavlink.conf"]
 
 
 def _text(name):
-    return (repo.VA / "configs/nginx" / name).read_text(encoding="utf-8")
+    return repo.text(repo.VA / "configs/nginx" / name)
+
+
+def test_every_nginx_configuration_is_checked():
+    shipped = {p.name for p in (repo.VA / "configs/nginx").glob("*.conf") if not repo.is_skipped(p)}
+    assert shipped == set(CONFS)
 
 
 @pytest.mark.parametrize("conf", CONFS)
@@ -58,20 +63,20 @@ def test_nginx_forwards_mqtt_to_the_broker():
 
 
 def test_mosquitto_allows_the_documented_anonymous_listener():
-    text = (repo.VA / "configs/mosquitto/mosquitto.conf").read_text(encoding="utf-8")
+    text = repo.text(repo.VA / "configs/mosquitto/mosquitto.conf")
     assert "listener 1883" in text and "allow_anonymous true" in text
 
 
 def test_mavlink_router_endpoints():
-    text = (repo.VA / "configs/mavlink-router/main.conf").read_text(encoding="utf-8")
+    text = repo.text(repo.VA / "configs/mavlink-router/main.conf")
     assert re.search(r"\[UdpEndpoint px4\][^\[]*Port=14550", text, re.S), "PX4 side"
     assert re.search(r"\[UdpEndpoint broadcast\][^\[]*Port=14541", text, re.S), "pipeline manager side (MAVLINK_CONNECTION default)"
-    manager = (repo.VA / "scripts/mavlink_pipeline_manager.py").read_text(encoding="utf-8")
+    manager = repo.text(repo.VA / "scripts/mavlink_pipeline_manager.py")
     assert 'os.getenv("MAVLINK_CONNECTION", "udpin:0.0.0.0:14541")' in manager
-    overlay = (repo.VA / "gvapython/telemetry-overlay-pymavlink.py").read_text(encoding="utf-8")
+    overlay = repo.text(repo.VA / "gvapython/telemetry-overlay-pymavlink.py")
     assert '"udp:0.0.0.0:14541"' in overlay, "the overlay listens where the router broadcasts"
 
 
 def test_px4_airframe_hook_points_at_the_router_port():
-    text = (repo.VA / "10040_sihsim_quadx.post").read_text(encoding="utf-8")
+    text = repo.text(repo.VA / "10040_sihsim_quadx.post")
     assert "mavlink start -u 14541" in text

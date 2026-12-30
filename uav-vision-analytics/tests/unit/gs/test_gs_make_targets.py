@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""GS-15: the ground station's Makefile and port script in a scratch copy (make init, make up-vss DEVICE=, port moving)."""
+"""The ground station's Makefile and port script in a scratch copy (make init, make up-vss DEVICE=, port moving)."""
 
 import os
 import re
@@ -15,21 +15,34 @@ from lib import repo
 
 pytestmark = pytest.mark.skipif(not (shutil.which("make") and shutil.which("openssl")), reason="make or openssl missing")
 
-SECRETS = ("VSS_MINIO_USER", "VSS_MINIO_PASSWORD", "VSS_POSTGRES_USER", "VSS_POSTGRES_PASSWORD")
+# Read by the Makefile from the environment as well; a value left in the caller's shell (or a parent make) must not leak in.
+_MAKE_INPUTS = {"DEVICE", "FORCE", "ACCEPT_VSS_MODELS", "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "ENV_FILE"}
+_ENV = {k: v for k, v in os.environ.items() if k not in _MAKE_INPUTS and k not in repo.env_keys(repo.GS / ".env.example")}
+
+
+def _copy_app(folder):
+    (folder / "scripts").mkdir(parents=True)
+    for name in ("Makefile", ".env.example", "scripts/resolve-ports.sh"):
+        shutil.copy(repo.GS / name, folder / name)
+    return folder
 
 
 @pytest.fixture
 def app(tmp_path):
-    folder = tmp_path / "uav-ground-station"
-    (folder / "scripts").mkdir(parents=True)
-    for name in ("Makefile", ".env.example"):
-        shutil.copy(repo.GS / name, folder / name)
-    shutil.copy(repo.GS / "scripts/resolve-ports.sh", folder / "scripts/resolve-ports.sh")
-    return folder
+    return _copy_app(tmp_path / "uav-ground-station")
+
+
+@pytest.fixture(scope="module")
+def initialised(tmp_path_factory):
+    """Two scratch copies after `make init` with the models accepted, and one after declining them."""
+    folders = {name: _copy_app(tmp_path_factory.mktemp(name) / "uav-ground-station") for name in ("first", "second", "declined")}
+    runs = {name: make(folder, "init", ACCEPT_VSS_MODELS="y") for name, folder in folders.items() if name != "declined"}
+    runs["declined"] = make(folders["declined"], "init", stdin="n\n")
+    return {name: (folders[name], runs[name]) for name in folders}
 
 
 def make(folder, *args, stdin="", path=None, **variables):
-    env = {**os.environ, **({"PATH": path} if path else {})}
+    env = {**_ENV, **({"PATH": path} if path else {})}
     cmd = ["make", "-C", str(folder), *args, *[f"{k}={v}" for k, v in variables.items()]]
     return subprocess.run(cmd, capture_output=True, text=True, input=stdin, env=env, timeout=60)
 
@@ -48,34 +61,30 @@ def write_env(folder, **values):
 # ── make init ─────────────────────────────────────────────────────────────────
 
 
-def test_init_creates_env_with_every_setting_and_generated_credentials(app):
-    result = make(app, "init", ACCEPT_VSS_MODELS="y")
+def test_init_creates_env_with_every_setting_and_generated_credentials(initialised):
+    folder, result = initialised["first"]
     assert result.returncode == 0, result.stderr
-    values = env_of(app)
-    assert set(repo.env_keys(app / ".env.example")) <= set(values)
-    assert len(values["VSS_MINIO_USER"]) >= 3 and len(values["VSS_MINIO_PASSWORD"]) >= 8
-    assert values["VSS_POSTGRES_USER"] and values["VSS_POSTGRES_PASSWORD"]
-    assert re.fullmatch(r"[0-9a-f]{32}", values["VSS_MINIO_PASSWORD"])
+    values = env_of(folder)
+    assert set(repo.env_keys(folder / ".env.example")) <= set(values)
+    assert values["VSS_MINIO_USER"] == "vss-admin" and values["VSS_POSTGRES_USER"] == "vss"
+    assert re.fullmatch(r"[0-9a-f]{32}", values["VSS_MINIO_PASSWORD"]) and re.fullmatch(r"[0-9a-f]{32}", values["VSS_POSTGRES_PASSWORD"])
+    assert values["VSS_MINIO_PASSWORD"] != values["VSS_POSTGRES_PASSWORD"]
 
 
-def test_every_init_generates_different_passwords(app, tmp_path):
-    other = tmp_path / "other"
-    shutil.copytree(app, other)
-    make(app, "init", ACCEPT_VSS_MODELS="y")
-    make(other, "init", ACCEPT_VSS_MODELS="y")
-    assert env_of(app)["VSS_MINIO_PASSWORD"] != env_of(other)["VSS_MINIO_PASSWORD"]
-    assert env_of(app)["VSS_POSTGRES_PASSWORD"] != env_of(other)["VSS_POSTGRES_PASSWORD"]
+def test_every_init_generates_different_passwords(initialised):
+    first, second = env_of(initialised["first"][0]), env_of(initialised["second"][0])
+    assert first["VSS_MINIO_PASSWORD"] != second["VSS_MINIO_PASSWORD"] and first["VSS_POSTGRES_PASSWORD"] != second["VSS_POSTGRES_PASSWORD"]
 
 
-def test_the_default_models_are_filled_in_only_after_consent(app, tmp_path):
-    other = tmp_path / "declined"
-    shutil.copytree(app, other)
-    accepted = make(app, "init", ACCEPT_VSS_MODELS="y")
-    assert "set to the defaults" in accepted.stdout
-    assert env_of(app)["VSS_EMBEDDING_MODEL"] == "CLIP/clip-vit-b-32" and env_of(app)["DATAPREP_DETECTION_MODEL"] == "OpenVINO/yolox_s-int8-ov"
-    declined = make(other, "init", stdin="n\n")
-    assert "left blank" in declined.stdout
-    assert env_of(other)["VSS_EMBEDDING_MODEL"] == "" and env_of(other)["DATAPREP_DETECTION_MODEL"] == ""
+def test_the_default_models_are_filled_in_only_after_consent(initialised):
+    accepted_folder, accepted = initialised["first"]
+    declined_folder, declined = initialised["declined"]
+    assert "set to the defaults" in accepted.stdout and "left blank" in declined.stdout
+    assert (
+        env_of(accepted_folder)["VSS_EMBEDDING_MODEL"] == "CLIP/clip-vit-b-32"
+        and env_of(accepted_folder)["DATAPREP_DETECTION_MODEL"] == "OpenVINO/yolox_s-int8-ov"
+    )
+    assert env_of(declined_folder)["VSS_EMBEDDING_MODEL"] == "" and env_of(declined_folder)["DATAPREP_DETECTION_MODEL"] == ""
 
 
 def test_the_models_the_guide_names_are_the_ones_init_fills_in():
@@ -90,29 +99,33 @@ def test_the_models_the_guide_names_are_the_ones_init_fills_in():
 def test_init_leaves_an_existing_env_alone(app):
     (app / ".env").write_text("VIZ_PORT=9999\nCUSTOM=1\n")
     result = make(app, "init")
-    assert "already exists" in result.stdout and (app / ".env").read_text() == "VIZ_PORT=9999\nCUSTOM=1\n"
+    assert result.returncode == 0 and "already exists" in result.stdout and (app / ".env").read_text() == "VIZ_PORT=9999\nCUSTOM=1\n"
 
 
-def test_init_binds_the_detected_lan_address_and_warns(app, tmp_path):
-    stubs = tmp_path / "stubs"
-    stubs.mkdir()
-    ip = stubs / "ip"
-    ip.write_text("#!/bin/sh\necho '1.1.1.1 via 10.9.8.1 dev eth0 src 10.9.8.7 uid 1000'\n")
-    ip.chmod(ip.stat().st_mode | stat.S_IEXEC)
-    result = make(app, "init", path=f"{stubs}:/usr/bin:/bin", ACCEPT_VSS_MODELS="y")
-    values = env_of(app)
-    assert values["VIZ_HOST_IP"] == values["VIZ_PUBLIC_HOST"] == "10.9.8.7" and "Security" in result.stdout
-
-
-def test_without_an_address_init_stays_on_loopback(app, tmp_path):
-    stubs = tmp_path / "stubs"
-    stubs.mkdir()
-    for name in ("ip", "hostname"):
+def stub_commands(folder, **scripts):
+    """A PATH where each named command runs the given shell script body instead of the real program."""
+    stubs = folder / "stubs"
+    stubs.mkdir(exist_ok=True)
+    for name, body in scripts.items():
         script = stubs / name
-        script.write_text("#!/bin/sh\nexit 1\n")
+        script.write_text(f"#!/bin/sh\n{body}\n")
         script.chmod(script.stat().st_mode | stat.S_IEXEC)
-    result = make(app, "init", path=f"{stubs}:/usr/bin:/bin", ACCEPT_VSS_MODELS="y")
-    assert env_of(app)["VIZ_HOST_IP"] == "127.0.0.1" and "defaulting VIZ_HOST_IP/VIZ_PUBLIC_HOST=127.0.0.1" in result.stdout
+    return f"{stubs}:/usr/bin:/bin"
+
+
+@pytest.mark.parametrize(
+    "stubs,address,message",
+    [
+        ({"ip": "echo '1.1.1.1 via 10.9.8.1 dev eth0 src 10.9.8.7 uid 1000'"}, "10.9.8.7", "Security"),
+        ({"ip": "exit 1", "hostname": "echo '10.1.2.3 172.17.0.1'"}, "10.1.2.3", "Security"),
+        ({"ip": "exit 1", "hostname": "exit 1"}, "127.0.0.1", "defaulting VIZ_HOST_IP/VIZ_PUBLIC_HOST=127.0.0.1"),
+    ],
+    ids=["route", "hostname-fallback", "loopback"],
+)
+def test_init_binds_the_detected_lan_address_and_warns(app, tmp_path, stubs, address, message):
+    result = make(app, "init", path=stub_commands(tmp_path, **stubs), ACCEPT_VSS_MODELS="y")
+    values = env_of(app)
+    assert result.returncode == 0 and values["VIZ_HOST_IP"] == values["VIZ_PUBLIC_HOST"] == address and message in result.stdout
 
 
 # ── make up-vss: the checks before anything starts ────────────────────────────
@@ -214,13 +227,13 @@ def test_up_vss_runs_the_checks_in_the_documented_order():
         for token in (
             "cp .env.example",
             "VSS_INGEST_EMBEDDING_DEVICE",
-            "VSS_REQUIRED_VARS" if False else "missing=",
+            "missing=",
             "docker image inspect",
             "up -d --no-build",
         )
     ]
-    assert all(p >= 0 for p in positions[1:]), plan[:400]
-    assert positions[1:] == sorted(positions[1:])
+    assert all(p >= 0 for p in positions), plan[:400]
+    assert positions == sorted(positions)
 
 
 @pytest.mark.parametrize("target", ["up", "down", "up-vss", "down-vss", "clean-vss-index", "delete-vss-volumes", "logs", "build"])
@@ -241,9 +254,13 @@ def test_deleting_all_volumes_asks_first_and_aborts_on_no(app):
 
 # ── resolve-ports.sh ──────────────────────────────────────────────────────────
 
+needs_ss = pytest.mark.skipif(not shutil.which("ss"), reason="ss (iproute2) missing: resolve-ports.sh cannot see ports in use")
 
-def run_ports(app, *specs):
-    return subprocess.run([str(app / "scripts/resolve-ports.sh"), *specs], capture_output=True, text=True, cwd=app, timeout=60)
+
+def run_ports(app, *specs, docker="exit 0"):
+    """resolve-ports.sh with a stub `docker` (by default listing no containers), so only the ports in use on this machine count."""
+    path = stub_commands(app, docker=docker) + ":" + _ENV.get("PATH", "")
+    return subprocess.run([str(app / "scripts/resolve-ports.sh"), *specs], capture_output=True, text=True, cwd=app, env={**_ENV, "PATH": path}, timeout=60)
 
 
 def free_port():
@@ -252,6 +269,7 @@ def free_port():
         return probe.getsockname()[1]
 
 
+@needs_ss
 def test_a_free_port_is_left_alone(app):
     port = free_port()
     write_env(app, VIZ_PORT=str(port))
@@ -259,6 +277,7 @@ def test_a_free_port_is_left_alone(app):
     assert result.returncode == 0 and env_of(app)["VIZ_PORT"] == str(port) and "taken" not in result.stdout
 
 
+@needs_ss
 def test_a_port_in_use_is_moved_to_the_next_free_one_and_saved(app):
     with socket.socket() as busy:
         busy.bind(("0.0.0.0", 0))
@@ -270,6 +289,7 @@ def test_a_port_in_use_is_moved_to_the_next_free_one_and_saved(app):
     assert result.returncode == 0 and moved > port and f"using {moved}" in result.stdout
 
 
+@needs_ss
 def test_ports_that_must_stay_together_move_together(app):
     with socket.socket() as busy:
         busy.bind(("0.0.0.0", 0))
@@ -281,6 +301,7 @@ def test_ports_that_must_stay_together_move_together(app):
     assert values["MEDIAMTX_WEBRTC_ICE_UDP_PORT"] == values["MEDIAMTX_WEBRTC_ICE_TCP_PORT"] != str(port)
 
 
+@needs_ss
 def test_two_settings_never_end_up_on_the_same_port(app):
     with socket.socket() as busy:
         busy.bind(("0.0.0.0", 0))
@@ -290,6 +311,25 @@ def test_two_settings_never_end_up_on_the_same_port(app):
         run_ports(app, f"VIZ_PORT:{port}", f"MEDIAMTX_WEBRTC_PORT:{port}")
     values = env_of(app)
     assert values["VIZ_PORT"] != values["MEDIAMTX_WEBRTC_PORT"]
+
+
+@needs_ss
+def test_a_port_published_by_this_stacks_own_container_is_kept(app):
+    with socket.socket() as busy:
+        busy.bind(("0.0.0.0", 0))
+        busy.listen()
+        port = busy.getsockname()[1]
+        write_env(app, VIZ_PORT=str(port))
+        result = run_ports(app, f"VIZ_PORT:{port}", docker=f'case "$*" in *uav-gs-*) echo "0.0.0.0:{port}->8080/tcp";; esac')
+    assert result.returncode == 0 and env_of(app)["VIZ_PORT"] == str(port), "running make up again must change nothing"
+
+
+@pytest.mark.parametrize("var,port", [("VIZ_PORT", 8080), ("MEDIAMTX_WEBRTC_PORT", 8889)])
+def test_the_ports_of_the_uav_sdk_are_avoided_when_its_containers_exist(app, var, port):
+    """The SDK's MediaMTX must be able to publish its ports even while it is stopped."""
+    write_env(app, **{var: str(port)})
+    result = run_ports(app, f"{var}:{port}", docker='case "$*" in *px4-gazebo*) echo 0123abcd;; esac')
+    assert result.returncode == 0 and int(env_of(app)[var]) > port
 
 
 def test_without_an_env_file_the_script_does_nothing(app):

@@ -9,3 +9,6 @@ omit =
 
 [report]
 skip_covered = True
+# The command-line entry points are exercised by running the scripts, not by importing them.
+exclude_also =
+    if __name__ == .__main__.:

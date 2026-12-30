@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""VA-05: the validation team's camera cases (one setting of one camera at a time, for every camera of the shipped files).
+"""Every setting of every camera in the shipped cameras files, changed one at a time.
 
 A change to one camera must show up in that camera's start request and in no other camera's.
 """
 
 import copy
+from functools import lru_cache
 
 import pytest
 import yaml
@@ -14,17 +15,41 @@ from lib import repo, va
 
 cc = va.camera_config()
 FILES = {"cameras-pymavlink.yaml": "config-pymavlink", "cameras-uavsdk.yaml": "config-uavsdk"}
-CASES = [(f, c["id"]) for f in FILES for c in yaml.safe_load((repo.VA / "configs" / f).read_text(encoding="utf-8"))["cameras"] if c.get("enabled", True)]
-IDS = [f"{f.split('.')[0].split('-')[1]}-{cam}" for f, cam in CASES]
 
 
-def _raw(name):
+@lru_cache(maxsize=None)
+def _shipped(name: str) -> dict:
     return yaml.safe_load((repo.VA / "configs" / name).read_text(encoding="utf-8"))
 
 
-def _plans(raw, name):
-    names = {p["name"] for p in va.pipeline_config(FILES[name])}
-    return {p.camera_id: p for p in cc.build_plan(cc.parse_config(raw), check_files=False, pipelines=names)}
+@lru_cache(maxsize=None)
+def _pipelines(name: str) -> frozenset:
+    return frozenset(p["name"] for p in va.pipeline_config(FILES[name]))
+
+
+def _cases(enabled: bool):
+    cases = [(f, c["id"]) for f in FILES for c in _shipped(f)["cameras"] if c.get("enabled", True) is enabled]
+    return pytest.mark.parametrize("name,cam", cases, ids=[f"{f.split('.')[0].split('-')[1]}-{cam}" for f, cam in cases])
+
+
+ENABLED = _cases(True)
+DISABLED = _cases(False)
+PYMAVLINK = [c for c in ENABLED.args[1] if c[0] == "cameras-pymavlink.yaml"]
+
+
+@pytest.fixture(autouse=True)
+def _uav_id(monkeypatch):
+    """The SDK file's RTSP sources depend on UAV_ID; pin it so the host environment does not leak in."""
+    monkeypatch.setenv("UAV_ID", "uav-1")
+
+
+def _plans(raw: dict, name: str) -> dict:
+    return {p.camera_id: p for p in cc.build_plan(cc.parse_config(raw), check_files=False, pipelines=set(_pipelines(name)))}
+
+
+@lru_cache(maxsize=None)
+def _before(name: str) -> dict:
+    return _plans(_shipped(name), name)
 
 
 def _camera(raw, cam):
@@ -32,129 +57,93 @@ def _camera(raw, cam):
 
 
 def _changed(name, cam, edit):
-    raw = copy.deepcopy(_raw(name))
+    """The plans of the shipped file, and of a copy with `edit` applied to one camera."""
+    raw = copy.deepcopy(_shipped(name))
     edit(_camera(raw, cam))
-    return _plans(_raw(name), name), _plans(raw, name)
+    return _before(name), _plans(raw, name)
 
 
 def _others_unchanged(before, after, cam):
     for other in before:
-        if other != cam and other in after:
+        if other != cam:
             assert after[other].request == before[other].request, f"{other} changed when only {cam} was edited"
 
 
-@pytest.mark.parametrize("name,cam", CASES, ids=IDS)
+@ENABLED
 def test_enabled_false_removes_only_that_camera(name, cam):
     before, after = _changed(name, cam, lambda c: c.update(enabled=False))
-    assert cam in before and cam not in after
     assert set(after) == set(before) - {cam}
     _others_unchanged(before, after, cam)
 
 
-@pytest.mark.parametrize("name,cam", CASES, ids=IDS)
-def test_enabled_true_keeps_the_camera_and_its_stream_path(name, cam):
+@DISABLED
+def test_enabling_a_disabled_camera_adds_only_that_camera(name, cam):
     before, after = _changed(name, cam, lambda c: c.update(enabled=True))
-    assert after[cam].request == before[cam].request
+    assert set(after) == set(before) | {cam}
     assert after[cam].rtsp_path == f"uav-{cam.replace('_', '-')}"
+    _others_unchanged(before, after, cam)
 
 
 @pytest.mark.parametrize("value", [True, False])
-@pytest.mark.parametrize("name,cam", CASES, ids=IDS)
+@ENABLED
 def test_overlay_switches_only_the_overlay_of_that_camera(name, cam, value):
     before, after = _changed(name, cam, lambda c: c.update(overlay=value))
     assert (after[cam].request["destination"]["frame"].get("overlay", True) is not False) is value
     assert after[cam].pipeline == before[cam].pipeline
+    assert after[cam].request["parameters"] == before[cam].request["parameters"]
     _others_unchanged(before, after, cam)
 
 
-@pytest.mark.parametrize("name,cam", CASES, ids=IDS)
+@ENABLED
 @pytest.mark.parametrize("device", ["cpu", "gpu", "npu"])
 def test_detection_device_selects_the_pipeline_and_keeps_the_captioning_device(name, cam, device):
     before, after = _changed(name, cam, lambda c: c["detection"].update(device=device))
-    cap = _camera(_raw(name), cam).get("captioning") or {}
+    cap = _camera(_shipped(name), cam).get("captioning") or {}
     suffix = f"_{cap['device']}" if cap.get("enabled") else ""
-    assert after[cam].pipeline.endswith(f"_{device}{suffix}")
+    assert after[cam].pipeline == f"uav_object_detection_{device}{suffix}"
     _others_unchanged(before, after, cam)
 
 
-@pytest.mark.parametrize("name,cam", CASES, ids=IDS)
+@ENABLED
 @pytest.mark.parametrize("enabled", [True, False])
 def test_captioning_enabled_adds_or_removes_the_caption_topic(name, cam, enabled):
-    def edit(camera):
-        camera.setdefault("captioning", {}).update(enabled=enabled, device=camera.get("captioning", {}).get("device", "gpu"))
-
-    before, after = _changed(name, cam, edit)
-    assert bool(after[cam].mqtt_topic) is enabled
+    before, after = _changed(name, cam, lambda c: c.setdefault("captioning", {}).update(enabled=enabled))
+    assert (after[cam].mqtt_topic == f"uav/caption/{cam}") is enabled and (after[cam].mqtt_topic is None) is not enabled
     assert ("captioner_prompt" in after[cam].request["parameters"]) is enabled
     _others_unchanged(before, after, cam)
 
 
-@pytest.mark.parametrize("name,cam", CASES, ids=IDS)
+@ENABLED
 @pytest.mark.parametrize("device", ["cpu", "gpu"])
-def test_captioning_device_selects_the_vlm_suffix(name, cam, device):
-    def edit(camera):
-        camera["captioning"] = {**camera.get("captioning", {}), "enabled": True, "device": device}
-
-    _, after = _changed(name, cam, edit)
+def test_captioning_device_selects_the_vlm_suffix_and_model_folder(name, cam, device):
+    before, after = _changed(name, cam, lambda c: c.update(captioning={**c.get("captioning", {}), "enabled": True, "device": device}))
     assert after[cam].pipeline.endswith(f"_{device}")
+    assert f"/ov_models/{device}/" in after[cam].request["parameters"]["captioner_model_path"]
+    _others_unchanged(before, after, cam)
 
 
-@pytest.mark.parametrize("name,cam", CASES, ids=IDS)
+@ENABLED
 def test_max_new_tokens_and_prompt_reach_the_request(name, cam):
     def edit(camera):
         camera["captioning"] = {**camera.get("captioning", {}), "enabled": True, "device": "gpu", "max_new_tokens": 33, "prompt": "Count the cars, please."}
 
-    _, after = _changed(name, cam, edit)
+    before, after = _changed(name, cam, edit)
     params = after[cam].request["parameters"]
     assert params["captioner_max_new_tokens"] == 33 and params["captioner_prompt"] == "Count the cars, please."
-
-
-@pytest.mark.parametrize("bad", [0, -1, 4097, 100000, "many", 1.5])
-@pytest.mark.parametrize("name,cam", CASES[:1], ids=IDS[:1])
-def test_a_bad_max_new_tokens_is_refused(name, cam, bad):
-    raw = copy.deepcopy(_raw(name))
-    _camera(raw, cam).setdefault("captioning", {}).update(enabled=True, device="gpu", max_new_tokens=bad)
-    with pytest.raises(cc.ConfigError):
-        cc.parse_config(raw)
-
-
-@pytest.mark.parametrize("name,cam", CASES[:1], ids=IDS[:1])
-@pytest.mark.parametrize("good", [1, 4096])
-def test_the_max_new_tokens_limits_themselves_are_accepted(name, cam, good):
-    raw = copy.deepcopy(_raw(name))
-    _camera(raw, cam).setdefault("captioning", {}).update(enabled=True, device="gpu", max_new_tokens=good)
-    assert cc.parse_config(raw)
-
-
-@pytest.mark.parametrize("bad", ["$(reboot)", "a;b", "line\nbreak", "{parameters[x]}"])
-@pytest.mark.parametrize("name,cam", CASES[:1], ids=IDS[:1])
-def test_a_prompt_with_shell_or_template_characters_is_refused(name, cam, bad):
-    raw = copy.deepcopy(_raw(name))
-    _camera(raw, cam).setdefault("captioning", {}).update(enabled=True, device="gpu", prompt=bad)
-    with pytest.raises(cc.ConfigError):
-        cc.parse_config(raw)
-
-
-@pytest.mark.parametrize("name,cam", [c for c in CASES if c[0] == "cameras-pymavlink.yaml"], ids=[i for i in IDS if i.startswith("pymavlink")])
-def test_changing_the_video_changes_only_that_cameras_source(name, cam):
-    other = "uav_sample_back.avi"
-    before, after = _changed(name, cam, lambda c: c.update(video=other))
-    assert after[cam].request["parameters"]["video"] == other
     _others_unchanged(before, after, cam)
 
 
-@pytest.mark.parametrize("name,cam", [c for c in CASES if c[0] == "cameras-uavsdk.yaml"], ids=[i for i in IDS if i.startswith("uavsdk")])
-def test_the_sdk_cameras_read_their_own_rtsp_stream(name, cam):
-    """Cases 81-83: every SDK camera (nadir, forward, rear) has its own RTSP source and detection device."""
-    plan = _plans(_raw(name), name)[cam]
-    assert plan.source_url and plan.source_url.startswith("rtsp://")
-    assert plan.request["parameters"]["rtsp_url"].startswith("rtsp://")
-    sources = {p.source_url for p in _plans(_raw(name), name).values()}
-    assert len(sources) == len(_plans(_raw(name), name)), "two SDK cameras read the same stream"
+@pytest.mark.parametrize("name,cam", PYMAVLINK, ids=[f"pymavlink-{c}" for _, c in PYMAVLINK])
+def test_changing_the_video_changes_only_that_cameras_source(name, cam):
+    before, after = _changed(name, cam, lambda c: c.update(video="my_clip.mp4"))
+    assert after[cam].request["parameters"]["video"] == "my_clip.mp4"
+    _others_unchanged(before, after, cam)
 
 
-def test_every_camera_disabled_is_refused_with_a_clear_message():
-    raw = copy.deepcopy(_raw("cameras-pymavlink.yaml"))
-    for camera in raw["cameras"]:
-        camera["enabled"] = False
-    assert _plans(raw, "cameras-pymavlink.yaml") == {}
+def test_the_sdk_cameras_each_read_their_own_rtsp_stream():
+    """Every SDK camera (nadir, forward, rear) reads its own stream of this UAV."""
+    plans = _before("cameras-uavsdk.yaml")
+    sources = [p.source_url for p in plans.values()]
+    assert all(s and s.startswith("rtsp://") and "/uav-1/" in s and "{" not in s for s in sources), sources
+    assert [p.request["parameters"]["rtsp_url"] for p in plans.values()] == sources
+    assert len(set(sources)) == len(sources), "two SDK cameras read the same stream"

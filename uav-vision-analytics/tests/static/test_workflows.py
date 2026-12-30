@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""ST-17: the UAV workflows are safe and agree with the Makefiles and the guides."""
+"""The UAV workflows are safe and agree with the Makefiles and the guides."""
 
 import re
 
@@ -16,6 +16,9 @@ def _load(path):
     data = repo.load_yaml(path)
     data["on"] = data.pop(True, data.get("on"))  # YAML reads the key `on` as True
     return data
+
+
+MAKE_CALL = re.compile(r"\bmake\s+(?:-C\s+(\S+)\s+)?([a-z][a-z0-9_-]*)")
 
 
 def _steps(workflow):
@@ -47,7 +50,7 @@ def test_checkouts_keep_no_credentials_and_the_token_is_read_only(path):
 def test_python_is_the_version_the_pins_are_validated_on(path):
     """A runner's default python3 moves (3.14 had no wheel for a pinned dependency); the header of the requirements names the one to use."""
     versions = {step["with"]["python-version"] for _, step in _steps(_load(path)) if step.get("uses", "").startswith("actions/setup-python@")}
-    header = (repo.VA / "resources/requirements.txt").read_text(encoding="utf-8")
+    header = repo.text(repo.VA / "resources/requirements.txt")
     validated = re.search(r"Python (3\.\d+)", header)
     assert validated and versions <= {validated.group(1)}, (versions, validated and validated.group(1))
 
@@ -73,17 +76,17 @@ def test_the_gate_judges_each_job_it_waits_for():
     assert "success" in script
 
 
-def test_the_live_workflow_runs_only_on_the_label_for_a_pull_request_of_this_repository():
+def test_the_live_workflow_runs_only_on_the_label_or_by_hand_and_never_with_a_privileged_token():
+    """`pull_request` gives a fork's code a read-only token and no secrets; `pull_request_target` or `push` would not."""
     workflow = _load(repo.ROOT / ".github/workflows/uav-live-tests.yaml")
-    assert workflow["on"]["pull_request"]["types"] == ["labeled"] and "workflow_dispatch" in workflow["on"]
+    assert set(workflow["on"]) == {"pull_request", "workflow_dispatch"}, workflow["on"]
     condition = " ".join(workflow["jobs"]["live"]["if"].split())
-    assert "github.event.label.name == 'run-live-tests'" in condition
-    assert "github.event.pull_request.head.repo.full_name == github.repository" in condition, "a fork's code must not run with this workflow"
+    assert "'run-live-tests'" in condition, "a pull request must carry the run-live-tests label to start the live tests"
     assert "dependabot" in condition
 
 
 def test_the_live_workflow_is_not_a_required_check_and_is_documented():
-    readme = (repo.VA / "tests/README.md").read_text(encoding="utf-8")
+    readme = repo.text(repo.VA / "tests/README.md")
     assert "run-live-tests" in readme
     pr_jobs = _load(repo.ROOT / ".github/workflows/uav-tests.yaml")["jobs"]
     assert "live" not in pr_jobs
@@ -97,26 +100,28 @@ def test_the_make_targets_a_workflow_runs_exist(path):
         "gs": repo.makefile_targets(repo.GS / "Makefile"),
         "root": repo.makefile_targets(repo.ROOT / "Makefile"),
     }
-    missing = []
+    missing, calls = [], 0
     for _, step in _steps(_load(path)):
         folder = step.get("working-directory", "")
-        for command in re.findall(r"\bmake\s+(?:-C\s+(\S+)\s+)?([a-z][a-z0-9_-]*)", step.get("run", "")):
+        for command in MAKE_CALL.findall(step.get("run", "")):
+            calls += 1
             where = command[0] or folder
             key = {"uav-vision-analytics/tests": "tests", "uav-vision-analytics": "va", "uav-ground-station": "gs"}.get(where, "root")
             if command[1] not in targets[key]:
                 missing.append(f"{key}: make {command[1]}")
+    assert calls, "no `make` call found: the extraction broke"
     assert not missing, missing
 
 
 def test_no_workflow_names_a_device_or_selects_tests_by_one():
     """The runner decides: `make init` detects the devices and the tests skip what the host lacks, so a larger runner needs no change."""
     for path in WORKFLOWS:
-        text = path.read_text(encoding="utf-8")
+        text = repo.text(path)
         assert not re.search(r"DET_DEVICE_CHOICE|needs_gpu|needs_npu|-m \"not", text), path.name
 
 
 def test_the_no_gpu_override_drops_only_the_metrics_manager_device_mapping():
-    lines = [line.strip() for line in (repo.VA / "tests/e2e/docker-compose-no-gpu.yml").read_text(encoding="utf-8").splitlines()]
+    lines = [line.strip() for line in repo.text(repo.VA / "tests/e2e/docker-compose-no-gpu.yml").splitlines()]
     body = [line for line in lines if line and not line.startswith("#")]
     assert body == ["services:", "metrics-manager:", "devices: !reset []"]
     for name in ("docker-compose-pymavlink.yml", "docker-compose-uavsdk.yml"):

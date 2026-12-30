@@ -52,11 +52,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
-import caption_log
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
-from pdf_writer import PdfReport
 from pydantic import BaseModel, Field
+
+import caption_log
+from pdf_writer import PdfReport
 
 logger = logging.getLogger("viz-backend.vss-summary")
 
@@ -185,7 +186,9 @@ def _downsample(scenes: list, budget: int) -> list:
     Always keeps the first and last scene so the report's timeline always
     spans the full window.
     """
-    if len(scenes) <= budget or budget <= 0:
+    if budget <= 0:
+        return []
+    if len(scenes) <= budget:
         return list(scenes)
     if budget == 1:
         return [max(scenes, key=lambda s: (s.end_ts - s.start_ts, s.occurrences))]
@@ -233,7 +236,7 @@ class SearchContext(BaseModel):
 
 
 class SummaryRequest(BaseModel):
-    host: str = Field(..., min_length=1, max_length=253)
+    host: str = Field(..., min_length=1, max_length=253, pattern=HOST_PATTERN)
     cameras: list[str] = Field(..., min_length=1, max_length=16)
     window_minutes: int = Field(DEFAULT_WINDOW_MINUTES, ge=MIN_WINDOW_MINUTES, le=MAX_WINDOW_MINUTES)
     max_highlights: int = Field(DEFAULT_MAX_HIGHLIGHTS, ge=1, le=MAX_HIGHLIGHTS_CAP)
@@ -263,6 +266,7 @@ def build_summary(
     the most captions -- and its own highlights stay in their own
     chronological run, in the order ``cameras`` was given.
     """
+    cameras = list(dict.fromkeys(cameras))  # a camera listed twice is one camera
     now = time.time() if now is None else now
     since = now - window_minutes * 60
 
@@ -283,7 +287,7 @@ def build_summary(
     # that have fewer scenes than their base share) redistributed to the
     # busiest remaining cameras so a quiet camera doesn't waste slots a
     # chattier one could use.
-    base_share = max(1, max_highlights // max(1, len(cameras)))
+    base_share = max_highlights // max(1, len(cameras))  # 0 with more cameras than highlights: the busiest get them
     highlights_by_camera: dict = {}
     cameras_by_volume = sorted(cameras, key=lambda c: len(per_camera_scenes.get(c, [])), reverse=True)
     remaining_budget = max_highlights

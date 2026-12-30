@@ -4,6 +4,7 @@
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from . import repo
@@ -20,10 +21,13 @@ class Fence:
 
 
 def md_files(*components) -> list:
-    out = []
-    for component in components:
-        out += repo.files(component, "*.md")
-    return out
+    """Markdown files of the components, without generated, git-ignored or third-party ones."""
+    return [md for component in components for md in repo.files(component, "*.md")]
+
+
+def guides() -> list:
+    """Markdown files of both applications that are theirs to keep (pages of other products are left out)."""
+    return [md for md in md_files(repo.VA, repo.GS) if not is_foreign(md)]
 
 
 def fences(text: str) -> list:
@@ -35,14 +39,25 @@ def fences(text: str) -> list:
             i += 1
             continue
         marker, lang, info, start = match.group(2), match.group(3).lower(), match.group(4), i + 1
+        close = re.compile(rf"^\s*{re.escape(marker[0])}{{{len(marker)},}}\s*$")
         body = []
         i += 1
-        while i < len(lines) and not re.match(rf"^\s*{re.escape(marker[0])}{{{len(marker)},}}\s*$", lines[i]):
+        while i < len(lines) and not close.match(lines[i]):
             body.append(lines[i])
             i += 1
         result.append(Fence(lang, "\n".join(body), start, info))
         i += 1
     return result
+
+
+def file_fences(path: Path) -> list:
+    """Fenced code blocks of a file (cached until the file changes)."""
+    return _file_fences(Path(path), repo.text(path))
+
+
+@lru_cache(maxsize=None)
+def _file_fences(path: Path, text: str) -> tuple:
+    return tuple(fences(text))
 
 
 def prose(text: str) -> str:
@@ -87,7 +102,22 @@ def slugify(heading: str) -> str:
     return text.replace(" ", "-")
 
 
+def file_anchors(path: Path) -> frozenset:
+    """Anchors of a Markdown file (cached until the file changes)."""
+    return _file_anchors(Path(path), repo.text(path))
+
+
+@lru_cache(maxsize=None)
+def _file_anchors(path: Path, text: str) -> frozenset:
+    return frozenset(anchors(text))
+
+
+_HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
+_HTML_ANCHOR = re.compile(r'<a\s+(?:name|id)="([^"]+)"')
+
+
 def anchors(text: str) -> set:
+    """GitHub style anchors of the headings and the <a name/id> anchors of a Markdown text."""
     found, seen = set(), {}
     in_fence = False
     for line in text.splitlines():
@@ -96,13 +126,13 @@ def anchors(text: str) -> set:
             continue
         if in_fence:
             continue
-        match = re.match(r"^#{1,6}\s+(.*?)\s*#*\s*$", line)
+        match = _HEADING.match(line)
         if match:
             slug = slugify(match.group(1))
             count = seen.get(slug, 0)
             seen[slug] = count + 1
             found.add(slug if count == 0 else f"{slug}-{count}")
-        found.update(re.findall(r'<a\s+(?:name|id)="([^"]+)"', line))
+        found.update(_HTML_ANCHOR.findall(line))
     return found
 
 
@@ -126,6 +156,7 @@ def commands(body: str) -> list:
 
 
 def relative(path: Path) -> str:
+    """The path from the repository root (for test ids and messages)."""
     try:
         return str(path.relative_to(repo.ROOT))
     except ValueError:
@@ -144,6 +175,7 @@ FOREIGN_GUIDES = (
 
 
 def is_foreign(path) -> bool:
+    """True for a page about another product (see FOREIGN_GUIDES)."""
     return any(part in str(path) for part in FOREIGN_GUIDES)
 
 
@@ -162,11 +194,12 @@ GENERATED = (
     "reports/",
     ".venv",
 )
-# A placeholder anywhere in the token, or a file name that is the user's own (my-cameras.yaml). The hint is matched against
-# the file name only: matching the whole path skipped every guide under how-to-customize/.
+# A placeholder anywhere in the token, or a file name that is the user's own (my-cameras.yaml); the hint is matched against
+# the file name only, so folders such as how-to-customize/ are not taken for the user's own.
 PLACEHOLDER = re.compile(r"(<|\*|\{|\$|\.\.\.)")
 USER_FILE_HINT = re.compile(r"^(my[-_]|your|custom|example|new[-_]|sample[-_]?config)", re.I)
 
 
 def is_user_or_generated(token: str) -> bool:
+    """True for a path the user writes or a build generates, which a guide may name before it exists."""
     return bool(PLACEHOLDER.search(token) or USER_FILE_HINT.search(token.rsplit("/", 1)[-1]) or any(g in token for g in GENERATED))

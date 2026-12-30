@@ -39,8 +39,12 @@ fmt: deps ## Fix what lint reports automatically: ruff import order, safe fixes 
 	$(RUFF) check --fix $(PY_PATHS)
 	$(RUFF) format $(PY_PATHS)
 
-test: deps ## Offline, under a minute, what a pull request runs: static + docs + skills + unit + package (needs make, zip, unzip)
-	cd $(HERE) && $(PYTEST) static docs skills unit package $(ARGS)
+# Line coverage of the applications' Python code: make test COVERAGE=1, or make test-coverage (unit tier only).
+COV_FLAGS := --cov=$(HERE)../scripts --cov=$(HERE)../gvapython --cov=$(HERE)../../uav-ground-station/backend --cov-config=$(HERE).coveragerc \
+	--cov-report=term-missing:skip-covered --cov-report=html:$(HERE)reports/coverage --cov-report=xml:$(HERE)reports/coverage.xml
+
+test: deps ## Offline, under a minute, what a pull request runs: static + docs + skills + unit + package (needs make, zip, unzip). COVERAGE=1 adds line coverage
+	cd $(HERE) && $(PYTEST) static docs skills unit package $(if $(COVERAGE),$(COV_FLAGS)) $(ARGS)
 
 test-static: deps ## Repository files only: layout, compose, ports, tags, pipeline contract, Makefiles
 	cd $(HERE) && $(PYTEST) static $(ARGS)
@@ -66,8 +70,7 @@ test-e2e: deps ## A fresh install as the guides say (builds models, replaces bot
 test-all: test test-live ## Everything except the fresh-install journey: make test, then make test-live
 
 test-coverage: deps ## Line coverage of the Python code by the unit tests; HTML in reports/coverage
-	cd $(HERE) && $(PYTEST) unit --cov=$(HERE)../scripts --cov=$(HERE)../gvapython --cov=$(HERE)../../uav-ground-station/backend \
-	  --cov-config=$(HERE).coveragerc --cov-report=term-missing:skip-covered --cov-report=html:$(HERE)reports/coverage $(ARGS)
+	cd $(HERE) && $(PYTEST) unit $(COV_FLAGS) $(ARGS)
 
 report: ## Print where the newest report is
 	@ls -d $(HERE)reports/latest/ 2>/dev/null && echo "  report.html  report.md  report.json  junit.xml" || echo "no report yet: run make test"

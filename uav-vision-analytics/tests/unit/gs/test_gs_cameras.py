@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""GS-03, GS-04: what the dashboard learns about each camera from the UAV host's pipelines."""
+"""What the dashboard learns about each camera from the UAV host's pipelines."""
 
 import pytest
 
@@ -60,8 +60,14 @@ def test_only_running_instances_are_cameras(client, uav):
     assert [c["camera"] for c in cameras(client)["cameras"]] == ["uav-bottom-camera"]
 
 
-def test_an_unreachable_host_is_reported_not_raised(client, gs_main, monkeypatch):
-    monkeypatch.setattr(gs_main, "_remote_base", lambda host: "http://127.0.0.1:9")
+def test_an_unreachable_host_is_reported_not_raised(client, gs_main, monkeypatch, refused_url):
+    monkeypatch.setattr(gs_main, "_remote_base", lambda host: refused_url)
+    assert cameras(client) == {"reachable": False, "cameras": []}
+
+
+@pytest.mark.parametrize("reply", [(500, {}), (200, b"<html>", "text/html")])
+def test_a_failing_or_garbled_pipeline_server_is_unreachable(client, uav, reply):
+    uav.add("GET", r"/pipelines/status", reply, first=True)
     assert cameras(client) == {"reachable": False, "cameras": []}
 
 
@@ -141,10 +147,26 @@ def test_the_camera_order_is_configurable(client, uav, gs_main, monkeypatch):
     assert [c["camera"] for c in cameras(client)["cameras"]] == ["uav-rear-camera", "uav-forward-camera", "uav-nadir-camera"]
 
 
-def test_the_group_name_is_not_taken_for_the_pipeline(client, uav):
+@pytest.mark.parametrize(
+    "pipeline,name",
+    [({"name": "user_defined_pipelines", "version": "uav_camera_gpu"}, "uav_camera_gpu"), ({"name": "uav_camera_cpu"}, "uav_camera_cpu"), ({}, None)],
+)
+def test_the_group_name_is_only_a_fallback_for_the_pipeline(gs_main, pipeline, name):
     """DLSPS reports request.pipeline.name = user_defined_pipelines for everything; version holds the real name."""
-    uav.instances.append(fakes.instance("uav_object_detection_gpu", "uav-a"))
-    assert cameras(client)["cameras"][0]["pipeline_name"] == "uav_object_detection_gpu"
+    assert gs_main._pipeline_identity(pipeline) == name
+
+
+def test_a_camera_without_captioning_or_device_has_no_topic_and_no_size(client, uav):
+    uav.instances.append(fakes.instance("uav_object_detection_cpu", "uav-a", parameters={"camera_width": 640, "camera_height": 480}))
+    cam = cameras(client)["cameras"][0]
+    assert (cam["captioning"], cam["mqtt_topic"], cam["vlm_device"], cam["camera_size"], cam["detection_model"]) == (False, None, None, None, None)
+
+
+@pytest.mark.parametrize("name,captioning", [("my_caption_pipeline", True), ("my_pipeline", False), ("uav_object_detection_tpu", False)])
+def test_an_unknown_pipeline_name_captions_only_if_it_says_so(client, uav, name, captioning):
+    uav.instances.append(fakes.instance(name, "uav-a"))
+    cam = cameras(client)["cameras"][0]
+    assert cam["captioning"] is captioning and cam["detection_device"] is None
 
 
 # ── pipeline-info (one camera) ────────────────────────────────────────────────
@@ -181,10 +203,16 @@ def test_pipeline_info_also_reports_a_stopped_stream(client, uav):
     assert data["rtsp_available"] is True and data["state"] == "ABORTED"
 
 
-def test_pipeline_info_of_an_unreachable_host(client, gs_main, monkeypatch):
-    monkeypatch.setattr(gs_main, "_remote_base", lambda host: "http://127.0.0.1:9")
+def test_pipeline_info_of_an_unreachable_host(client, gs_main, monkeypatch, refused_url):
+    monkeypatch.setattr(gs_main, "_remote_base", lambda host: refused_url)
     data = info(client)
-    assert data["reachable"] is False and data["rtsp_available"] is False and data["captioning"] is False
+    assert data["reachable"] is False and data["rtsp_available"] is False and data["captioning"] is False and client.noted == []
+
+
+def test_pipeline_info_survives_a_garbled_pipeline_detail(client, uav):
+    uav.instances.append(front())
+    uav.add("GET", r"/pipelines/[^/]+", (200, ["not", "an", "object"]), first=True)
+    assert client.get("/api/pipeline-info", params={**HOST, "camera": "uav-front-camera"}).status_code == 200
 
 
 def test_the_backend_only_reads_from_the_uav_host(client, uav):

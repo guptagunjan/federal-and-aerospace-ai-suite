@@ -73,7 +73,7 @@ class Detection(_Strict):
     @field_validator("model")
     @classmethod
     def _model(cls, value: str) -> str:
-        if not _REL_MODEL.match(value) or ".." in value.split("/") or value.startswith("/"):
+        if not _REL_MODEL.fullmatch(value) or ".." in value or value.startswith("/"):
             raise ValueError("must be a relative path to an .xml file below resources/models (letters, digits, _ . / -)")
         return value
 
@@ -88,14 +88,14 @@ class Captioning(_Strict):
     @field_validator("model")
     @classmethod
     def _model(cls, value: str) -> str:
-        if not _VLM_MODEL.match(value) or value in (".", ".."):
+        if not _VLM_MODEL.fullmatch(value) or value == "." or ".." in value:
             raise ValueError("must be a model folder name (letters, digits, _ . -)")
         return value
 
     @field_validator("prompt")
     @classmethod
     def _prompt(cls, value: str) -> str:
-        if not _PROMPT.match(value):
+        if not _PROMPT.fullmatch(value):
             raise ValueError("may contain only letters, digits, spaces and , . ? ' -")
         return value
 
@@ -120,21 +120,21 @@ class Camera(_Strict):
     @field_validator("id")
     @classmethod
     def _id(cls, value: str) -> str:
-        if not _ID.match(value):
+        if not _ID.fullmatch(value):
             raise ValueError("must start with a lowercase letter and contain only a-z, 0-9 and _ (max 32)")
         return value
 
     @field_validator("video")
     @classmethod
     def _video(cls, value):
-        if value is not None and not _VIDEO.match(value):
+        if value is not None and not _VIDEO.fullmatch(value):
             raise ValueError("must be a file name like uav_sample_front.avi (avi, mp4, mkv or ts, no folders)")
         return value
 
     @field_validator("device")
     @classmethod
     def _device(cls, value):
-        if value is not None and not _DEVICE.match(value):
+        if value is not None and not _DEVICE.fullmatch(value):
             raise ValueError("must be /dev/videoN or /dev/v4l/by-id/<name> or /dev/v4l/by-path/<name>")
         return value
 
@@ -143,7 +143,7 @@ class Camera(_Strict):
     def _rtsp(cls, value):
         if value is None:
             return value
-        if not _RTSP.match(value) or any(token != "{uav_id}" for token in re.findall(r"\{[^}]*\}|[{}]", value)):
+        if not _RTSP.fullmatch(value) or any(token != "{uav_id}" for token in re.findall(r"\{[^}]*\}|[{}]", value)):
             raise ValueError("must look like rtsp://host:8554/uav-1/nadir (no user or password; {uav_id} stands for the UAV id)")
         return value
 
@@ -161,14 +161,14 @@ class Camera(_Strict):
     @field_validator("rtsp_path")
     @classmethod
     def _rtsp_path(cls, value):
-        if value is not None and not _PATH.match(value):
+        if value is not None and not _PATH.fullmatch(value):
             raise ValueError("may contain only letters, digits, _ and - (max 48)")
         return value
 
     @field_validator("mqtt_topic")
     @classmethod
     def _topic(cls, value):
-        if value is not None and not _TOPIC.match(value):
+        if value is not None and not _TOPIC.fullmatch(value):
             raise ValueError("must look like uav/caption/<name> (name: letters, digits, _ and -, max 48)")
         return value
 
@@ -227,7 +227,7 @@ class CameraPlan:
 
 def uav_id() -> str:
     value = os.getenv("UAV_ID", "uav-1")
-    if not _UAV_ID.match(value):
+    if not _UAV_ID.fullmatch(value):
         raise ConfigError(f"UAV_ID '{value}' must be letters, digits, _ and - (max 32)")
     return value
 
@@ -295,8 +295,13 @@ def build_plan(
                     "captioner_prompt": cap.prompt,
                     "captioner_max_new_tokens": cap.max_new_tokens,
                     "mqtt_topic": topic,
-                    # cameras with the same device, model and token limit share one loaded VLM (the limit is a per-instance setting)
-                    "captioner_instance_id": re.sub(r"[^a-z0-9_]", "_", f"instvlm_{cap.device}_{cap.model}_t{cap.max_new_tokens}".lower()),
+                    # cameras with the same device, model folder and token limit share one loaded VLM (the limit is a per-instance setting);
+                    # the hash keeps folders that differ only in case or punctuation apart
+                    "captioner_instance_id": re.sub(
+                        r"[^a-z0-9_]",
+                        "_",
+                        f"instvlm_{cap.device}_{cap.model}_{hashlib.sha256(cap.model.encode()).hexdigest()[:8]}_t{cap.max_new_tokens}".lower(),
+                    ),
                 }
             )
         frame = {
@@ -385,6 +390,8 @@ def load_config(path: str = DEFAULT_FILE) -> CamerasConfig:
             data = yaml.safe_load(handle)
     except OSError as exc:
         raise ConfigError(f"cannot read {path}: {exc.strerror}") from None
+    except UnicodeDecodeError:
+        raise ConfigError(f"{path} is not UTF-8 text (save it as UTF-8)") from None
     except yaml.YAMLError as exc:
         raise ConfigError(f"{path} is not valid YAML: {exc}") from None
     return parse_config(data)

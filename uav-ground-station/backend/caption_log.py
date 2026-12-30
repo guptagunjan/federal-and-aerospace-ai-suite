@@ -84,8 +84,8 @@ class _Subscriber:
 
     def stop(self) -> None:
         if self._client is not None:
+            self._client.disconnect()  # while the network loop runs, so the DISCONNECT packet is sent
             self._client.loop_stop()
-            self._client.disconnect()
             self._client = None
 
     def _on_connect(self, client, _userdata, _flags, reason_code, _properties=None):

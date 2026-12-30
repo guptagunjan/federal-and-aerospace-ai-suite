@@ -5,6 +5,7 @@
 import importlib.util
 import os
 import sys
+import tempfile
 from functools import lru_cache
 
 from . import repo
@@ -28,6 +29,8 @@ def manager():
     """mavlink_pipeline_manager.py, which the container mounts as pipeline_manager.py."""
     camera_config()
     os.environ.setdefault("MAVLINK20", "1")
+    # never the real /tmp/pipeline_manager.lock of a manager running on this host
+    os.environ.setdefault("PIPELINE_MANAGER_LOCK", os.path.join(tempfile.mkdtemp(prefix="uav-tests-"), "pipeline_manager.lock"))
     return _load("pipeline_manager", repo.VA / "scripts" / "mavlink_pipeline_manager.py")
 
 
