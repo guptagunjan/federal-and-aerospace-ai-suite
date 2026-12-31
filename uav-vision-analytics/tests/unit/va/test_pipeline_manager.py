@@ -9,7 +9,6 @@ import signal
 import subprocess
 import sys
 import types
-from functools import lru_cache
 
 import pytest
 import requests
@@ -19,7 +18,7 @@ from lib import fakes, va
 
 m = va.manager()
 cc = va.camera_config()
-ORIGINAL_BUILD_PLAN = cc.build_plan
+BUILD_PLAN = cc.build_plan
 
 CAMERAS = """\
 version: 1
@@ -31,6 +30,7 @@ cameras:
     detection: {device: cpu}
 """
 ONE_CPU_CAMERA = "cameras:\n  - id: a\n    detection: {device: cpu}\n"
+BAD_ID = "cameras:\n  - id: A\n"
 
 
 class Dlsps(fakes.FakeServer):
@@ -128,13 +128,24 @@ def server(dlsps):
     return dlsps
 
 
-@lru_cache(maxsize=1)
-def _standalone_pipelines() -> frozenset:
-    return frozenset(p["name"] for p in va.pipeline_config("config-pymavlink"))
+def refuse(*_a, **_k):
+    raise requests.ConnectionError("refused")
+
+
+def refuse_counted(calls):
+    """A requests function that records each call in `calls` and cannot connect."""
+    return lambda *a, **k: calls.append(1) or refuse()
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    fake = Clock()
+    monkeypatch.setattr(m, "time", fake)
+    return fake
 
 
 @pytest.fixture(autouse=True)
-def clock(monkeypatch, tmp_path, server):
+def manager_on_fake_server(monkeypatch, tmp_path, server, clock, build_plan_overrides, standalone_pipelines):
     """Point the manager at the fake server and at a private lock file, fake its clock, and skip the file checks (the files live in the container)."""
     base = server.url
     monkeypatch.setattr(m, "PIPELINE_SERVER_URL", base)
@@ -147,14 +158,11 @@ def clock(monkeypatch, tmp_path, server):
     # few status polls per wait: every poll is a real HTTP round trip to the fake server
     for name, value in dict(START_READY_TIMEOUT=3, STOP_WAIT_TIMEOUT=3, START_ATTEMPTS=3, RTSP_PROBE_RETRIES=1).items():
         monkeypatch.setattr(m, name, value)
-    fake = Clock()
-    monkeypatch.setattr(m, "time", fake)
-    monkeypatch.setattr(cc, "build_plan", lambda config, **kw: ORIGINAL_BUILD_PLAN(config, **{**kw, "check_files": False}))
-    monkeypatch.setattr(cc, "load_pipeline_names", lambda: set(_standalone_pipelines()))
+    build_plan_overrides(check_files=False)
     monkeypatch.setenv("NPU_DEVICE", "/dev/accel/accel0")
     handlers = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
     m.running_instances.clear()
-    yield fake
+    yield
     m.running_instances.clear()
     leaked = [s for s, handler in handlers.items() if signal.getsignal(s) != handler]
     for number, handler in handlers.items():
@@ -169,8 +177,8 @@ def cameras_file(tmp_path):
     return f
 
 
-def plans(text=CAMERAS, **kw):
-    return ORIGINAL_BUILD_PLAN(cc.parse_config(yaml.safe_load(text)), check_files=False, **kw)
+def plans(text=CAMERAS):
+    return BUILD_PLAN(cc.parse_config(yaml.safe_load(text)), check_files=False)
 
 
 def touch_later(path):
@@ -182,7 +190,7 @@ def touch_later(path):
 # ── configuration reload ──────────────────────────────────────────────────────
 
 
-def test_the_file_is_loaded_on_demand(cameras_file, capsys):
+def test_a_forced_refresh_loads_the_file_and_reports_the_enabled_cameras(cameras_file, capsys):
     active = m.ActiveConfig(str(cameras_file))
     assert active.refresh(force=True) is True
     assert [p.camera_id for p in active.plans] == ["front_camera", "back_camera"]
@@ -198,7 +206,7 @@ def test_an_unchanged_file_is_not_reloaded_and_a_quiet_reload_prints_nothing(cam
     assert capsys.readouterr().out == ""
 
 
-def test_an_edited_file_is_picked_up(cameras_file):
+def test_an_edited_file_is_picked_up_by_the_next_refresh(cameras_file):
     active = m.ActiveConfig(str(cameras_file))
     active.refresh(force=True)
     cameras_file.write_text(CAMERAS + "  - id: bottom_camera\n")
@@ -211,7 +219,7 @@ def test_an_edited_file_is_picked_up(cameras_file):
     "broken",
     [
         "cameras: [",
-        "cameras:\n  - id: A\n",
+        BAD_ID,
         "cameras:\n  - id: a\n    device: /dev/video0\n    detection: {device: cpu}\n",
         None,
         b"cameras:\n  - id: a\n    captioning: {prompt: caf\xe9}\n",
@@ -233,10 +241,9 @@ def test_a_broken_edit_never_replaces_a_working_configuration(cameras_file, caps
     assert "keeping the previous configuration" in capsys.readouterr().out
 
 
-def test_a_broken_file_at_the_start_leaves_nothing_to_start(tmp_path, capsys):
-    f = tmp_path / "c.yaml"
-    f.write_text("cameras:\n  - id: A\n")
-    active = m.ActiveConfig(str(f))
+def test_a_broken_file_at_the_start_leaves_nothing_to_start(cameras_file, capsys):
+    cameras_file.write_text(BAD_ID)
+    active = m.ActiveConfig(str(cameras_file))
     assert active.refresh(force=True) is False and active.plans == []
     assert "nothing to start" in capsys.readouterr().out
 
@@ -245,16 +252,11 @@ def test_a_missing_file_has_no_modification_time(tmp_path):
     assert m.ActiveConfig(str(tmp_path / "missing.yaml"))._stamp() is None
 
 
-def test_a_missing_live_camera_is_left_out_with_a_warning(tmp_path, monkeypatch, capsys):
-    resources = tmp_path / "resources"
-    for rel in ("videos/uav_sample_front.avi", "models/yolo11s/yolo11s_openvino_model/yolo11s.xml"):
-        (resources / rel).parent.mkdir(parents=True, exist_ok=True)
-        (resources / rel).write_text("x")
-    f = tmp_path / "c.yaml"
-    f.write_text("cameras:\n  - id: a\n  - id: cam\n    device: /dev/video9\n")
+def test_a_missing_live_camera_is_left_out_with_a_warning(cameras_file, monkeypatch, capsys, resources, build_plan_overrides):
+    cameras_file.write_text("cameras:\n  - id: a\n  - id: cam\n    device: /dev/video9\n")
     monkeypatch.setattr(cc, "_device_problem", lambda d: f"camera device {d} not found")
-    monkeypatch.setattr(cc, "build_plan", lambda config, **kw: ORIGINAL_BUILD_PLAN(config, **{**kw, "resources_dir": str(resources)}))
-    active = m.ActiveConfig(str(f))
+    build_plan_overrides(resources_dir=str(resources))
+    active = m.ActiveConfig(str(cameras_file))
     active.refresh(force=True)
     assert [p.camera_id for p in active.plans] == ["a"]
     assert "WARNING cameras[cam]: camera device /dev/video9 not found; left out until the next arming" in capsys.readouterr().out
@@ -333,10 +335,7 @@ def test_a_pipeline_that_is_queued_first_is_waited_for(server, clock):
 
 
 def test_a_server_that_is_not_reachable_does_not_crash_the_manager(monkeypatch, capsys):
-    def refused(*_a, **_k):
-        raise requests.ConnectionError("refused")
-
-    monkeypatch.setattr(m.requests, "post", refused)
+    monkeypatch.setattr(m.requests, "post", refuse)
     m.start_cameras(plans())
     assert m.running_instances == {}
     out = capsys.readouterr().out
@@ -352,7 +351,9 @@ cameras:
 
 
 @pytest.mark.parametrize(
-    "npu_device,started", [(None, ["video_gpu"]), ("/dev/null", ["video_gpu"]), ("/dev/accel/accel0", ["video_npu", "live_npu", "video_gpu"])]
+    "npu_device,started",
+    [(None, ["video_gpu"]), ("/dev/null", ["video_gpu"]), ("/dev/accel/accel0", ["video_npu", "live_npu", "video_gpu"])],
+    ids=["unset", "null-device", "npu"],
 )
 def test_npu_cameras_are_skipped_on_a_machine_without_an_npu(server, monkeypatch, capsys, npu_device, started):
     if npu_device is None:
@@ -392,7 +393,7 @@ def test_stop_deletes_every_started_pipeline_waits_for_it_and_forgets_them(serve
     assert clock.sleeps == [m.STREAM_RELEASE_DELAY], "the stream paths are released some seconds after the stop"
 
 
-def test_stop_without_running_cameras_is_harmless(server, clock, capsys):
+def test_stop_without_running_cameras_deletes_nothing_and_does_not_wait(server, clock, capsys):
     m.stop_cameras()
     assert server.deleted() == [] and clock.sleeps == [] and "nothing to stop" in capsys.readouterr().out
 
@@ -411,7 +412,7 @@ def test_a_stop_that_cannot_reach_the_server_is_reported_and_the_rest_still_stop
     def delete(url, timeout):
         calls.append(url)
         if url.endswith("id1"):
-            raise requests.ConnectionError("down")
+            refuse()
         return types.SimpleNamespace(status_code=200)
 
     monkeypatch.setattr(m.requests, "delete", delete)
@@ -435,17 +436,21 @@ def test_arming_first_stops_a_pipeline_an_earlier_stop_could_not_reach(server, c
 # ── arm trigger: MAVLink ──────────────────────────────────────────────────────
 
 
-def _msg(type_, autopilot, base_mode=0, sysid=1):
+def heartbeat(type_, autopilot, base_mode=0, sysid=1):
     return types.SimpleNamespace(type=type_, autopilot=autopilot, base_mode=base_mode, get_srcSystem=lambda: sysid, get_srcComponent=lambda: 1)
 
 
 MAVUTIL = types.SimpleNamespace(mavlink=types.SimpleNamespace(MAV_TYPE_GCS=6, MAV_AUTOPILOT_INVALID=8, MAV_MODE_FLAG_SAFETY_ARMED=128))
-VEHICLE_DISARMED, VEHICLE_ARMED = _msg(2, 12, 0), _msg(2, 12, 128)
-GCS_ARMED_BIT = _msg(6, 8, 128, sysid=255)
-GIMBAL = _msg(26, 8, 128)
+VEHICLE_DISARMED, VEHICLE_ARMED = heartbeat(2, 12, 0), heartbeat(2, 12, 128)
+GCS_ARMED_BIT = heartbeat(6, 8, 128, sysid=255)
+GIMBAL = heartbeat(26, 8, 128)
 
 
-@pytest.mark.parametrize("msg,expected", [(VEHICLE_ARMED, True), (VEHICLE_DISARMED, True), (GCS_ARMED_BIT, False), (GIMBAL, False), (_msg(6, 12), False)])
+@pytest.mark.parametrize(
+    "msg,expected",
+    [(VEHICLE_ARMED, True), (VEHICLE_DISARMED, True), (GCS_ARMED_BIT, False), (GIMBAL, False), (heartbeat(6, 12), False)],
+    ids=["vehicle-armed", "vehicle-disarmed", "gcs", "gimbal", "gcs-type-with-autopilot"],
+)
 def test_only_the_vehicles_autopilot_counts_as_a_heartbeat(msg, expected):
     """QGroundControl sends heartbeats with the armed bit; reacting to them restarts the pipelines in a loop."""
     assert m._is_vehicle_heartbeat(msg, MAVUTIL) is expected
@@ -502,7 +507,7 @@ START, STOP = ("start", 1), ("stop",)
         ([VEHICLE_ARMED, VEHICLE_ARMED, VEHICLE_ARMED], [START]),
         ([VEHICLE_DISARMED, GCS_ARMED_BIT, GCS_ARMED_BIT, VEHICLE_DISARMED], [STOP]),
         ([GCS_ARMED_BIT, VEHICLE_DISARMED, VEHICLE_ARMED], [START]),
-        ([VEHICLE_DISARMED, _msg(2, 12, 128, sysid=2), _msg(2, 12, 128, sysid=2)], []),
+        ([VEHICLE_DISARMED, heartbeat(2, 12, 128, sysid=2), heartbeat(2, 12, 128, sysid=2)], []),
         ([VEHICLE_DISARMED, None, VEHICLE_ARMED, None, VEHICLE_DISARMED], [START, STOP]),
     ],
     ids=["arm-disarm", "already-armed", "gcs-armed-bit", "gcs-before-vehicle", "other-system", "timeouts"],
@@ -514,7 +519,7 @@ def test_vehicle_heartbeats_start_and_stop_the_cameras_and_exit_stops_them(monke
     assert recorded == expected + [STOP]
 
 
-def test_the_file_is_read_again_at_every_arming(monkeypatch, recorded):
+def test_the_file_is_read_again_at_every_mavlink_arming(monkeypatch, recorded):
     _vehicle(monkeypatch, VEHICLE_DISARMED, VEHICLE_ARMED, VEHICLE_DISARMED, VEHICLE_ARMED)
     active = Active(["p"])
     m.monitor_vehicle(active)
@@ -594,17 +599,20 @@ def test_the_sdk_status_topic_arms_and_disarms_the_cameras(sdk):
     assert client.started and client.stopped and client.connected == (m.MQTT_BROKER, m.MQTT_PORT, 60)
 
 
-def test_the_arm_topic_defaults_to_the_status_of_this_uav_and_can_be_overridden(sdk, monkeypatch):
+@pytest.mark.parametrize("override,topic", [(None, "uav/uav-7/telemetry/status"), ("custom/arm", "custom/arm")], ids=["default", "MQTT_ARM_TOPIC"])
+def test_the_arm_topic_defaults_to_the_status_of_this_uav_and_can_be_overridden(sdk, monkeypatch, override, topic):
+    if override:
+        monkeypatch.setenv("MQTT_ARM_TOPIC", override)
     client = sdk.run()
     client.on_connect(client, None, {}, 0)
-    assert client.subscribed == ["uav/uav-7/telemetry/status"]
-    monkeypatch.setenv("MQTT_ARM_TOPIC", "custom/arm")
-    client = sdk.run()
-    client.on_connect(client, None, {}, 0)
-    assert client.subscribed == ["custom/arm"]
+    assert client.subscribed == [topic]
 
 
-@pytest.mark.parametrize("payload,queued", [(b'{"armed": true}', [True]), (b'{"armed": false}', [False]), (b"nonsense", []), (b'{"other": 1}', [])])
+@pytest.mark.parametrize(
+    "payload,queued",
+    [(b'{"armed": true}', [True]), (b'{"armed": false}', [False]), (b"nonsense", []), (b'{"other": 1}', [])],
+    ids=["armed", "disarmed", "not-json", "no-armed-field"],
+)
 def test_only_a_usable_status_message_reaches_the_arm_queue(sdk, payload, queued):
     client = sdk.run()
     client.on_message(client, None, types.SimpleNamespace(payload=payload))
@@ -634,7 +642,7 @@ def test_a_config_change_over_mqtt_is_reported_only_while_armed(sdk, capsys, fir
         (b'{"armed": 2}', None),
     ],
 )
-def test_arm_messages_are_read_or_ignored(payload, expected):
+def test_an_arm_payload_gives_the_armed_state_or_none_when_unusable(payload, expected):
     assert m.armed_from_payload(payload) is expected
 
 
@@ -666,39 +674,34 @@ def run_main(monkeypatch, *args):
     return m.main()
 
 
-def test_start_now_starts_without_a_vehicle_and_stops_on_ctrl_c(monkeypatch, server, clock, cameras_file):
+@pytest.fixture
+def running_manager():
+    """The single-instance lock held as by a manager that is already running."""
+    lock = m._single_instance_lock()
+    assert lock is not None
+    yield lock
+    lock.close()
+
+
+def test_start_now_starts_without_a_vehicle_stops_on_ctrl_c_and_frees_the_lock(monkeypatch, server, clock, cameras_file):
     clock.interrupt_next_sleep()
     assert run_main(monkeypatch, "--start-now", "--config", str(cameras_file)) == 0
     assert len(server.posted()) == 2
     assert sorted(server.deleted()) == ["id1", "id2"], "Ctrl+C must stop the cameras it started"
-
-
-def test_a_second_manager_refuses_to_start_and_leaves_the_running_cameras_alone(monkeypatch, server, cameras_file, capsys):
-    """A second manager POSTs the same stream paths and the pipeline server aborts the running pipelines."""
-    first = m._single_instance_lock()
-    assert first is not None
-    try:
-        assert run_main(monkeypatch, "--start-now", "--config", str(cameras_file)) == 3
-        assert server.requests == []
-        assert "Another pipeline manager" in capsys.readouterr().out
-    finally:
-        first.close()
-
-
-def test_status_works_while_a_manager_runs(monkeypatch, server, cameras_file):
-    first = m._single_instance_lock()
-    try:
-        assert run_main(monkeypatch, "--status", "--config", str(cameras_file)) == 0
-    finally:
-        first.close()
-
-
-def test_the_lock_is_free_again_when_the_manager_ends(monkeypatch, server, clock, cameras_file):
-    clock.interrupt_next_sleep()
-    assert run_main(monkeypatch, "--start-now", "--config", str(cameras_file)) == 0
     again = m._single_instance_lock()
     assert again is not None, "a finished or crashed manager must not block the next one"
     again.close()
+
+
+def test_a_second_manager_refuses_to_start_and_leaves_the_running_cameras_alone(monkeypatch, server, cameras_file, capsys, running_manager):
+    """A second manager POSTs the same stream paths and the pipeline server aborts the running pipelines."""
+    assert run_main(monkeypatch, "--start-now", "--config", str(cameras_file)) == 3
+    assert server.requests == []
+    assert "Another pipeline manager" in capsys.readouterr().out
+
+
+def test_status_works_while_a_manager_runs(monkeypatch, cameras_file, running_manager):
+    assert run_main(monkeypatch, "--status", "--config", str(cameras_file)) == 0
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can open a read-only file")
@@ -711,21 +714,20 @@ def test_a_lock_file_that_cannot_be_opened_is_reported_not_a_traceback(monkeypat
     assert server.requests == []
 
 
-def test_an_unusable_file_ends_with_exit_2_and_starts_nothing(monkeypatch, server, tmp_path, capsys):
-    f = tmp_path / "c.yaml"
-    f.write_text("cameras: []\n")
-    assert run_main(monkeypatch, "--start-now", "--config", str(f)) == 2
+def test_an_unusable_file_ends_with_exit_2_and_starts_nothing(monkeypatch, server, cameras_file, capsys):
+    cameras_file.write_text("cameras: []\n")
+    assert run_main(monkeypatch, "--start-now", "--config", str(cameras_file)) == 2
     assert server.posted() == [] and "No usable camera configuration" in capsys.readouterr().out
 
 
-def test_main_waits_for_the_vehicle_over_mavlink_or_mqtt_as_configured(monkeypatch, cameras_file, recorded):
+@pytest.mark.parametrize("source", ["mavlink", "mqtt"])
+def test_main_waits_for_the_vehicle_over_mavlink_or_mqtt_as_configured(monkeypatch, cameras_file, recorded, source):
     started = []
     monkeypatch.setattr(m, "monitor_vehicle", lambda active: started.append(("mavlink", len(active.plans))))
     monkeypatch.setattr(m, "monitor_mqtt", lambda active: started.append(("mqtt", len(active.plans))))
-    for source in ("mavlink", "mqtt"):
-        monkeypatch.setattr(m, "ARM_SOURCE", source)
-        assert run_main(monkeypatch, "--config", str(cameras_file)) == 0
-    assert started == [("mavlink", 2), ("mqtt", 2)] and recorded == [], "nothing starts before the vehicle is armed"
+    monkeypatch.setattr(m, "ARM_SOURCE", source)
+    assert run_main(monkeypatch, "--config", str(cameras_file)) == 0
+    assert started == [(source, 2)] and recorded == [], "nothing starts before the vehicle is armed"
 
 
 # ── --status ──────────────────────────────────────────────────────────────────
@@ -755,29 +757,24 @@ def test_status_compares_the_file_with_what_runs(monkeypatch, server, cameras_fi
 
 
 def _with_tokens(request):
-    changed = copy.deepcopy(request)
-    changed["parameters"]["captioner_max_new_tokens"] = 999
-    return changed
+    request["parameters"]["captioner_max_new_tokens"] = 999
 
 
 def _with_overlay_off(request):
-    changed = copy.deepcopy(request)
-    changed["destination"]["frame"]["overlay"] = False
-    return changed
+    request["destination"]["frame"]["overlay"] = False
 
 
 @pytest.mark.parametrize(
-    "change",
-    [
-        lambda plan: {"request": _with_tokens(plan.request)},
-        lambda plan: {"request": _with_overlay_off(plan.request)},
-        lambda plan: {"plan": types.SimpleNamespace(camera_id=plan.camera_id, pipeline="uav_object_detection_cpu_gpu", request=plan.request)},
-    ],
+    "edit_request,pipeline",
+    [(_with_tokens, None), (_with_overlay_off, None), (None, "uav_object_detection_cpu_gpu")],
     ids=["parameter", "overlay", "pipeline"],
 )
-def test_status_says_when_a_running_pipeline_differs_from_the_file(monkeypatch, server, cameras_file, capsys, change):
+def test_status_says_when_a_running_pipeline_differs_from_the_file(monkeypatch, server, cameras_file, capsys, edit_request, pipeline):
     front, _back = plans()
-    server.run(**{"plan": front, **change(front)})
+    request = copy.deepcopy(front.request)
+    if edit_request:
+        edit_request(request)
+    server.run(types.SimpleNamespace(camera_id=front.camera_id, pipeline=pipeline or front.pipeline, request=request))
     _code, rows, _ = _status(monkeypatch, capsys, cameras_file)
     assert rows["front_camera"][-1] == "NO: restart to apply the file"
     assert rows["back_camera"][1:] == ["-", "not running", "-", "-"]
@@ -787,7 +784,7 @@ def test_status_says_when_a_running_pipeline_differs_from_the_file(monkeypatch, 
 def test_status_counts_running_and_queued_pipelines_only(monkeypatch, server, cameras_file, capsys, state, running):
     server.run(plans()[1], state=state)
     _code, rows, _ = _status(monkeypatch, capsys, cameras_file)
-    assert (rows["back_camera"][2] == state) is running and (rows["back_camera"][2] == "not running") is not running
+    assert rows["back_camera"][2] == (state if running else "not running")
 
 
 def test_status_uses_the_pipeline_version_not_the_group_name(monkeypatch, server, cameras_file, capsys):
@@ -800,14 +797,11 @@ def test_status_uses_the_pipeline_version_not_the_group_name(monkeypatch, server
 
 @pytest.mark.parametrize(
     "text,message",
-    [(CAMERAS, "cannot reach the pipeline server"), ("cameras:\n  - id: A\n", "has errors")],
+    [(CAMERAS, "cannot reach the pipeline server"), (BAD_ID, "has errors")],
     ids=["server-down", "bad-file"],
 )
 def test_status_fails_without_a_server_or_with_a_bad_file(monkeypatch, cameras_file, capsys, text, message):
-    def down(*_a, **_k):
-        raise requests.ConnectionError("down")
-
-    monkeypatch.setattr(m.requests, "get", down)
+    monkeypatch.setattr(m.requests, "get", refuse)
     cameras_file.write_text(text)
     assert run_main(monkeypatch, "--status", "--config", str(cameras_file)) == 1
     assert message in capsys.readouterr().out
@@ -817,7 +811,7 @@ def test_status_skips_a_pipeline_whose_details_cannot_be_read(monkeypatch, camer
     def get(url, timeout):
         if url.endswith("/pipelines/status"):
             return types.SimpleNamespace(json=lambda: [{"id": "x", "state": "RUNNING"}])
-        raise requests.ConnectionError("down")
+        refuse()
 
     monkeypatch.setattr(m.requests, "get", get)
     code, rows, _ = _status(monkeypatch, capsys, cameras_file)
@@ -827,7 +821,7 @@ def test_status_skips_a_pipeline_whose_details_cannot_be_read(monkeypatch, camer
 def test_status_prints_the_cameras_that_could_not_be_planned_as_warnings(monkeypatch, server, cameras_file, capsys):
     def with_warning(config, **kw):
         kw["unavailable"].append("cameras[live]: camera device /dev/video9 not found")
-        return ORIGINAL_BUILD_PLAN(config, **{**kw, "check_files": False})
+        return BUILD_PLAN(config, **{**kw, "check_files": False})
 
     monkeypatch.setattr(cc, "build_plan", with_warning)
     code, _rows, lines = _status(monkeypatch, capsys, cameras_file)
@@ -856,12 +850,7 @@ def test_a_pipeline_that_fails_while_starting_is_reported(server, capsys, state)
 
 def test_a_pipeline_whose_status_cannot_be_read_never_reaches_running(monkeypatch, clock, capsys):
     calls = []
-
-    def down(*_a, **_k):
-        calls.append(1)
-        raise requests.ConnectionError("down")
-
-    monkeypatch.setattr(m.requests, "get", down)
+    monkeypatch.setattr(m.requests, "get", refuse_counted(calls))
     assert m._wait_until_running("front", "id1") is False
     assert len(calls) == m.START_READY_TIMEOUT and clock.sleeps == [1] * m.START_READY_TIMEOUT
     assert "not RUNNING after 3s (last state None)" in capsys.readouterr().out
@@ -895,46 +884,31 @@ def test_a_stopped_instance_is_reported_stopped_at_once(monkeypatch, clock, repl
 
 @pytest.mark.parametrize(
     "get",
-    [lambda *a, **k: Reply(200, {"state": "RUNNING"}), lambda *a, **k: Reply(200, ValueError("not json")), lambda *a, **k: Reply(503)],
-    ids=["still-running", "unreadable", "server-busy"],
+    [lambda: Reply(200, {"state": "RUNNING"}), lambda: Reply(200, ValueError("not json")), lambda: Reply(503), refuse],
+    ids=["still-running", "unreadable", "server-busy", "unreachable"],
 )
-def test_an_instance_that_does_not_stop_times_out(monkeypatch, clock, get):
+def test_an_instance_that_does_not_stop_is_polled_until_the_deadline(monkeypatch, clock, get):
     calls = []
     monkeypatch.setattr(m.requests, "get", lambda *a, **k: calls.append(1) or get())
     assert m._wait_until_stopped("i") is False
     assert len(calls) == m.STOP_WAIT_TIMEOUT and clock.now == 1000 + m.STOP_WAIT_TIMEOUT
 
 
-def test_a_status_call_that_fails_is_retried_until_the_deadline(monkeypatch, clock):
-    calls = []
-
-    def down(*_a, **_k):
-        calls.append(1)
-        raise requests.ConnectionError("down")
-
-    monkeypatch.setattr(m.requests, "get", down)
-    assert m._wait_until_stopped("i") is False
-    assert len(calls) == m.STOP_WAIT_TIMEOUT
-
-
-def test_delete_never_raises(monkeypatch):
-    def down(*_a, **_k):
-        raise requests.ConnectionError("down")
-
-    monkeypatch.setattr(m.requests, "delete", down)
+def test_a_delete_that_cannot_reach_the_server_does_not_raise(monkeypatch):
+    monkeypatch.setattr(m.requests, "delete", refuse)
     assert m._delete("i") is None
 
 
 # ── RTSP source probe ─────────────────────────────────────────────────────────
 
 
-def completed(code, out=b""):
+def probe_result(code, out=b""):
     return subprocess.CompletedProcess([], code, stdout=out, stderr=b"")
 
 
 def test_a_stream_with_a_video_track_is_available(monkeypatch):
     commands = []
-    monkeypatch.setattr(m.subprocess, "run", lambda cmd, **k: commands.append((cmd, k["timeout"])) or completed(0, b"codec_type=video\n"))
+    monkeypatch.setattr(m.subprocess, "run", lambda cmd, **k: commands.append((cmd, k["timeout"])) or probe_result(0, b"codec_type=video\n"))
     assert m.rtsp_available("rtsp://h/x") is True
     (cmd, timeout), *_ = commands
     assert len(commands) == 1 and cmd[0] == "ffprobe" and cmd[-1] == "rtsp://h/x"
@@ -942,24 +916,24 @@ def test_a_stream_with_a_video_track_is_available(monkeypatch):
     assert timeout > m.RTSP_PROBE_TIMEOUT, "the process timeout must leave ffprobe time to give up by itself"
 
 
-def test_a_stream_is_retried_and_then_reported_missing(monkeypatch, clock):
+def test_an_unreadable_stream_is_probed_again_and_then_reported_missing(monkeypatch, clock):
     monkeypatch.setattr(m, "RTSP_PROBE_RETRIES", 3)
     calls = []
-    monkeypatch.setattr(m.subprocess, "run", lambda *a, **k: calls.append(1) or completed(1))
+    monkeypatch.setattr(m.subprocess, "run", lambda *a, **k: calls.append(1) or probe_result(1))
     assert m.rtsp_available("rtsp://h/x") is False and len(calls) == 3
     assert clock.sleeps == [2, 2]
 
 
 @pytest.mark.parametrize("error", [subprocess.TimeoutExpired("ffprobe", 1), FileNotFoundError("ffprobe")], ids=["timeout", "no-ffprobe"])
 def test_a_probe_that_cannot_run_counts_as_unavailable(monkeypatch, capsys, error):
-    def boom(*_a, **_k):
+    def fail(*_a, **_k):
         raise error
 
-    monkeypatch.setattr(m.subprocess, "run", boom)
+    monkeypatch.setattr(m.subprocess, "run", fail)
     assert m.rtsp_available("rtsp://h/x") is False
     assert "Error probing rtsp://h/x" in capsys.readouterr().out
 
 
 def test_a_probe_that_succeeds_without_a_video_track_is_unavailable(monkeypatch):
-    monkeypatch.setattr(m.subprocess, "run", lambda *a, **k: completed(0, b"nothing"))
+    monkeypatch.setattr(m.subprocess, "run", lambda *a, **k: probe_result(0, b"nothing"))
     assert m.rtsp_available("rtsp://h/x") is False

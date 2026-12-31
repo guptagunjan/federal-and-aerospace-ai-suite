@@ -102,13 +102,13 @@ def test_nginx_publishes_on_the_configured_host_address_only(host_ip, port):
 
 
 def test_registered_pipelines_are_the_ones_of_the_config_file(dlsps):
-    expected = {p["name"] for p in va.pipeline_config("config-pymavlink")}
+    expected = va.pipeline_names("config-pymavlink")
     registered = dlsps.pipeline_names()
     assert registered == expected, {"missing": sorted(expected - registered), "unexpected": sorted(registered - expected)}
 
 
 def test_registered_pipeline_parameters_are_the_ones_of_the_config_file(dlsps):
-    expected = {p["name"]: p["parameters"]["properties"] for p in va.pipeline_config("config-pymavlink")}
+    expected = va.pipeline_properties("config-pymavlink")
     got = {(p.get("version") or p["name"]): p.get("parameters", {}).get("properties") for p in dlsps.pipelines()}
     differing = sorted(n for n in expected if got.get(n) != expected[n])
     assert not differing, differing

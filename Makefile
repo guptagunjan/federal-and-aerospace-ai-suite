@@ -85,19 +85,19 @@ $(DTD_ZIP): $(shell find $(DTD_SRC) -type f 2>/dev/null)
 # Device state of a deployed checkout (.env, generated TLS keys, models, venv, caches) is left out as well.
 UAV_EXCLUDES := '$(UAVVA_SRC)/tests/*' \
 	'$(UAVVA_SRC)/.env' '$(UAVGS_SRC)/.env' '$(UAVVA_SRC)/configs/nginx/ssl/*' \
-	'$(UAVVA_SRC)/resources/venv/*' '$(UAVVA_SRC)/resources/models/*' '$(UAVVA_SRC)/resources/ov_models/*' \
+	'$(UAVVA_SRC)/resources/venv/*' '$(UAVVA_SRC)/resources/models/*' '$(UAVVA_SRC)/resources/ov_models/*' '$(UAVVA_SRC)/resources/logs/*' \
 	'$(UAVVA_SRC)/.cache/*' '$(UAVVA_SRC)/benchmark/results/*' '$(UAVVA_SRC)/.model_download_logs/*' \
 	'*/__pycache__/*' '*.pyc' '*/.pytest_cache/*' '*/.ruff_cache/*' '*/.coverage'
 
 # The same exclusions for the rsync staging of the full-solution ZIP.
 UAV_RSYNC_EXCLUDES := --exclude='/$(UAVVA_SRC)/tests' --exclude='/$(UAVVA_SRC)/.env' --exclude='/$(UAVGS_SRC)/.env' \
 	--exclude='/$(UAVVA_SRC)/configs/nginx/ssl/*' --exclude='/$(UAVVA_SRC)/resources/venv' --exclude='/$(UAVVA_SRC)/resources/models/*' \
-	--exclude='/$(UAVVA_SRC)/resources/ov_models/*' --exclude='/$(UAVVA_SRC)/.cache' --exclude='/$(UAVVA_SRC)/benchmark/results/*' \
+	--exclude='/$(UAVVA_SRC)/resources/ov_models/*' --exclude='/$(UAVVA_SRC)/resources/logs' --exclude='/$(UAVVA_SRC)/.cache' --exclude='/$(UAVVA_SRC)/benchmark/results/*' \
 	--exclude='/$(UAVVA_SRC)/.model_download_logs' --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' --exclude='.ruff_cache'
 
 # The same folders pruned from the dependency scan (a deployed checkout holds a venv and models).
 UAV_PRUNE := \( -path '$(UAVVA_SRC)/tests' -o -path '$(UAVVA_SRC)/resources/venv' -o -path '$(UAVVA_SRC)/resources/models' \
-	-o -path '$(UAVVA_SRC)/resources/ov_models' -o -path '$(UAVVA_SRC)/.cache' -o -name __pycache__ -o -name .pytest_cache -o -name .ruff_cache \) -prune
+	-o -path '$(UAVVA_SRC)/resources/ov_models' -o -path '$(UAVVA_SRC)/resources/logs' -o -path '$(UAVVA_SRC)/.cache' -o -name __pycache__ -o -name .pytest_cache -o -name .ruff_cache \) -prune
 
 $(UAV_ZIP): $(shell find $(UAVSDK_SRC) $(UAVVA_SRC) $(UAVGS_SRC) $(UAV_PRUNE) -o -type f -print 2>/dev/null)
 	@mkdir -p "$(DIST_DIR)"

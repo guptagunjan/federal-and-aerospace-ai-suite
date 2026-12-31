@@ -12,6 +12,11 @@ from . import repo
 _FENCE_OPEN = re.compile(r"^(\s*)(`{3,}|~{3,})\s*([\w+-]*)\s*(.*)$")
 
 
+# Both applications' guides live in the Vision Analytics docs tree.
+USER_GUIDE = repo.VA / "docs/user-guide"
+GS_GUIDE = USER_GUIDE / "uav-ground-station"
+
+
 @dataclass
 class Fence:
     lang: str
@@ -21,13 +26,33 @@ class Fence:
 
 
 def md_files(*components) -> list:
-    """Markdown files of the components, without generated, git-ignored or third-party ones."""
-    return [md for component in components for md in repo.files(component, "*.md")]
+    """Markdown files of the components (default: both applications), without generated, git-ignored or third-party ones."""
+    return [md for component in components or (repo.VA, repo.GS) for md in repo.files(component, "*.md")]
 
 
 def guides() -> list:
     """Markdown files of both applications that are theirs to keep (pages of other products are left out)."""
-    return [md for md in md_files(repo.VA, repo.GS) if not is_foreign(md)]
+    return [md for md in md_files() if not is_foreign(md)]
+
+
+# The folders the applications keep their agent skills in, one sub-folder per skill.
+SKILL_ROOTS = (repo.VA / ".github/skills", repo.GS / ".github/skills")
+
+
+def skill_files() -> list:
+    """SKILL.md of every agent skill of both applications, wherever it is (SDK-mode skills aside)."""
+    return sorted(p for component in (repo.VA, repo.GS) for p in repo.files(component, "SKILL.md"))
+
+
+def owner(md: Path) -> str:
+    """Key of the product a guide describes ("va" or "gs"): the ground-station guides sit in the VA docs tree."""
+    md = Path(md)
+    if GS_GUIDE in md.parents:
+        return "gs"
+    for key, path in repo.COMPONENTS.items():
+        if path in md.parents:
+            return key
+    raise ValueError(f"{md} belongs to no application")
 
 
 def fences(text: str) -> list:

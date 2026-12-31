@@ -8,92 +8,74 @@ import re
 import pytest
 import yaml
 
-from lib import docs, repo, va
+from lib import docs, va
 
-DOCS = docs.md_files(repo.VA, repo.GS)
+DOCS = docs.md_files()
 RES = "/home/pipeline-server/resources"
 START_URL = re.compile(r"/pipelines/user_defined_pipelines/([A-Za-z0-9_]+)\b")
 BODY = re.compile(r"(?:-d|--data(?:-raw|-binary)?)\s+'")
 CAMERA_KEYS = {"enabled", "video", "rtsp", "device", "width", "height", "fps", "overlay", "detection", "captioning", "rtsp_path", "mqtt_topic"}
 
 
-def _yaml_blocks():
-    found = []
-    for md in DOCS:
-        for fence in docs.file_fences(md):
-            if fence.lang in ("yaml", "yml") and ("cameras:" in fence.body or "captioning:" in fence.body or "detection:" in fence.body):
-                found.append((md, fence))
-    return found
+# YAML blocks of the guides that look like a camera file, a camera list or one camera entry.
+YAML = [
+    pytest.param(fence, id=f"{docs.relative(md)}:{fence.line}")
+    for md in DOCS
+    for fence in docs.file_fences(md)
+    if fence.lang in ("yaml", "yml") and any(key in fence.body for key in ("cameras:", "captioning:", "detection:"))
+]
 
 
-YAML = _yaml_blocks()
-YAML_IDS = [f"{docs.relative(m)}:{f.line}" for m, f in YAML]
-
-
-@pytest.mark.parametrize("md,fence", YAML, ids=YAML_IDS)
-def test_camera_yaml_in_guides_is_accepted_by_the_camera_parser(md, fence):
+@pytest.mark.parametrize("fence", YAML)
+def test_camera_yaml_in_guides_is_accepted_by_the_camera_parser(fence):
     cc = va.camera_config()
     try:
         data = yaml.safe_load(fence.body)
     except yaml.YAMLError as exc:
         pytest.fail(f"not valid YAML: {exc}")
+    if isinstance(data, list) and data and all(isinstance(i, dict) and "id" in i for i in data):
+        data = {"cameras": data}
     if isinstance(data, dict) and "cameras" in data:
-        config = cc.parse_config(data)
-        cc.build_plan(config, check_files=False)
-    elif isinstance(data, list) and data and all(isinstance(i, dict) and "id" in i for i in data):
-        config = cc.parse_config({"cameras": data})
-        cc.build_plan(config, check_files=False)
+        cc.build_plan(cc.parse_config(data), check_files=False)
     elif isinstance(data, dict) and data and set(data) <= CAMERA_KEYS:
         cc.Camera(id="doc_example", **data)
     else:
         pytest.skip("not a camera configuration")
 
 
-def _requests():
-    """(md, fence line, pipeline name, body) for every POST /pipelines/user_defined_pipelines/<name> -d '{...}'."""
-    found = []
-    decoder = json.JSONDecoder()
-    for md in DOCS:
-        for fence in docs.file_fences(md):
-            for chunk in re.split(r"(?=\bcurl\b)", fence.body):
-                match = START_URL.search(chunk)
-                if not match:
-                    continue
-                at = BODY.search(chunk)
-                if not at:
-                    continue
-                try:
-                    body, _ = decoder.raw_decode(chunk[at.end() :])
-                except ValueError:
-                    found.append((md, fence.line, match.group(1), None))
-                    continue
-                found.append((md, fence.line, match.group(1), body))
-    return found
+def _body(chunk, start):
+    """The JSON body that follows `start` in a curl command, or None when it does not parse."""
+    try:
+        return json.JSONDecoder().raw_decode(chunk[start:])[0]
+    except ValueError:
+        return None
 
 
-REQUESTS = _requests()
-REQUEST_IDS = [f"{docs.relative(m)}:{n}" for m, n, _, _ in REQUESTS]
+# Every POST /pipelines/user_defined_pipelines/<name> -d '{...}' of the guides, as (pipeline name, body or None).
+REQUESTS = [
+    pytest.param(match.group(1), _body(chunk, at.end()), id=f"{docs.relative(md)}:{fence.line}")
+    for md in DOCS
+    for fence in docs.file_fences(md)
+    for chunk in re.split(r"(?=\bcurl\b)", fence.body)
+    if (match := START_URL.search(chunk)) and (at := BODY.search(chunk))
+]
 
 
-def _schemas_for(name, parameters):
-    """The parameter schema of the config that defines `name` and every parameter the request sets."""
-    candidates = []
-    for key, config in va.CONFIG_FILES.items():
-        for p in va.pipeline_config(config):
-            if p["name"] == name:
-                candidates.append((key, p["parameters"]["properties"]))
-    fitting = [(k, props) for k, props in candidates if set(parameters) <= set(props)]
-    return candidates, fitting
+def _parameter_schemas(name):
+    """The parameter schemas (property -> spec) of every pipeline called `name` in the configuration files."""
+    return [p["parameters"]["properties"] for config in va.CONFIG_FILES.values() for p in va.pipeline_config(config) if p["name"] == name]
 
 
-@pytest.mark.parametrize("md,line,name,body", REQUESTS, ids=REQUEST_IDS)
-def test_pipeline_start_requests_in_guides_are_valid(md, line, name, body):
+@pytest.mark.parametrize("name,body", REQUESTS)
+def test_pipeline_start_requests_in_guides_are_valid(name, body):
     assert body is not None, "the -d '...' body is not valid JSON"
-    candidates, fitting = _schemas_for(name, body.get("parameters") or {})
+    parameters = body.get("parameters") or {}
+    candidates = _parameter_schemas(name)
     assert candidates, f"no pipeline named {name} in any configs/config-*.json"
-    assert fitting, f"{name} has no parameter set that includes {sorted(body.get('parameters') or {})}; it accepts {sorted(candidates[0][1])}"
-    props = fitting[0][1]
-    for param, value in (body.get("parameters") or {}).items():
+    fitting = [props for props in candidates if set(parameters) <= set(props)]
+    assert fitting, f"{name} has no parameter set that includes {sorted(parameters)}; it accepts {sorted(candidates[0])}"
+    props = fitting[0]
+    for param, value in parameters.items():
         spec = props[param]
         if "pattern" in spec:
             assert re.match(spec["pattern"], str(value)), f"parameters.{param}={value!r} does not match {spec['pattern']}"
@@ -106,7 +88,7 @@ def test_pipeline_start_requests_in_guides_are_valid(md, line, name, body):
     for frame in frames:
         assert frame.get("type") == "rtsp" and re.fullmatch(r"[A-Za-z0-9_-]{1,48}", frame.get("path", "")), frame
     metadata = destination.get("metadata")
-    if metadata:  # the pipeline server validates this path
+    if metadata:
         assert metadata.get("path", "").startswith(RES + "/"), (
             f"destination.metadata.path {metadata.get('path')!r} must be below {RES}/ (the pipeline server refuses others)"
         )

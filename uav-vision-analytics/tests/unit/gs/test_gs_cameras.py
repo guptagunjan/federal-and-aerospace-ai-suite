@@ -27,6 +27,11 @@ def front(**kw):
     )
 
 
+@pytest.fixture
+def unreachable_uav(gs_main, monkeypatch, refused_url):
+    monkeypatch.setattr(gs_main, "_remote_base", lambda host: refused_url)
+
+
 def cameras(client, **params):
     return client.get("/api/detect-pipelines", params={**HOST, **params}).json()
 
@@ -60,8 +65,7 @@ def test_only_running_instances_are_cameras(client, uav):
     assert [c["camera"] for c in cameras(client)["cameras"]] == ["uav-bottom-camera"]
 
 
-def test_an_unreachable_host_is_reported_not_raised(client, gs_main, monkeypatch, refused_url):
-    monkeypatch.setattr(gs_main, "_remote_base", lambda host: refused_url)
+def test_an_unreachable_host_is_reported_not_raised(client, unreachable_uav):
     assert cameras(client) == {"reachable": False, "cameras": []}
 
 
@@ -203,8 +207,7 @@ def test_pipeline_info_also_reports_a_stopped_stream(client, uav):
     assert data["rtsp_available"] is True and data["state"] == "ABORTED"
 
 
-def test_pipeline_info_of_an_unreachable_host(client, gs_main, monkeypatch, refused_url):
-    monkeypatch.setattr(gs_main, "_remote_base", lambda host: refused_url)
+def test_pipeline_info_of_an_unreachable_host(client, unreachable_uav):
     data = info(client)
     assert data["reachable"] is False and data["rtsp_available"] is False and data["captioning"] is False and client.noted == []
 

@@ -5,6 +5,7 @@
 import asyncio
 import os
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -20,10 +21,7 @@ import vss_search  # noqa: E402
 HOST = "10.0.0.5"
 OTHER = "10.0.0.6"
 EPOCH = 1_800_000_000
-
-
-def run(coro):
-    return asyncio.run(coro)
+HOST_FRONT = uav_naming.stream_name(HOST, "front")
 
 
 def route_clients_to(monkeypatch, base_url=None, transport=None):
@@ -62,6 +60,16 @@ def vss(_vss_server, monkeypatch):
 def vss_down(monkeypatch, refused_url):
     monkeypatch.setattr(vss_search, "VSS_ENABLED", True)
     route_clients_to(monkeypatch, refused_url)
+
+
+def register_cameras(*pairs):
+    for host, camera in pairs:
+        uav_naming.register(uav_naming.stream_name(host, camera), host, camera)
+
+
+def set_peak_filters(monkeypatch, minimum, relative=0.0):
+    monkeypatch.setattr(vss_search, "VSS_SEARCH_MIN_PEAK_SCORE", minimum)
+    monkeypatch.setattr(vss_search, "VSS_SEARCH_RELATIVE_CUTOFF", relative)
 
 
 def queried_tags(server):
@@ -138,9 +146,7 @@ def test_status_when_vss_is_down(client, vss_down):
 
 
 def test_sources_lists_every_uav_with_its_cameras(client, vss):
-    uav_naming.register(uav_naming.stream_name(OTHER, "rear"), OTHER, "rear")
-    uav_naming.register(uav_naming.stream_name(HOST, "front"), HOST, "front")
-    uav_naming.register(uav_naming.stream_name(HOST, "back"), HOST, "back")
+    register_cameras((OTHER, "rear"), (HOST, "front"), (HOST, "back"))
     assert client.get("/api/search/sources").json() == {"hosts": [{"host": HOST, "cameras": ["back", "front"]}, {"host": OTHER, "cameras": ["rear"]}]}
 
 
@@ -182,11 +188,6 @@ def test_time_filters_are_passed_on(client, vss, unit):
 # ── which queries are sent to VSS ─────────────────────────────────────────────
 
 
-def _known(*pairs):
-    for host, camera in pairs:
-        uav_naming.register(uav_naming.stream_name(host, camera), host, camera)
-
-
 @pytest.mark.parametrize(
     "request_fields,known,expected",
     [
@@ -201,12 +202,12 @@ def _known(*pairs):
 )
 def test_each_uav_and_camera_is_asked_for_its_own_best_matches(request_fields, known, expected):
     """VSS returns its top matches across all streams; per-scope queries keep one UAV or camera from filling the list."""
-    _known(*known)
+    register_cameras(*known)
     assert vss_search._tag_scopes(vss_search.SearchRequest(query="q", **request_fields)) == expected
 
 
 def test_every_scope_is_one_query_and_the_same_segment_appears_once(client, vss):
-    _known((HOST, "a"), (OTHER, "a"))
+    register_cameras((HOST, "a"), (OTHER, "a"))
     vss.hits = [hit(camera="a")]
     assert len(search(client).json()["results"]) == 1
     assert queried_tags(vss) == vss_search._tag_scopes(vss_search.SearchRequest(query="q"))
@@ -247,8 +248,9 @@ def test_a_hit_of_a_currently_registered_stream_is_live_even_without_live_metada
 
 
 @pytest.mark.parametrize("route", ["/videos", "/streams"])
-def test_a_failing_video_or_stream_list_does_not_fail_the_search(client, vss, route):
-    vss.add("GET", route, (500, b"oops"), first=True)
+@pytest.mark.parametrize("reply", [(500, b"oops"), (200, ["not", "an", "object"])], ids=["error", "not-an-object"])
+def test_a_failing_or_malformed_video_or_stream_list_does_not_fail_the_search(client, vss, route, reply):
+    vss.add("GET", route, reply, first=True)
     vss.hits = [hit(camera="front")]
     response = search(client)
     assert response.status_code == 200 and len(response.json()["results"]) == 1
@@ -259,28 +261,34 @@ def test_hits_without_metadata_are_skipped(client, vss):
     assert len(search(client).json()["results"]) == 1
 
 
-def test_scoping_to_a_uav_keeps_its_clips_and_uploads_only(client, vss):
-    vss.hits = [hit("m", camera="front", host=HOST), hit("o", camera="front", host=OTHER, start=10), hit("u", camera=None, live=False, start=20)]
-    ids = {r["video_id"] for r in search(client, host=HOST).json()["results"]}
-    assert ids == {"m", "u"}
-
-
-def test_scoping_to_a_camera_keeps_its_clips_and_uploads_only(client, vss):
-    vss.hits = [hit("f", camera="front"), hit("b", camera="back", start=10), hit("u", camera=None, live=False, start=20)]
-    assert {r["video_id"] for r in search(client, camera="front").json()["results"]} == {"f", "u"}
+@pytest.mark.parametrize(
+    "scope,kept",
+    [
+        ({"host": HOST}, {"mine", "other-camera", "upload"}),
+        ({"camera": "front"}, {"mine", "other-uav", "upload"}),
+        ({"host": HOST, "camera": "front"}, {"mine", "upload"}),
+    ],
+    ids=["uav", "camera", "uav-and-camera"],
+)
+def test_scoping_a_search_keeps_the_matching_clips_and_every_upload(client, vss, scope, kept):
+    vss.hits = [
+        hit("mine", camera="front", host=HOST),
+        hit("other-uav", camera="front", host=OTHER, start=10),
+        hit("other-camera", camera="back", host=HOST, start=20),
+        hit("upload", camera=None, live=False, start=30),
+    ]
+    assert {r["video_id"] for r in search(client, **scope).json()["results"]} == kept
 
 
 def test_weak_matches_are_filtered_by_peak_score(client, vss, monkeypatch):
-    monkeypatch.setattr(vss_search, "VSS_SEARCH_MIN_PEAK_SCORE", 0.3)
-    monkeypatch.setattr(vss_search, "VSS_SEARCH_RELATIVE_CUTOFF", 0.0)
+    set_peak_filters(monkeypatch, 0.3)
     vss.hits = [hit("strong", peak=0.5, camera="front"), hit("weak", peak=0.1, camera="front", start=10)]
     body = search(client).json()
     assert [r["video_id"] for r in body["results"]] == ["strong"] and body["filtered_out"] == 1 and body["total_matches"] == 2
 
 
 def test_matches_far_below_the_best_of_the_same_camera_are_dropped(client, vss, monkeypatch):
-    monkeypatch.setattr(vss_search, "VSS_SEARCH_MIN_PEAK_SCORE", 0.0)
-    monkeypatch.setattr(vss_search, "VSS_SEARCH_RELATIVE_CUTOFF", 0.9)
+    set_peak_filters(monkeypatch, 0.0, 0.9)
     vss.hits = [
         hit("best", peak=0.5, camera="front"),
         hit("near", peak=0.46, camera="front", start=10),
@@ -301,16 +309,14 @@ def test_matches_far_below_the_best_of_the_same_camera_are_dropped(client, vss, 
     ],
 )
 def test_the_peak_filters_at_their_boundaries(monkeypatch, peaks, kept):
-    monkeypatch.setattr(vss_search, "VSS_SEARCH_MIN_PEAK_SCORE", 0.23)
-    monkeypatch.setattr(vss_search, "VSS_SEARCH_RELATIVE_CUTOFF", 0.9)
-    results = [{"id": name, "peak_score": peak, "source": "upload", "score": peak} for name, peak in zip("abcd"[: len(peaks)], peaks, strict=True)]
+    set_peak_filters(monkeypatch, 0.23, 0.9)
+    results = [{"id": name, "peak_score": peak, "source": "upload", "score": peak} for name, peak in zip("abcd", peaks, strict=False)]
     filtered, raw = vss_search._filter_and_score(results)
     assert [r["id"] for r in filtered] == kept and raw == len(results)
 
 
 def test_uploads_are_cut_relative_to_the_best_upload_not_the_best_live_clip(monkeypatch):
-    monkeypatch.setattr(vss_search, "VSS_SEARCH_MIN_PEAK_SCORE", 0.0)
-    monkeypatch.setattr(vss_search, "VSS_SEARCH_RELATIVE_CUTOFF", 0.9)
+    set_peak_filters(monkeypatch, 0.0, 0.9)
     results = [
         {"id": "live", "peak_score": 0.9, "source": "live", "host": HOST, "camera": "a", "score": 1.0},
         {"id": "upload", "peak_score": 0.3, "source": "upload", "score": 0.3},
@@ -320,8 +326,7 @@ def test_uploads_are_cut_relative_to_the_best_upload_not_the_best_live_clip(monk
 
 def test_scores_of_several_scopes_are_rescaled_to_the_best_peak(client, vss, monkeypatch):
     """Every VSS query ranks its own top hit 1.0; across UAV queries the raw peak similarity is compared instead."""
-    monkeypatch.setattr(vss_search, "VSS_SEARCH_MIN_PEAK_SCORE", 0.0)
-    monkeypatch.setattr(vss_search, "VSS_SEARCH_RELATIVE_CUTOFF", 0.0)
+    set_peak_filters(monkeypatch, 0.0)
     vss.hits = [hit("top", score=1.0, peak=0.4, camera="a"), hit("half", score=1.0, peak=0.2, camera="b", start=10)]
     scores = {r["video_id"]: r["score"] for r in search(client).json()["results"]}
     assert scores == {"top": 1.0, "half": 0.5}
@@ -380,75 +385,25 @@ def test_vss_being_down_is_a_502(client, vss_down):
     assert response.status_code == 502 and response.json()["detail"] == "Cannot reach the VSS search service."
 
 
-def test_one_failing_scope_does_not_lose_the_others(client, vss):
-    _known((HOST, "front"), (OTHER, "front"))
+@pytest.mark.parametrize("failure", [(500, {"detail": "x"}), (200, b"<html>proxy error</html>")], ids=["error", "not-json"])
+def test_one_failing_scope_does_not_lose_the_others(client, vss, failure):
+    register_cameras((HOST, "front"), (OTHER, "front"))
 
-    def flaky(_path, _query, body):
-        return (500, {"detail": "x"}) if body.get("tags") == OTHER else (200, {"results": [{"results": [hit(camera="front")]}]})
+    def one_scope_fails(_path, _query, body):
+        return failure if body.get("tags") == OTHER else (200, {"results": [{"results": [hit(camera="front")]}]})
 
-    vss.add("POST", r"/search/query", flaky, first=True)
+    vss.add("POST", r"/search/query", one_scope_fails, first=True)
     response = search(client)
     assert response.status_code == 200 and len(response.json()["results"]) == 1 and OTHER in queried_tags(vss)
 
 
-def test_a_scope_answering_with_a_body_that_is_not_json_does_not_lose_the_others(client, vss):
-    _known((HOST, "front"), (OTHER, "front"))
-
-    def garbled(_path, _query, body):
-        return (200, b"<html>proxy error</html>") if body.get("tags") == OTHER else (200, {"results": [{"results": [hit(camera="front")]}]})
-
-    vss.add("POST", r"/search/query", garbled, first=True)
-    response = search(client)
-    assert response.status_code == 200 and len(response.json()["results"]) == 1
-
-
-@pytest.mark.parametrize("route", [r"/videos", r"/streams"])
-def test_a_listing_that_is_not_an_object_still_returns_the_hits(client, vss, route):
-    vss.hits = [hit(camera="front")]
-    vss.add("GET", route, (200, ["not", "an", "object"]), first=True)
-    response = search(client)
-    assert response.status_code == 200 and len(response.json()["results"]) == 1
-
-
 @pytest.mark.parametrize("body", [["a", "list"], "text", 42], ids=["list", "string", "number"])
 def test_an_error_body_of_any_json_shape_gives_the_status_code_as_the_message(body):
-    import httpx
-
     assert vss_search._upstream_message(httpx.Response(500, json=body)) == "HTTP 500"
 
 
-def test_ffmpeg_is_killed_when_the_request_is_cancelled(monkeypatch):
-    """A cancelled preview request must not leave ffmpeg transcoding for nobody."""
-    import asyncio
-
-    class Proc:
-        killed = False
-        returncode = None
-
-        async def communicate(self, _data):
-            await asyncio.Event().wait()
-
-        def kill(self):
-            Proc.killed = True
-
-    async def spawn(*_args, **_kwargs):
-        return Proc()
-
-    monkeypatch.setattr(vss_search.asyncio, "create_subprocess_exec", spawn)
-
-    async def go():
-        task = asyncio.ensure_future(vss_search._run_ffmpeg(["-version"]))
-        await asyncio.sleep(0)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-
-    asyncio.run(go())
-    assert Proc.killed
-
-
 def test_when_every_scope_fails_the_first_failure_is_reported(client, vss):
-    _known((HOST, "front"), (OTHER, "front"))
+    register_cameras((HOST, "front"), (OTHER, "front"))
     vss.add("POST", r"/search/query", lambda _p, _q, body: (400 if body.get("tags") is None else 500, {"detail": str(body.get("tags"))}), first=True)
     response = search(client)
     assert response.status_code == 400 and response.json()["detail"] == "VSS search failed: None"
@@ -513,15 +468,24 @@ def test_object_path_resolution_order(metadata, video, expected):
     assert vss_search._resolve_object_path(metadata, video) == expected
 
 
-def test_frame_parameters_prefer_the_best_frame_and_reject_unsafe_ids():
-    params = vss_search._frame_params({"video_id": "v", "best_frame_info": {"timestamp": 12.3456, "media_path": "segments/1.mp4"}, "bucket_name": "b"})
-    assert params == {"video_id": "v", "timestamp": 12.346, "bucket_name": "b", "media_path": "segments/1.mp4"}
-    assert vss_search._frame_params({"video_id": "../x", "seek_timestamp": 1}) is None
-    assert vss_search._frame_params({"video_id": "v"}) is None
-    assert vss_search._frame_params({"video_id": "v", "seek_timestamp": "soon"}) is None
-    assert vss_search._frame_params({"video_id": "v", "seek_timestamp": -5})["timestamp"] == 0.0
-    assert vss_search._frame_params({"video_id": "v", "seek_timestamp": 1, "bucket_name": "a b"}) == {"video_id": "v", "timestamp": 1.0}
-    assert "media_path" not in vss_search._frame_params({"video_id": "v", "seek_timestamp": 1, "media_path": "../etc/passwd"})
+@pytest.mark.parametrize(
+    "metadata,expected",
+    [
+        (
+            {"video_id": "v", "best_frame_info": {"timestamp": 12.3456, "media_path": "segments/1.mp4"}, "bucket_name": "b"},
+            {"video_id": "v", "timestamp": 12.346, "bucket_name": "b", "media_path": "segments/1.mp4"},
+        ),
+        ({"video_id": "v", "seek_timestamp": -5}, {"video_id": "v", "timestamp": 0.0}),
+        ({"video_id": "v", "seek_timestamp": 1, "bucket_name": "a b"}, {"video_id": "v", "timestamp": 1.0}),
+        ({"video_id": "v", "seek_timestamp": 1, "media_path": "../etc/passwd"}, {"video_id": "v", "timestamp": 1.0}),
+        ({"video_id": "../x", "seek_timestamp": 1}, None),
+        ({"video_id": "v"}, None),
+        ({"video_id": "v", "seek_timestamp": "soon"}, None),
+    ],
+    ids=["best-frame", "negative-time-clamped", "unsafe-bucket-dropped", "unsafe-media-path-dropped", "unsafe-id", "no-time", "time-not-a-number"],
+)
+def test_frame_parameters_prefer_the_best_frame_and_drop_unsafe_values(metadata, expected):
+    assert vss_search._frame_params(metadata) == expected
 
 
 @pytest.mark.parametrize(
@@ -539,21 +503,30 @@ def test_live_segments_are_named_after_their_start_time(media_path, offset, expe
     assert vss_search._live_captured_at(media_path, offset) == expected
 
 
-def test_tags_may_arrive_as_a_list_or_a_comma_separated_string():
-    assert vss_search._as_tag_list(["uav", " a ", ""]) == ["uav", "a"]
-    assert vss_search._as_tag_list("uav, a,,b") == ["uav", "a", "b"]
-    assert vss_search._as_tag_list(None) == [] and vss_search._as_tag_list(5) == []
+@pytest.mark.parametrize(
+    "tags,expected",
+    [(["uav", " a ", ""], ["uav", "a"]), ("uav, a,,b", ["uav", "a", "b"]), (None, []), (5, [])],
+    ids=["list", "comma-separated", "none", "number"],
+)
+def test_tags_may_arrive_as_a_list_or_a_comma_separated_string(tags, expected):
+    assert vss_search._as_tag_list(tags) == expected
 
 
-def test_attribution_prefers_the_sensor_id_then_the_tags_then_the_stream():
-    name = uav_naming.stream_name(HOST, "front")
-    uav_naming.register(name, HOST, "front")
-    assert vss_search._attribute_result({"sensor_id": name, "tags": ["uav", "x", "y"]}, None) == ("front", HOST)
-    assert vss_search._attribute_result({"live_stream_name": name}, None) == ("front", HOST)
-    assert vss_search._attribute_result({"sensor_id": "unknown", "tags": ["uav", "10.0.0.9", "rear"]}, None) == ("rear", "10.0.0.9")
-    assert vss_search._attribute_result({"tags": ["other", "10.0.0.9", "rear"]}, None) == (None, None)
-    assert vss_search._attribute_result({}, {"stream_name": "uav-legacy-cam"}) == ("uav-legacy-cam", None)
-    assert vss_search._attribute_result({}, None) == (None, None)
+@pytest.mark.parametrize(
+    "metadata,stream,expected",
+    [
+        ({"sensor_id": HOST_FRONT, "tags": ["uav", "x", "y"]}, None, ("front", HOST)),
+        ({"live_stream_name": HOST_FRONT}, None, ("front", HOST)),
+        ({"sensor_id": "unknown", "tags": ["uav", "10.0.0.9", "rear"]}, None, ("rear", "10.0.0.9")),
+        ({"tags": ["other", "10.0.0.9", "rear"]}, None, (None, None)),
+        ({}, {"stream_name": "uav-legacy-cam"}, ("uav-legacy-cam", None)),
+        ({}, None, (None, None)),
+    ],
+    ids=["sensor-id-over-tags", "live-stream-name", "tags", "tags-not-from-this-app", "stream-name", "nothing"],
+)
+def test_attribution_prefers_the_sensor_id_then_the_tags_then_the_stream(metadata, stream, expected):
+    register_cameras((HOST, "front"))
+    assert vss_search._attribute_result(metadata, stream) == expected
 
 
 # ── which object words in a query pick a label ─────────────────────────────────
@@ -583,14 +556,12 @@ def test_only_whole_words_of_the_query_pick_an_object_label(query, labels):
 
 @pytest.mark.parametrize(
     "mode,kept",
-    [("crops", ["car", None, "other-less"]), ("strict", ["car"]), ("off", ["car", "truck", None, "other-less"])],
+    [("crops", ["car", "no-label", "empty-label"]), ("strict", ["car"]), ("off", ["car", "truck", "no-label", "empty-label"])],
 )
 def test_a_wrong_class_crop_is_dropped_but_a_hit_without_a_crop_depends_on_the_mode(monkeypatch, mode, kept):
     monkeypatch.setattr(vss_search, "VSS_SEARCH_OBJECT_MATCH", mode)
-    hits = [{"detected_label": "car"}, {"detected_label": "truck"}, {}, {"detected_label": "", "id": "other-less"}]
-    result = vss_search._filter_by_label(hits, {"car"})
-    names = [r.get("detected_label") or ("other-less" if r.get("id") else None) for r in result]
-    assert names == kept
+    hits = [{"id": "car", "detected_label": "car"}, {"id": "truck", "detected_label": "truck"}, {"id": "no-label"}, {"id": "empty-label", "detected_label": ""}]
+    assert [r["id"] for r in vss_search._filter_by_label(hits, {"car"})] == kept
 
 
 def test_without_a_label_in_the_query_nothing_is_filtered(monkeypatch):
@@ -612,30 +583,39 @@ class _Body(httpx.AsyncByteStream):
         yield self.data
 
 
-@pytest.fixture
-def store(monkeypatch):
-    """The VSS object store, answering with `store.reply` (status, body, headers) or raising it; `store.seen` holds the requests."""
-    state = type("Store", (), {})()
-    state.seen = []
-    state.reply = (200, b"\x00\x00\x00\x18ftypmp42", {"content-type": "application/octet-stream"})
+class MockVssHttp:
+    """Answers every VSS client request with `reply` ((status, body, headers) or an exception to raise); `requests` holds what was sent."""
 
-    def handler(request):
-        state.seen.append(request)
-        if isinstance(state.reply, Exception):
-            raise state.reply
-        status, body, headers = state.reply
+    def __init__(self, reply):
+        self.reply = reply
+        self.requests = []
+
+    def __call__(self, request):
+        self.requests.append(request)
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        status, body, headers = self.reply
         return httpx.Response(status, stream=_Body(body), headers=headers)
 
+
+@pytest.fixture
+def store(monkeypatch):
+    """The VSS object store, serving an MP4 by default; previews are off."""
+    state = MockVssHttp((200, b"\x00\x00\x00\x18ftypmp42", {"content-type": "application/octet-stream"}))
     monkeypatch.setattr(vss_search, "VSS_ENABLED", True)
     monkeypatch.setattr(vss_search, "_previews_available", lambda: False)
-    route_clients_to(monkeypatch, transport=httpx.MockTransport(handler))
+    route_clients_to(monkeypatch, transport=httpx.MockTransport(state))
     return state
+
+
+def get_video(client, path="b/v.mp4", **params):
+    return client.get("/api/search-video", params={"path": path, **params})
 
 
 @pytest.mark.parametrize("path,status", [("../etc/passwd", 400), ("bucket", 400), ("a/../b", 400), ("a b/c", 400), ("a/%2e%2e/b", 400), ("ab", 422)])
 def test_the_search_video_route_checks_the_path(client, store, path, status):
-    assert client.get("/api/search-video", params={"path": path}).status_code == status
-    assert store.seen == []
+    assert get_video(client, path).status_code == status
+    assert store.requests == []
 
 
 @pytest.mark.parametrize(
@@ -643,9 +623,9 @@ def test_the_search_video_route_checks_the_path(client, store, path, status):
     [("/b/v1/source.mp4/", "video/mp4"), ("b/v.WEBM", "video/webm"), ("b/v.mkv", "video/x-matroska"), ("b/noext", "application/octet-stream")],
 )
 def test_the_search_video_route_streams_from_the_object_store(client, store, path, content_type):
-    response = client.get("/api/search-video", params={"path": path})
+    response = get_video(client, path)
     assert response.status_code == 200 and response.headers["content-type"] == content_type and response.content.startswith(b"\x00\x00")
-    assert store.seen[0].url.path == "/" + path.strip("/")
+    assert store.requests[0].url.path == "/" + path.strip("/")
 
 
 def test_a_range_request_is_passed_on_and_the_partial_answer_relayed(client, store):
@@ -653,26 +633,18 @@ def test_a_range_request_is_passed_on_and_the_partial_answer_relayed(client, sto
     response = client.get("/api/search-video", params={"path": "b/v.mp4"}, headers={"range": "bytes=0-3"})
     assert response.status_code == 206 and response.content == b"0123"
     assert response.headers["content-range"] == "bytes 0-3/10" and "x-amz-secret" not in response.headers
-    assert store.seen[0].headers["range"] == "bytes=0-3"
+    assert store.requests[0].headers["range"] == "bytes=0-3"
 
 
-@pytest.mark.parametrize(
-    "upstream,status",
-    [
-        (403, 404),
-        (404, 404),
-        (500, 502),
-        (416, 416),
-    ],
-)
-def test_an_object_store_error_is_a_404_or_502(client, store, upstream, status):
+@pytest.mark.parametrize("upstream,status", [(403, 404), (404, 404), (500, 502), (416, 416)])
+def test_an_object_store_error_is_a_404_or_502_and_a_bad_range_is_relayed(client, store, upstream, status):
     store.reply = (upstream, b"", {})
-    assert client.get("/api/search-video", params={"path": "b/v.mp4"}).status_code == status
+    assert get_video(client).status_code == status
 
 
 def test_an_unreachable_object_store_is_a_502(client, store):
     store.reply = httpx.ConnectError("refused")
-    response = client.get("/api/search-video", params={"path": "b/v.mp4"})
+    response = get_video(client)
     assert response.status_code == 502 and response.json()["detail"] == "Cannot reach the VSS object store."
 
 
@@ -681,7 +653,7 @@ def preview(store, monkeypatch, tmp_path):
     """Previews are on; `preview.outcome` is the file `_ensure_preview` returns or the exception it raises."""
     made = tmp_path / "preview.mp4"
     made.write_bytes(b"small")
-    state = type("Preview", (), {"outcome": made, "asked": []})()
+    state = SimpleNamespace(outcome=made, asked=[])
 
     async def ensure(path):
         state.asked.append(path)
@@ -695,25 +667,25 @@ def preview(store, monkeypatch, tmp_path):
 
 
 def test_a_preview_is_served_from_the_cache_when_asked_for(client, preview, store):
-    response = client.get("/api/search-video", params={"path": "/b/v.mp4", "preview": "1"})
+    response = get_video(client, "/b/v.mp4", preview="1")
     assert response.status_code == 200 and response.content == b"small" and response.headers["x-preview"] == "1"
-    assert preview.asked == ["b/v.mp4"] and store.seen == []
+    assert preview.asked == ["b/v.mp4"] and store.requests == []
 
 
 def test_a_preview_of_a_missing_video_is_a_404(client, preview, store):
     preview.outcome = vss_search._MediaNotFound("b/v.mp4")
-    assert client.get("/api/search-video", params={"path": "b/v.mp4", "preview": "1"}).status_code == 404 and store.seen == []
+    assert get_video(client, preview="1").status_code == 404 and store.requests == []
 
 
 def test_a_failed_preview_falls_back_to_the_original(client, preview, store):
     preview.outcome = RuntimeError("ffmpeg exited 1")
-    response = client.get("/api/search-video", params={"path": "b/v.mp4", "preview": "1"})
-    assert response.status_code == 200 and "x-preview" not in response.headers and len(store.seen) == 1
+    response = get_video(client, preview="1")
+    assert response.status_code == 200 and "x-preview" not in response.headers and len(store.requests) == 1
 
 
 def test_without_preview_the_original_is_streamed(client, preview, store):
-    response = client.get("/api/search-video", params={"path": "b/v.mp4"})
-    assert response.status_code == 200 and preview.asked == [] and len(store.seen) == 1
+    response = get_video(client)
+    assert response.status_code == 200 and preview.asked == [] and len(store.requests) == 1
 
 
 # ── ffmpeg ─────────────────────────────────────────────────────────────────────
@@ -737,73 +709,86 @@ class Proc:
 
 @pytest.fixture
 def ffmpeg(monkeypatch, patch_asyncio):
-    calls = []
-    holder = {"proc": Proc()}
+    """`ffmpeg.proc` is the process the next ffmpeg run gets; `ffmpeg.calls` holds the (args, kwargs) it was started with."""
+    state = SimpleNamespace(calls=[], proc=Proc())
 
     async def create(*args, **kwargs):
-        calls.append((args, kwargs))
-        return holder["proc"]
+        state.calls.append((args, kwargs))
+        return state.proc
 
     monkeypatch.setattr(vss_search, "FFMPEG", "/usr/bin/ffmpeg")
     patch_asyncio(vss_search, create_subprocess_exec=create)
-    return calls, holder
+    return state
 
 
 def test_ffmpeg_gets_an_argument_list_never_a_shell_and_returns_stdout(ffmpeg):
-    calls, holder = ffmpeg
-    assert run(vss_search._run_ffmpeg(["-i", "x; rm -rf /"], stdin_data=b"in")) == b"data"
-    args, kwargs = calls[0]
-    assert args[0] == "/usr/bin/ffmpeg" and args[-2:] == ("-i", "x; rm -rf /") and holder["proc"].stdin_seen == b"in"
+    assert asyncio.run(vss_search._run_ffmpeg(["-i", "x; rm -rf /"], stdin_data=b"in")) == b"data"
+    args, kwargs = ffmpeg.calls[0]
+    assert args[0] == "/usr/bin/ffmpeg" and args[-2:] == ("-i", "x; rm -rf /") and ffmpeg.proc.stdin_seen == b"in"
     assert kwargs["stdin"] == asyncio.subprocess.PIPE and "shell" not in kwargs
 
 
 def test_ffmpeg_without_input_reads_no_stdin(ffmpeg):
-    calls, _ = ffmpeg
-    run(vss_search._run_ffmpeg(["-version"]))
-    assert calls[0][1]["stdin"] == asyncio.subprocess.DEVNULL
+    asyncio.run(vss_search._run_ffmpeg(["-version"]))
+    assert ffmpeg.calls[0][1]["stdin"] == asyncio.subprocess.DEVNULL
 
 
 def test_a_failing_ffmpeg_reports_its_last_words(ffmpeg):
-    _, holder = ffmpeg
-    holder["proc"] = Proc(returncode=1, err=b"x" * 500 + b"moov atom not found")
+    ffmpeg.proc = Proc(returncode=1, err=b"x" * 500 + b"moov atom not found")
     with pytest.raises(RuntimeError, match="exited 1: .*moov atom not found") as caught:
-        run(vss_search._run_ffmpeg([]))
+        asyncio.run(vss_search._run_ffmpeg([]))
     assert len(str(caught.value)) < 400
 
 
 def test_a_slow_ffmpeg_is_killed(ffmpeg):
-    _, holder = ffmpeg
-    holder["proc"] = Proc(delay=5)
+    ffmpeg.proc = Proc(delay=5)
     with pytest.raises(RuntimeError, match="timed out"):
-        run(vss_search._run_ffmpeg([], timeout=0.01))
-    assert holder["proc"].killed
+        asyncio.run(vss_search._run_ffmpeg([], timeout=0.01))
+    assert ffmpeg.proc.killed
+
+
+def test_ffmpeg_is_killed_when_the_request_is_cancelled(ffmpeg):
+    ffmpeg.proc = Proc(delay=60)
+
+    async def cancel_while_running():
+        task = asyncio.ensure_future(vss_search._run_ffmpeg(["-version"]))
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancel_while_running())
+    assert ffmpeg.proc.killed
 
 
 # ── downloading from the object store ──────────────────────────────────────────
 
 
-def _download(monkeypatch, tmp_path, response):
-    route_clients_to(monkeypatch, transport=httpx.MockTransport(lambda request: response))
-    run(vss_search._download_object("bucket/a.mp4", tmp_path / "out"))
+def download(tmp_path):
+    asyncio.run(vss_search._download_object("bucket/a.mp4", tmp_path / "out"))
     return (tmp_path / "out").read_bytes()
 
 
-def test_an_object_is_written_to_the_destination(monkeypatch, tmp_path):
-    assert _download(monkeypatch, tmp_path, httpx.Response(200, content=b"video-bytes")) == b"video-bytes"
+def test_an_object_is_written_to_the_destination(store, tmp_path):
+    store.reply = (200, b"video-bytes", {})
+    assert download(tmp_path) == b"video-bytes"
+    assert store.requests[0].url.path == "/bucket/a.mp4"
 
 
 @pytest.mark.parametrize(
     "status,error,match", [(403, vss_search._MediaNotFound, None), (404, vss_search._MediaNotFound, None), (500, RuntimeError, "HTTP 500")]
 )
-def test_a_store_error_is_media_not_found_or_a_runtime_error(monkeypatch, tmp_path, status, error, match):
+def test_a_store_error_is_media_not_found_or_a_runtime_error(store, tmp_path, status, error, match):
+    store.reply = (status, b"", {})
     with pytest.raises(error, match=match):
-        _download(monkeypatch, tmp_path, httpx.Response(status))
+        download(tmp_path)
 
 
-def test_a_source_video_over_the_limit_is_refused(monkeypatch, tmp_path):
+def test_a_source_video_over_the_limit_is_refused(store, monkeypatch, tmp_path):
     monkeypatch.setattr(vss_search, "PREVIEW_SOURCE_MAX_BYTES", 5)
+    store.reply = (200, b"0123456789", {})
     with pytest.raises(RuntimeError, match="too large"):
-        _download(monkeypatch, tmp_path, httpx.Response(200, content=b"0123456789"))
+        download(tmp_path)
 
 
 # ── the preview cache ──────────────────────────────────────────────────────────
@@ -830,8 +815,8 @@ def previews(monkeypatch, tmp_path):
 
 
 def test_a_preview_is_made_once_and_then_served_from_the_cache(previews):
-    first = run(vss_search._ensure_preview("bucket/a.mp4"))
-    second = run(vss_search._ensure_preview("bucket/a.mp4"))
+    first = asyncio.run(vss_search._ensure_preview("bucket/a.mp4"))
+    second = asyncio.run(vss_search._ensure_preview("bucket/a.mp4"))
     assert first == second and first.read_bytes() == b"preview"
     assert [s[0] for s in previews] == ["download", "ffmpeg"]
     assert oct(first.parent.stat().st_mode & 0o777) == "0o700"
@@ -842,7 +827,7 @@ def test_two_requests_for_one_video_transcode_it_once(previews):
     async def both():
         return await asyncio.gather(vss_search._ensure_preview("bucket/b.mp4"), vss_search._ensure_preview("bucket/b.mp4"))
 
-    one, two = run(both())
+    one, two = asyncio.run(both())
     assert one == two and [s[0] for s in previews].count("ffmpeg") == 1 and not vss_search._preview_locks
 
 
@@ -852,13 +837,13 @@ def test_a_failed_download_leaves_no_preview_and_frees_the_lock(monkeypatch, pre
 
     monkeypatch.setattr(vss_search, "_download_object", broken)
     with pytest.raises(vss_search._MediaNotFound):
-        run(vss_search._ensure_preview("bucket/c.mp4"))
+        asyncio.run(vss_search._ensure_preview("bucket/c.mp4"))
     assert not list(vss_search.VSS_PREVIEW_CACHE_DIR.glob("*.mp4")) and not vss_search._preview_locks
 
 
 def test_a_preview_larger_than_the_cache_limit_is_still_served(monkeypatch, previews):
     monkeypatch.setattr(vss_search, "VSS_PREVIEW_CACHE_MB", 0)  # stands for a clip larger than VSS_PREVIEW_CACHE_MB (minimum 50)
-    assert run(vss_search._ensure_preview("bucket/huge.mp4")).is_file()
+    assert asyncio.run(vss_search._ensure_preview("bucket/huge.mp4")).is_file()
 
 
 def test_the_oldest_previews_go_first_when_the_cache_is_over_its_limit(monkeypatch, tmp_path):
@@ -902,7 +887,7 @@ def prewarm(monkeypatch):
             vss_search._prewarm_previews(results)
             await asyncio.gather(*vss_search._background_tasks)
 
-        run(scenario())
+        asyncio.run(scenario())
         return warmed
 
     return go
@@ -925,26 +910,20 @@ def test_nothing_is_prepared_when_previews_or_prewarming_are_off(monkeypatch, pr
 
 # ── thumbnails ─────────────────────────────────────────────────────────────────
 
+PNG = (200, b"png", {"content-type": "image/png"})
+JPEG = (200, b"jpg", {"content-type": "image/jpeg"})
+
 
 @pytest.fixture
-def frames(monkeypatch):
-    monkeypatch.setattr(vss_search, "VSS_ENABLED", True)
+def frames(store, monkeypatch):
+    """VSS answers frame requests with a PNG by default; ffmpeg is installed."""
     monkeypatch.setattr(vss_search, "FFMPEG", "/usr/bin/ffmpeg")
-    seen = []
-    reply = {"response": httpx.Response(200, content=b"png", headers={"content-type": "image/png"})}
-
-    def handler(request):
-        seen.append(dict(request.url.params))
-        if isinstance(reply["response"], Exception):
-            raise reply["response"]
-        return reply["response"]
-
-    route_clients_to(monkeypatch, transport=httpx.MockTransport(handler))
-    return seen, reply
+    store.reply = PNG
+    return store
 
 
 def frame(**kw):
-    return run(vss_search.search_frame(**{"video_id": "v1", "timestamp": 3.0, "bucket_name": None, "media_path": None, "width": None, **kw}))
+    return asyncio.run(vss_search.search_frame(**{"video_id": "v1", "timestamp": 3.0, "bucket_name": None, "media_path": None, "width": None, **kw}))
 
 
 @pytest.mark.parametrize(
@@ -959,22 +938,18 @@ def frame(**kw):
     ],
 )
 def test_the_search_frame_route_validates_its_input(client, frames, params, status):
-    seen, _ = frames
-    assert client.get("/api/search-frame", params=params).status_code == status and seen == []
+    assert client.get("/api/search-frame", params=params).status_code == status and frames.requests == []
 
 
 def test_a_frame_is_fetched_once_and_then_served_from_the_cache(client, frames):
-    seen, reply = frames
-    reply["response"] = httpx.Response(200, content=b"\xff\xd8jpeg", headers={"content-type": "image/jpeg"})
+    frames.reply = JPEG
     params = {"video_id": "cache-me", "timestamp": 1.5}
     first, second = client.get("/api/search-frame", params=params), client.get("/api/search-frame", params=params)
-    assert first.status_code == second.status_code == 200 and second.content == b"\xff\xd8jpeg"
-    assert len(seen) == 1, "the second request must come from the cache"
+    assert first.status_code == second.status_code == 200 and second.content == b"jpg"
+    assert len(frames.requests) == 1
 
 
 def test_a_resized_thumbnail_is_a_jpeg_and_is_cached(monkeypatch, frames):
-    seen, _ = frames
-
     async def resize(args, stdin_data=None, timeout=60.0):
         assert any("scale='min(320,iw)'" in a for a in args) and stdin_data == b"png"
         return b"jpeg"
@@ -982,7 +957,7 @@ def test_a_resized_thumbnail_is_a_jpeg_and_is_cached(monkeypatch, frames):
     monkeypatch.setattr(vss_search, "_run_ffmpeg", resize)
     first = frame(width=320)
     assert first.body == b"jpeg" and first.media_type == "image/jpeg"
-    assert frame(width=320).body == b"jpeg" and len(seen) == 1, "the second request came from the cache"
+    assert frame(width=320).body == b"jpeg" and len(frames.requests) == 1
 
 
 def test_a_failed_resize_serves_the_full_size_frame(monkeypatch, frames):
@@ -997,46 +972,31 @@ def test_a_failed_resize_serves_the_full_size_frame(monkeypatch, frames):
 
 def test_the_thumbnail_cache_is_bounded_and_drops_the_least_recently_used(monkeypatch, frames):
     monkeypatch.setattr(vss_search, "THUMBNAIL_CACHE_ENTRIES", 2)
-    seen, reply = frames
-    reply["response"] = httpx.Response(200, content=b"jpg", headers={"content-type": "image/jpeg"})
+    frames.reply = JPEG
     for t in (1.0, 2.0, 1.0, 3.0):
         frame(timestamp=t)
-    assert [key[1] for key in vss_search._thumbnail_cache] == [1.0, 3.0] and len(seen) == 3
+    assert [key[1] for key in vss_search._thumbnail_cache] == [1.0, 3.0] and len(frames.requests) == 3
 
 
-@pytest.mark.parametrize("status,expected", [(404, 404), (400, 404), (500, 502)])
-def test_a_missing_frame_is_a_404_and_a_server_error_a_502(frames, status, expected):
-    _, reply = frames
-    reply["response"] = httpx.Response(status)
+@pytest.mark.parametrize(
+    "reply,status,detail",
+    [
+        ((404, b"", {}), 404, "Frame not available"),
+        ((400, b"", {}), 404, "Frame not available"),
+        ((500, b"", {}), 502, "Frame not available"),
+        ((200, b"<html>", {"content-type": "text/html"}), 502, "Frame not available"),
+        (httpx.ConnectError("refused"), 502, "Cannot reach the VSS search service."),
+    ],
+    ids=["missing", "bad-request", "server-error", "not-an-image", "unreachable"],
+)
+def test_a_missing_frame_is_a_404_and_any_other_failure_a_502(frames, reply, status, detail):
+    """A reply that is not a picture is a gateway problem, not a missing frame."""
+    frames.reply = reply
     with pytest.raises(HTTPException) as caught:
         frame()
-    assert caught.value.status_code == expected
-
-
-def test_a_reply_that_is_not_an_image_is_not_available(frames):
-    _, reply = frames
-    reply["response"] = httpx.Response(200, content=b"<html>", headers={"content-type": "text/html"})
-    with pytest.raises(HTTPException) as caught:
-        frame()
-    assert caught.value.status_code == 502, "VSS answered, but not with a picture: a gateway problem, not a missing frame"
-
-
-def test_an_unreachable_vss_is_a_502_for_a_frame(frames):
-    _, reply = frames
-    reply["response"] = httpx.ConnectError("refused")
-    with pytest.raises(HTTPException) as caught:
-        frame()
-    assert caught.value.status_code == 502
+    assert (caught.value.status_code, caught.value.detail) == (status, detail)
 
 
 def test_the_frame_request_passes_the_bucket_and_a_safe_media_path_on(frames):
-    seen, _ = frames
     frame(bucket_name="b", media_path="a/b.mp4")
-    assert seen[0] == {"video_id": "v1", "timestamp": "3.0", "bucket_name": "b", "media_path": "a/b.mp4"}
-
-
-def test_a_media_path_that_climbs_out_of_the_store_is_refused(frames):
-    seen, _ = frames
-    with pytest.raises(HTTPException) as caught:
-        frame(media_path="../../etc/passwd")
-    assert caught.value.status_code == 400 and seen == []
+    assert dict(frames.requests[0].url.params) == {"video_id": "v1", "timestamp": "3.0", "bucket_name": "b", "media_path": "a/b.mp4"}

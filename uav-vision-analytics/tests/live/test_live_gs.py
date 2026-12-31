@@ -10,6 +10,7 @@ import http.client
 import json
 import os
 import re
+import time
 from urllib.parse import urlparse
 
 import pytest
@@ -184,18 +185,28 @@ def test_caption_topics_are_limited_to_the_caption_namespace(gs, gs_url, host_ip
 # ── server-sent events ────────────────────────────────────────────────────────
 
 
-def _first_event(gs, url, params=None, timeout=20):
+def _first_event(gs, url, params=None, timeout=20, accept=lambda event: True):
+    """The first `data:` event of the stream that `accept` takes, or None once `timeout` seconds have passed."""
+    deadline = time.monotonic() + timeout
     with gs.get(url, params=params, stream=True, timeout=timeout) as reply:
         assert reply.status_code == 200 and reply.headers["Content-Type"].startswith("text/event-stream")
         for line in reply.iter_lines(decode_unicode=True):
-            if line and line.startswith("data:"):
-                return json.loads(line[5:])
+            if line and line.startswith("data:") and accept(event := json.loads(line[5:])):
+                return event
+            if time.monotonic() > deadline:
+                break
     return None
 
 
-def test_the_local_metrics_stream_delivers_events(gs, gs_url):
-    event = _first_event(gs, gs_url + "/api/local-metrics-stream")
-    assert event and event["metrics"] and "timestamp" in event
+# what the dashboard's utilization panel always shows; GPU and NPU metrics depend on the host
+HOST_METRICS = {"cpu_usage_user", "mem_used_percent"}
+
+
+def test_the_local_metrics_stream_delivers_cpu_and_memory_usage(gs, gs_url):
+    """The first samples after the metrics manager starts may still be empty; a full one follows within seconds."""
+    event = _first_event(gs, gs_url + "/api/local-metrics-stream", timeout=30, accept=lambda e: HOST_METRICS <= {m.get("name") for m in e.get("metrics", [])})
+    assert event is not None, f"no sample with {sorted(HOST_METRICS)} within 30 s"
+    assert isinstance(event["timestamp"], int) and event["timestamp"] > 0
 
 
 def test_the_metrics_stream_of_a_vision_analytics_host_delivers_events(gs, gs_url, host_ip, dlsps):

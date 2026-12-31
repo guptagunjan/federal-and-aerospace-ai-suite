@@ -7,7 +7,6 @@ import dataclasses
 import json
 import subprocess
 import sys
-from functools import lru_cache
 
 import pytest
 
@@ -16,38 +15,15 @@ from lib import repo, va
 cc = va.camera_config()
 SCRIPT = repo.VA / "scripts" / "camera_config.py"
 SHIPPED = str(repo.VA / "configs" / "cameras-pymavlink.yaml")
-RESOURCE_FILES = (
-    "videos/uav_sample_front.avi",
-    "videos/uav_sample_bottom.avi",
-    "videos/uav_sample_back.avi",
-    "models/yolo11s/yolo11s_openvino_model/yolo11s.xml",
-    "ov_models/gpu/InternVL2-1B/m.xml",
-    "ov_models/cpu/InternVL2-1B/m.xml",
-)
 MISSING_CAMERA = "/dev/v4l/by-id/uav-tests-no-such-camera"
-
-
-@lru_cache(maxsize=1)
-def _standalone_pipelines() -> frozenset:
-    return frozenset(p["name"] for p in va.pipeline_config("config-pymavlink"))
+LIVE_CPU_CAMERA = f"cameras:\n  - id: a\n    detection: {{device: cpu}}\n    device: {MISSING_CAMERA}\n"
+PIPELINE_MISSING = "uav_camera_cpu is not in the pipeline server's config.json"
 
 
 @pytest.fixture
-def resources(tmp_path):
-    """A resources folder with the files the shipped cameras file needs."""
-    for rel in RESOURCE_FILES:
-        f = tmp_path / "resources" / rel
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text("x")
-    return tmp_path / "resources"
-
-
-@pytest.fixture
-def cli(monkeypatch, capsys, resources):
+def cli(monkeypatch, capsys, resources, build_plan_overrides, standalone_pipelines):
     """Runs main() in-process as the container does: its resources folder, the standalone config.json, the shipped file as default."""
-    original = cc.build_plan
-    monkeypatch.setattr(cc, "build_plan", lambda config, **kw: original(config, **{**kw, "resources_dir": str(resources)}))
-    monkeypatch.setattr(cc, "load_pipeline_names", lambda: set(_standalone_pipelines()))
+    build_plan_overrides(resources_dir=str(resources))
     monkeypatch.setattr(cc, "DEFAULT_FILE", SHIPPED)
 
     def run(*args):
@@ -67,7 +43,7 @@ def write(tmp_path, text):
 # ── check ─────────────────────────────────────────────────────────────────────
 
 
-def test_check_the_shipped_file(cli):
+def test_check_of_the_shipped_file_prints_a_table_of_the_enabled_cameras(cli):
     code, out, err = cli("check", SHIPPED)
     assert code == 0 and err == ""
     lines = out.splitlines()
@@ -101,35 +77,32 @@ def test_check_reports_every_problem_and_exits_1(cli, tmp_path):
     assert sorted(line.split(":")[0] for line in lines[1:]) == ["  cameras.0.detection.device", "  cameras.0.id", "  cameras.0.video"]
 
 
-def test_check_names_the_missing_model_file(cli, tmp_path, resources):
-    code, _, err = cli("check", write(tmp_path, "cameras:\n  - id: a\n    detection: {model: nowhere/x.xml}\n"))
-    assert code == 1 and f"cameras[a]: detection model not found: {resources}/models/nowhere/x.xml" in err
-
-
-def test_check_a_missing_file(cli, tmp_path):
-    code, _, err = cli("check", str(tmp_path / "missing.yaml"))
-    assert code == 1 and "NOT valid" in err and "cannot read" in err
-
-
-def test_check_a_pipeline_the_server_lacks(cli, tmp_path):
-    code, _, err = cli("check", write(tmp_path, f"cameras:\n  - id: a\n    detection: {{device: cpu}}\n    device: {MISSING_CAMERA}\n"))
-    assert code == 1 and "uav_camera_cpu is not in the pipeline server's config.json" in err
+@pytest.mark.parametrize(
+    "command,text,message",
+    [
+        ("check", "cameras: [", "not valid YAML"),
+        ("check", "version: 1\ncameras:\n  - id: Bad Id\n", "cameras.0.id"),
+        ("check", "version: 2\ncameras: []\n", "unsupported version 2"),
+        ("check", "", "mapping"),
+        ("check", "cameras:\n  - id: a\n  - id: a\n", "duplicate camera id 'a'"),
+        ("check", None, "cannot read"),
+        ("check", "cameras:\n  - id: a\n    detection: {model: nowhere/x.xml}\n", "cameras[a]: detection model not found: {resources}/models/nowhere/x.xml"),
+        ("check", LIVE_CPU_CAMERA, PIPELINE_MISSING),
+        ("plan", "cameras: [", "not valid YAML"),
+    ],
+    ids=["yaml", "id", "version", "empty", "duplicate", "missing-file", "missing-model", "pipeline-the-server-lacks", "plan-of-a-bad-file"],
+)
+def test_a_bad_file_says_not_valid_and_why_and_exits_1(cli, tmp_path, resources, command, text, message):
+    f = write(tmp_path, text) if text is not None else str(tmp_path / "missing.yaml")
+    code, out, err = cli(command, f)
+    assert code == 1 and out == ""
+    assert f"{f}: NOT valid" in err and message.format(resources=resources) in err
 
 
 def test_check_warns_about_a_live_camera_that_is_not_plugged_in(cli, tmp_path):
     code, out, err = cli("check", write(tmp_path, f"cameras:\n  - id: a\n  - id: cam\n    device: {MISSING_CAMERA}\n"))
     assert code == 0 and "valid, 1 camera(s) enabled" in out
     assert err.startswith(f"WARNING cameras[cam]: camera device {MISSING_CAMERA} not found") and err.rstrip().endswith("; left out")
-
-
-@pytest.mark.parametrize(
-    "text",
-    ["cameras: [", "version: 1\ncameras:\n  - id: Bad Id\n", "version: 2\ncameras: []\n", "", "cameras:\n  - id: a\n  - id: a\n"],
-    ids=["yaml", "id", "version", "empty", "duplicate"],
-)
-def test_a_bad_file_says_not_valid_and_fails(cli, tmp_path, text):
-    code, out, err = cli("check", write(tmp_path, text))
-    assert code == 1 and out == "" and "NOT valid" in err
 
 
 def test_a_file_with_every_camera_disabled_is_valid_and_says_none_are_enabled(cli, tmp_path):
@@ -140,7 +113,7 @@ def test_a_file_with_every_camera_disabled_is_valid_and_says_none_are_enabled(cl
 # ── plan and schema ───────────────────────────────────────────────────────────
 
 
-def test_plan_is_json_with_the_start_requests(cli):
+def test_plan_prints_the_start_requests_as_json(cli):
     code, out, _ = cli("plan", SHIPPED)
     assert code == 0
     plans = json.loads(out)
@@ -150,12 +123,7 @@ def test_plan_is_json_with_the_start_requests(cli):
         assert set(item) == fields and set(item["request"]) == {"destination", "parameters"}
 
 
-def test_plan_of_a_bad_file_fails_like_check(cli, tmp_path):
-    code, out, err = cli("plan", write(tmp_path, "cameras: ["))
-    assert code == 1 and out == "" and "NOT valid" in err
-
-
-def test_schema_is_json(cli):
+def test_schema_prints_the_json_schema(cli):
     code, out, _ = cli("schema")
     schema = json.loads(out)
     assert code == 0 and "cameras" in schema["properties"] and "Camera" in schema["$defs"]
@@ -171,14 +139,7 @@ def test_an_unknown_command_prints_the_usage_and_exits_2(cli):
 
 @pytest.mark.parametrize(
     "camera,code,expected",
-    [
-        (None, 0, "cameras-pymavlink.yaml: valid, 3 camera(s) enabled"),
-        (
-            f"cameras:\n  - id: a\n    detection: {{device: cpu}}\n    device: {MISSING_CAMERA}\n",
-            1,
-            "uav_camera_cpu is not in the pipeline server's config.json",
-        ),
-    ],
+    [(None, 0, "cameras-pymavlink.yaml: valid, 3 camera(s) enabled"), (LIVE_CPU_CAMERA, 1, PIPELINE_MISSING)],
     ids=["CAMERAS_CONFIG-and-PIPELINE_RESOURCES_DIR", "PIPELINES_CONFIG"],
 )
 def test_the_script_takes_its_files_from_the_environment(tmp_path, resources, camera, code, expected):

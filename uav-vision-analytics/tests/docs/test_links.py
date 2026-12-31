@@ -10,20 +10,18 @@ import pytest
 
 from lib import docs, repo
 
-DOCS = docs.md_files(repo.VA, repo.GS)
-GUIDES = docs.guides()
-GUIDE_IDS = [docs.relative(p) for p in GUIDES]
 EXTERNAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|//)", re.I)
 
 
-def _resolve(source: Path, target: str):
+def _resolve(source: Path, target: str) -> Path:
+    """The file a relative link of `source` points to (the source itself for a bare #anchor)."""
     path = target.split("#", 1)[0].split("?", 1)[0]
     if not path:
         return source
     return (source.parent / path).resolve()
 
 
-@pytest.mark.parametrize("md", GUIDES, ids=GUIDE_IDS)
+@pytest.mark.parametrize("md", docs.guides(), ids=docs.relative)
 def test_relative_links_and_anchors_resolve(md):
     broken = []
     for line, target in docs.links(repo.text(md)):
@@ -33,10 +31,8 @@ def test_relative_links_and_anchors_resolve(md):
         anchor = target.split("#", 1)[1] if "#" in target else None
         if not resolved.exists():
             broken.append(f"line {line}: {target} does not exist")
-            continue
-        if anchor and resolved.suffix == ".md":
-            if anchor not in docs.file_anchors(resolved):
-                broken.append(f"line {line}: {target} has no such heading in {docs.relative(resolved)}")
+        elif anchor and resolved.suffix == ".md" and anchor not in docs.file_anchors(resolved):
+            broken.append(f"line {line}: {target} has no such heading in {docs.relative(resolved)}")
     assert not broken, "\n".join(broken)
 
 
@@ -44,7 +40,7 @@ def test_relative_links_and_anchors_resolve(md):
 def _referenced_targets():
     """Every file a guide links to or lists in a toctree."""
     refs = set()
-    for md in DOCS:
+    for md in docs.md_files():
         text = repo.text(md)
         for _line, target in docs.links(text):
             if not EXTERNAL.match(target):
@@ -54,31 +50,29 @@ def _referenced_targets():
     return refs
 
 
-INDEXES = [
-    (repo.VA / "docs/user-guide/uav-vision-analytics/how-to-customize.md", repo.VA / "docs/user-guide/uav-vision-analytics/how-to-customize"),
-    (repo.VA / "docs/user-guide/uav-vision-analytics/how-to-guides.md", repo.VA / "docs/user-guide/uav-vision-analytics/how-to-guides"),
-]
+VA_GUIDE = docs.USER_GUIDE / "uav-vision-analytics"
+# Index pages, each listing every page of the folder of the same name.
+INDEXES = [VA_GUIDE / "how-to-customize.md", VA_GUIDE / "how-to-guides.md"]
 
 
-@pytest.mark.parametrize("index,folder", INDEXES, ids=[i.name for i, _ in INDEXES])
-def test_every_guide_is_listed_in_its_index_page(index, folder):
+@pytest.mark.parametrize("index", INDEXES, ids=lambda p: p.name)
+def test_every_guide_is_listed_in_its_index_page(index):
+    folder = index.with_suffix("")
     listed = {_resolve(index, t) for _l, t in docs.links(repo.text(index)) if not EXTERNAL.match(t)}
     missing = [docs.relative(p) for p in sorted(folder.rglob("*.md")) if p.resolve() not in listed]
     assert not missing, f"not linked from {docs.relative(index)}: {missing}"
 
 
-@pytest.mark.parametrize("component,root", [("va", repo.VA / "docs/user-guide"), ("gs", repo.VA / "docs/user-guide/uav-ground-station")], ids=["va", "gs"])
-def test_no_orphan_guide_pages(component, root):
+def test_every_guide_page_is_linked_from_another_page():
     refs = _referenced_targets()
     orphans = [
         docs.relative(p)
-        for p in sorted(root.rglob("*.md"))
-        if p.resolve() not in refs and p.name not in ("index.md",) and not repo.is_skipped(p) and not docs.is_foreign(p)
+        for p in sorted(docs.USER_GUIDE.rglob("*.md"))
+        if p.resolve() not in refs and p.name != "index.md" and not repo.is_skipped(p) and not docs.is_foreign(p)
     ]
     assert not orphans, f"no page links to: {orphans}"
 
 
-def test_each_component_readme_points_to_its_guides():
-    for component in (repo.VA, repo.GS):
-        text = repo.text(component / "README.md")
-        assert re.search(r"docs/|user-guide|\.md\)", text), f"{component.name}/README.md links to no guide"
+@pytest.mark.parametrize("component", repo.COMPONENTS)
+def test_the_readme_points_to_the_guides(component):
+    assert re.search(r"docs/|user-guide|\.md\)", repo.text(repo.COMPONENTS[component] / "README.md")), "the README links to no guide"

@@ -58,7 +58,7 @@ def listener(monkeypatch):
     return module
 
 
-def test_it_prints_every_message_and_announces_each_new_type_once(listener, capsys):
+def test_every_message_is_printed_and_each_new_type_announced_once(listener, capsys):
     listener.messages += [Msg("VFR_HUD", climb=1.5), Msg("VFR_HUD", climb=1.6), Msg("ATTITUDE", roll=0.1), None]
     listener.listen(14541, None, None)
     out = capsys.readouterr().out
@@ -96,7 +96,7 @@ def test_the_default_port_is_the_one_the_router_broadcasts_to(listener, monkeypa
     assert listener.connections == [f"udpin:0.0.0.0:{router['UdpEndpoint broadcast']['Port']}"]
 
 
-def test_port_filter_and_output_come_from_the_command_line(listener, monkeypatch, tmp_path):
+def test_the_port_filter_and_output_come_from_the_command_line(listener, monkeypatch, tmp_path):
     called = []
     monkeypatch.setattr(listener, "listen", lambda *args: called.append(args))
     monkeypatch.setattr(sys, "argv", ["mavlink_listener.py", "--port", "14550", "--filter", "VFR_HUD", "--output", str(tmp_path / "o.txt")])

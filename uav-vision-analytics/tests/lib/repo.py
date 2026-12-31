@@ -18,6 +18,11 @@ ROOT = Path(os.environ.get("UAV_SUITE_ROOT") or Path(__file__).resolve().parents
 VA = ROOT / "uav-vision-analytics"
 GS = ROOT / "uav-ground-station"
 COMPONENTS = {"va": VA, "gs": GS}
+# The compose files each application ships (the SDK-mode file of VA is left out like every SDK-mode file).
+COMPOSE_FILES = {
+    "va": ("docker-compose-pymavlink.yml",),
+    "gs": ("docker-compose.yml", "docker-compose-mediamtx.yml", "docker-compose-vss.yml"),
+}
 
 # Folders that hold generated or third-party content, never guides or sources.
 SKIP_DIRS = frozenset({".cache", "resources", "node_modules", ".venv", "venv", ".git", "__pycache__", "tests", "reports"})
@@ -107,6 +112,15 @@ def text_files(component: Path, max_bytes: int = 2_000_000) -> list:
     return found
 
 
+# Folders of guides and agent instructions: their words are prose, not settings the code reads.
+NON_CODE_PARTS = ("/docs/", "/.github/", "/.claude/", "/skills/")
+
+
+def code_files(component: Path) -> list:
+    """(path, content) of the text sources of the component that are code or configuration (no guides, skills or agent files)."""
+    return [(p, content) for p, content in text_files(component) if p.suffix != ".md" and not any(part in str(p) for part in NON_CODE_PARTS)]
+
+
 # ── Makefile ──────────────────────────────────────────────────────────────────
 
 _TARGET = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_.-]*(?:[ \t]+[A-Za-z0-9_][A-Za-z0-9_.-]*)*)[ \t]*:(?!=)(?!\s*=)")
@@ -143,6 +157,11 @@ def env_keys(path: Path) -> dict:
         key, _, value = line.partition("=")
         values[key.strip()] = value.strip()
     return values
+
+
+def env_example(component: Path) -> dict:
+    """KEY -> value of the component's .env.example."""
+    return env_keys(Path(component) / ".env.example")
 
 
 @lru_cache(maxsize=None)
@@ -195,6 +214,19 @@ def compose_required_vars(path: Path) -> set:
 def compose_services(compose_path: Path) -> dict:
     """service -> spec of a compose file."""
     return (load_yaml(compose_path) or {}).get("services") or {}
+
+
+def service_environment(compose_path: Path, service: str) -> dict:
+    """NAME -> value of a service's `environment:` (list or mapping form); a bare NAME passed from the host maps to None."""
+    environment = compose_services(compose_path)[service].get("environment") or {}
+    if isinstance(environment, dict):
+        return dict(environment)
+    return dict(entry.split("=", 1) if "=" in entry else (entry, None) for entry in map(str, environment))
+
+
+def container_names(*compose_paths: Path) -> set:
+    """The container_name of every service of the compose files that sets one."""
+    return {spec["container_name"] for path in compose_paths for spec in compose_services(path).values() if "container_name" in spec}
 
 
 def compose_images(compose_path: Path) -> dict:

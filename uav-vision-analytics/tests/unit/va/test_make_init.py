@@ -108,7 +108,7 @@ def test_the_host_address_comes_from_the_default_route_then_hostname_then_loopba
     assert warning in result.stdout
 
 
-def test_init_does_not_touch_an_existing_env(app, tmp_path):
+def test_init_leaves_an_existing_env_file_untouched(app, tmp_path):
     (app / ".env").write_text("HOST_IP=1.2.3.4\nCUSTOM=1\n")
     result = init(app, host(tmp_path, gpu=True))
     assert result.returncode == 0 and "already exists" in result.stdout
@@ -123,6 +123,6 @@ def test_init_run_twice_changes_nothing(app, tmp_path):
     assert (app / ".env").read_text() == first
 
 
-def test_init_never_writes_a_secret_or_a_proxy_into_env(app, tmp_path):
+def test_init_never_writes_a_secret_or_a_proxy_into_the_env_file(app, tmp_path):
     init(app, host(tmp_path, gpu=True, npu=True, camera=True))
     assert not re.search(r"(?i)password|secret|token|proxy", (app / ".env").read_text())

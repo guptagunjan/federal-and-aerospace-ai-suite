@@ -56,8 +56,8 @@ def test_the_stream_is_h264_on_the_nginx_rtsp_port(running, host_ip):
     if not stack.have("ffprobe"):
         pytest.skip("ffprobe is not installed")
     _, _, stream = running
-    video = stack.wait_for(lambda: stack.rtsp_probe(f"rtsp://{host_ip}:8555/{stream}", timeout=8), 40, 1)
-    assert video and video["codec_name"] == "h264" and video["width"] >= 640, video
+    video = stack.wait_for_stream(f"rtsp://{host_ip}:8555/{stream}")
+    assert video["codec_name"] == "h264" and video["width"] >= 640, video
 
 
 def test_a_stopped_pipeline_ends_and_its_stream_goes_away(running, host_ip):
@@ -119,8 +119,8 @@ def test_the_status_list_has_the_instance_with_its_state(running):
 # ── the request contract ──────────────────────────────────────────────────────
 
 
-def test_a_metadata_path_below_the_resources_folder_is_accepted(cleanup_pipelines):
-    log = f"{stack.RESOURCES}/{unique_path()}.jsonl"
+def test_a_metadata_path_in_the_logs_folder_is_accepted(cleanup_pipelines):
+    log = f"{stack.LOG_DIR}/{unique_path()}.jsonl"
     body = stack.pipeline_body(path=unique_path(), destination_extra={"metadata": {"type": "file", "path": log, "format": "json-lines"}})
     try:
         instance = start_running(cleanup_pipelines, CPU, body)

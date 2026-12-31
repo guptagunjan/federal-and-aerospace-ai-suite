@@ -14,8 +14,17 @@ import uav_naming  # noqa: E402
 HOST = "10.0.0.5"
 
 
+PATCH_PATH = r"/v3/config/paths/patch/.+"
+ADD_PATH = r"/v3/config/paths/add/.+"
+GET_PATH = r"/v3/paths/get/.+"
+
+
 def params(camera="uav-front-camera"):
     return {"host": HOST, "camera": camera}
+
+
+def relay_name(camera="uav-front-camera"):
+    return f"relay-{uav_naming.host_tag(HOST)}-{camera}"
 
 
 # ── relay path ────────────────────────────────────────────────────────────────
@@ -23,10 +32,10 @@ def params(camera="uav-front-camera"):
 
 def test_relay_path_is_created_when_it_does_not_exist_yet(client, mediamtx):
     created = []
-    mediamtx.add("PATCH", r"/v3/config/paths/patch/.+", (404, {}))
-    mediamtx.add("POST", r"/v3/config/paths/add/.+", lambda path, q, body: created.append((path, body)) or (200, {}))
+    mediamtx.add("PATCH", PATCH_PATH, (404, {}))
+    mediamtx.add("POST", ADD_PATH, lambda path, q, body: created.append((path, body)) or (200, {}))
     response = client.post("/api/relay-path", params=params())
-    name = f"relay-{uav_naming.host_tag(HOST)}-uav-front-camera"
+    name = relay_name()
     assert response.status_code == 200 and response.json() == {"path": name}
     assert [m for m, *_ in mediamtx.requests] == ["PATCH", "POST"]
     path, body = created[0]
@@ -41,35 +50,29 @@ def test_relay_path_is_created_when_it_does_not_exist_yet(client, mediamtx):
 
 
 def test_relay_path_is_patched_when_it_exists(client, mediamtx):
-    mediamtx.add("PATCH", r"/v3/config/paths/patch/.+", (200, {}))
+    mediamtx.add("PATCH", PATCH_PATH, (200, {}))
     assert client.post("/api/relay-path", params=params()).status_code == 200
-    assert [(m, p) for m, p, *_ in mediamtx.requests] == [("PATCH", f"/v3/config/paths/patch/relay-{uav_naming.host_tag(HOST)}-uav-front-camera")]
+    assert [(m, p) for m, p, *_ in mediamtx.requests] == [("PATCH", f"/v3/config/paths/patch/{relay_name()}")]
 
 
 def test_the_relay_source_uses_the_remote_rtsp_port(client, mediamtx, gs_main, monkeypatch):
     monkeypatch.setattr(gs_main, "REMOTE_RTSP_PORT", 9555)
-    mediamtx.add("PATCH", r"/v3/config/paths/patch/.+", (200, {}))
+    mediamtx.add("PATCH", PATCH_PATH, (200, {}))
     client.post("/api/relay-path", params=params("cam"))
     assert mediamtx.requests[0][3]["source"] == f"rtsp://{HOST}:9555/cam"
 
 
 def test_two_uavs_with_the_same_camera_get_separate_relay_paths(client, mediamtx):
-    mediamtx.add("PATCH", r"/v3/config/paths/patch/.+", (200, {}))
+    mediamtx.add("PATCH", PATCH_PATH, (200, {}))
     first = client.post("/api/relay-path", params={"host": "10.0.0.5", "camera": "front"}).json()["path"]
     second = client.post("/api/relay-path", params={"host": "10.0.0.6", "camera": "front"}).json()["path"]
     assert first != second
 
 
-def test_relay_path_when_mediamtx_is_down_is_a_502(client, gs_main, monkeypatch, refused_url):
-    monkeypatch.setattr(gs_main, "MEDIAMTX_API_BASE", refused_url)
-    response = client.post("/api/relay-path", params=params())
-    assert response.status_code == 502 and response.json()["detail"].startswith("Cannot configure local mediamtx relay")
-
-
 @pytest.mark.parametrize("patch,add", [(500, None), (404, 400), (404, 500)])
 def test_relay_path_when_mediamtx_refuses_is_a_502(client, mediamtx, patch, add):
-    mediamtx.add("PATCH", r"/v3/config/paths/patch/.+", (patch, {}))
-    mediamtx.add("POST", r"/v3/config/paths/add/.+", (add or 200, {}))
+    mediamtx.add("PATCH", PATCH_PATH, (patch, {}))
+    mediamtx.add("POST", ADD_PATH, (add or 200, {}))
     assert client.post("/api/relay-path", params=params()).status_code == 502
 
 
@@ -77,34 +80,32 @@ def test_relay_path_when_mediamtx_refuses_is_a_502(client, mediamtx, patch, add)
 
 
 def test_status_of_a_path_that_was_never_configured_is_not_an_error(client, mediamtx):
-    mediamtx.add("GET", r"/v3/paths/get/.+", (404, {}))
+    mediamtx.add("GET", GET_PATH, (404, {}))
     data = client.get("/api/relay-status", params=params()).json()
-    assert data["exists"] is False and data["ready"] is False and data["path"].startswith("relay-")
+    assert (data["exists"], data["ready"], data["path"]) == (False, False, relay_name())
 
 
 @pytest.mark.parametrize("ready", [True, False])
 def test_status_reports_whether_the_stream_is_ready(client, mediamtx, ready):
-    mediamtx.add("GET", r"/v3/paths/get/.+", (200, {"ready": ready}))
+    mediamtx.add("GET", GET_PATH, (200, {"ready": ready}))
     data = client.get("/api/relay-status", params=params()).json()
     assert data["exists"] is True and data["ready"] is ready
 
 
-@pytest.mark.parametrize(
-    "reply",
-    [
-        (500, {}),
-        pytest.param((200, b"not json")),
-    ],
-)
+@pytest.mark.parametrize("reply", [(500, {}), (200, b"not json")], ids=["error", "not-json"])
 def test_status_when_mediamtx_fails_is_a_502(client, mediamtx, reply):
-    mediamtx.add("GET", r"/v3/paths/get/.+", reply)
+    mediamtx.add("GET", GET_PATH, reply)
     assert client.get("/api/relay-status", params=params()).status_code == 502
 
 
-def test_status_when_mediamtx_is_down(client, gs_main, monkeypatch, refused_url):
+@pytest.mark.parametrize(
+    "method,path,detail",
+    [("POST", "/api/relay-path", "Cannot configure local mediamtx relay"), ("GET", "/api/relay-status", "Cannot reach local mediamtx")],
+)
+def test_an_unreachable_mediamtx_is_a_502(client, gs_main, monkeypatch, refused_url, method, path, detail):
     monkeypatch.setattr(gs_main, "MEDIAMTX_API_BASE", refused_url)
-    response = client.get("/api/relay-status", params=params())
-    assert response.status_code == 502 and response.json()["detail"].startswith("Cannot reach local mediamtx")
+    response = client.request(method, path, params=params())
+    assert response.status_code == 502 and response.json()["detail"].startswith(detail)
 
 
 # ── metrics streams ───────────────────────────────────────────────────────────

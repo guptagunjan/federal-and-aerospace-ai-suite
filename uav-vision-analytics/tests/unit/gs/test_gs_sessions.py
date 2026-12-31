@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Sessions, and what the backend accepts as input."""
 
+import asyncio
 from urllib.parse import quote
 
 import pytest
+from fastapi.testclient import TestClient
 
 from lib import gs
 
@@ -37,16 +39,13 @@ def test_connecting_registers_the_host_and_makes_it_active(client):
     assert data["sessions"][0]["connected_at"]
 
 
-def test_a_stale_boot_id_is_rejected_so_a_redeploy_starts_clean(client):
+@pytest.mark.parametrize("stale", [{"boot_id": "old"}, {}], ids=["stale", "missing"])
+def test_a_stale_or_missing_boot_id_is_rejected_so_a_redeploy_starts_clean(client, stale):
     """A browser that saved sessions before a redeploy must not silently re-register them."""
-    response = client.post("/api/sessions", json={"host": "10.0.0.5", "boot_id": "old"})
+    response = client.post("/api/sessions", json={"host": "10.0.0.5", **stale})
     assert response.status_code == 409
     assert response.json()["error"] == "boot_id_mismatch" and response.json()["boot_id"] == boot_id(client)
     assert client.get("/api/sessions").json()["sessions"] == []
-
-
-def test_a_missing_boot_id_is_rejected_too(client):
-    assert client.post("/api/sessions", json={"host": "10.0.0.5"}).status_code == 409
 
 
 def test_connecting_again_keeps_the_original_time_and_label(client):
@@ -137,22 +136,23 @@ def test_hostile_camera_names_are_rejected(client, camera):
     assert client.post("/api/relay-path", params={"host": "10.0.0.5", "camera": camera}).status_code == 422
 
 
-def test_pipeline_info_needs_the_camera(client):
-    """Both the host and the camera are required."""
-    assert client.get("/api/pipeline-info", params={"host": "10.0.0.5"}).status_code == 422
-    assert client.get("/api/pipeline-info", params={"camera": "a"}).status_code == 422
+@pytest.mark.parametrize("params", [{"host": "10.0.0.5"}, {"camera": "a"}], ids=["no-camera", "no-host"])
+def test_pipeline_info_needs_the_host_and_the_camera(client, params):
+    assert client.get("/api/pipeline-info", params=params).status_code == 422
 
 
-def test_session_bodies_are_validated(client):
-    token = boot_id(client)
-    for body in (
-        {"host": "", "boot_id": token},
-        {"host": "a b", "boot_id": token},
-        {"host": "x" * 254, "boot_id": token},
-        {"host": "10.0.0.5", "boot_id": token, "label": "x" * 65},
-        {},
-    ):
-        assert client.post("/api/sessions", json=body).status_code == 422, body
+@pytest.mark.parametrize(
+    "body",
+    [{"host": ""}, {"host": "a b"}, {"host": "x" * 254}, {"host": "10.0.0.5", "label": "x" * 65}, None],
+    ids=["empty-host", "host-with-space", "host-too-long", "label-too-long", "empty-body"],
+)
+def test_session_bodies_are_validated(client, body):
+    """The boot id is valid, so only the body's shape can fail the request."""
+    payload = {} if body is None else {**body, "boot_id": boot_id(client)}
+    assert client.post("/api/sessions", json=payload).status_code == 422
+
+
+def test_deleting_a_session_validates_the_host(client):
     assert client.request("DELETE", "/api/sessions", json={"host": "a/b"}).status_code == 422
 
 
@@ -169,20 +169,23 @@ def test_caption_topics_that_could_read_more_than_one_camera_are_rejected(client
     assert client.get("/api/captions-stream-multi", params={"host": "10.0.0.5", "topics": topic}).status_code == 400
 
 
-def test_multi_endpoints_reject_empty_and_mixed_lists(client):
-    assert client.get("/api/captions-stream-multi", params={"host": "10.0.0.5", "topics": ""}).status_code == 400
-    assert client.get("/api/captions-stream-multi", params={"host": "10.0.0.5", "topics": "uav/caption/a,#"}).status_code == 400
-    assert client.get("/api/metrics-stream-multi", params={"hosts": ""}).status_code == 400
-    assert client.get("/api/metrics-stream-multi", params={"hosts": "10.0.0.5,a b"}).status_code == 400
-    assert client.get("/api/metrics-stream-multi").status_code == 422
+@pytest.mark.parametrize(
+    "path,params,status",
+    [
+        ("/api/captions-stream-multi", {"host": "10.0.0.5", "topics": ""}, 400),
+        ("/api/captions-stream-multi", {"host": "10.0.0.5", "topics": "uav/caption/a,#"}, 400),
+        ("/api/metrics-stream-multi", {"hosts": ""}, 400),
+        ("/api/metrics-stream-multi", {"hosts": "10.0.0.5,a b"}, 400),
+        ("/api/metrics-stream-multi", {}, 422),
+    ],
+    ids=["empty-topics", "mixed-topics", "empty-hosts", "mixed-hosts", "no-hosts"],
+)
+def test_multi_endpoints_reject_empty_and_mixed_lists(client, path, params, status):
+    assert client.get(path, params=params).status_code == status
 
 
 def test_the_keep_warm_loop_lives_exactly_as_long_as_the_server(gs_main, monkeypatch):
     """Started by the lifespan, held (not garbage collected) while serving, cancelled on shutdown."""
-    import asyncio
-
-    from fastapi.testclient import TestClient
-
     events = []
 
     async def loop():

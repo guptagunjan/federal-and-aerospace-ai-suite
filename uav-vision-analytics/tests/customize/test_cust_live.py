@@ -53,8 +53,8 @@ def test_the_stream_is_served_with_the_overlay_on_and_off(cleanup_pipelines, hos
     instance = start_running(cleanup_pipelines, pipeline, request)
     assert cleanup_pipelines.instance(instance)["request"]["destination"]["frame"].get("overlay", True) is overlay
     path = request["destination"]["frame"]["path"]
-    video = stack.wait_for(lambda: stack.rtsp_probe(f"rtsp://{host_ip}:8555/{path}", timeout=8), 40, 1)
-    assert video and video["codec_name"] == "h264", video
+    video = stack.wait_for_stream(f"rtsp://{host_ip}:8555/{path}")
+    assert video["codec_name"] == "h264", video
 
 
 # ── own video (use-your-own-video guide) ─────────────────────────────────────
@@ -189,7 +189,7 @@ TELEMETRY = ("Name", "Frame", "ALT", "SPD", "HDG", "LAT", "LON", "SATS")
 @pytest.fixture
 def log_file():
     """A detection log path of this test inside the container, removed afterwards."""
-    path = f"{stack.RESOURCES}/{unique_path()}.jsonl"
+    path = f"{stack.LOG_DIR}/{unique_path()}.jsonl"
     yield path
     stack.docker_exec(stack.DLSPS_CONTAINER, "rm", "-f", path)
 

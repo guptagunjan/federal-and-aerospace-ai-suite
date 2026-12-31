@@ -18,6 +18,7 @@ urllib3.disable_warnings()
 
 TEST_PATH_PREFIX = "uav-test-"
 RESOURCES = "/home/pipeline-server/resources"
+LOG_DIR = f"{RESOURCES}/logs"  # the one folder the pipeline server may write (created by make pymav-up / uavsdk-up)
 DLSPS_CONTAINER = "uav-va-dlstreamer-pipeline-server"
 
 
@@ -170,34 +171,35 @@ def pipeline_body(*, path: str, video="uav_sample_front.avi", extra=None, destin
     return body
 
 
-def rtsp_probe(url: str, timeout=15):
-    """{'codec_name', 'width', 'height'} of the first video stream, or None."""
+def _ffprobe_video(url: str, timeout: float) -> tuple[dict | None, str]:
+    """({'codec_name', 'width', 'height'} of the first video stream or None, ffprobe's error text)."""
     if not have("ffprobe"):
-        return None
-    cmd = [
-        "ffprobe",
-        "-v",
-        "error",
-        "-rtsp_transport",
-        "tcp",
-        "-select_streams",
-        "v:0",
-        "-show_entries",
-        "stream=codec_name,width,height",
-        "-of",
-        "json",
-        "-timeout",
-        str(timeout * 1_000_000),
-        url,
-    ]
+        return None, "ffprobe is not installed"
+    cmd = ["ffprobe", "-v", "error", "-rtsp_transport", "tcp", "-select_streams", "v:0", "-show_entries", "stream=codec_name,width,height", "-of", "json"]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 5, check=False)
+        result = subprocess.run([*cmd, "-timeout", str(int(timeout * 1_000_000)), url], capture_output=True, text=True, timeout=timeout + 5, check=False)
     except subprocess.TimeoutExpired:
-        return None
+        return None, f"no answer within {timeout} s"
     if result.returncode != 0:
-        return None
+        return None, result.stderr.strip() or f"exit code {result.returncode}"
     streams = json.loads(result.stdout or "{}").get("streams") or []
-    return streams[0] if streams else None
+    return (streams[0], "") if streams else (None, "no video stream")
+
+
+def rtsp_probe(url: str, timeout=15) -> dict | None:
+    """{'codec_name', 'width', 'height'} of the first video stream, or None."""
+    return _ffprobe_video(url, timeout)[0]
+
+
+def wait_for_stream(url: str, timeout: float = 40) -> dict:
+    """The first video stream of `url` once it is served; fails with ffprobe's last error otherwise."""
+    deadline, error = time.monotonic() + timeout, ""
+    while time.monotonic() < deadline:
+        video, error = _ffprobe_video(url, 8)
+        if video:
+            return video
+        time.sleep(1)
+    raise AssertionError(f"no video at {url} within {timeout} s; ffprobe: {error}")
 
 
 def mqtt_first_message(host: str, topic: str, timeout=60, port=1883):

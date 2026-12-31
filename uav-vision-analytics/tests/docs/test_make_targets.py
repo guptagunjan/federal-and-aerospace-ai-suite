@@ -4,34 +4,24 @@
 
 import re
 import shlex
-from pathlib import Path
 
 import pytest
 
 from lib import docs, repo
 
 GUIDES = docs.guides()
-GUIDE_IDS = [docs.relative(p) for p in GUIDES]
-NAMES = {"va": "uav-vision-analytics", "gs": "uav-ground-station"}
+NAMES = {key: path.name for key, path in repo.COMPONENTS.items()}
 SHELL_LANGS = {"bash", "sh", "shell", "console", "zsh", ""}
 INLINE_MAKE = re.compile(r"`make ([a-z][\w-]*)(?:[^`]*)`")
 # Targets of the UAV Mission Compute SDK and of the application's SDK mode, which are being removed.
 SDK_MODE_TARGETS = re.compile(r"^(up|down)-(sim|usb|realsense|ethernet)(-.*)?$|^uavsdk-(up|down)$|^logs-infra$|^apps(-.*)?$")
 
-_ROOT_TARGETS = {key: repo.makefile_targets(path / "Makefile") for key, path in repo.COMPONENTS.items()}
+# component -> targets of its top-level Makefile
+APP_TARGETS = {key: repo.makefile_targets(path / "Makefile") for key, path in repo.COMPONENTS.items()}
+ANY_APP_TARGET = set().union(*APP_TARGETS.values())
 
 
-def _own_component(md: Path) -> str:
-    """The product a guide describes: VA keeps the ground-station guides in its docs tree."""
-    if "/docs/user-guide/uav-ground-station/" in str(md):
-        return "gs"
-    for key, path in repo.COMPONENTS.items():
-        if path in md.parents:
-            return key
-    raise AssertionError(md)
-
-
-def _nearest_makefile_targets(md: Path) -> set:
+def _nearest_makefile_targets(md) -> set:
     """Targets of a Makefile in the guide's own folder tree (the MCP server has its own)."""
     for parent in md.parents:
         if parent in repo.COMPONENTS.values():
@@ -41,13 +31,11 @@ def _nearest_makefile_targets(md: Path) -> set:
     return set()
 
 
-def _make_calls(command):
-    """(targets, directory hint) for each `make ...` call in one shell command line."""
-    calls = []
-    command = re.sub(r"\s+#.*$", "", command)
-    for segment in re.split(r"\s*(?:&&|\|\||;|\|)\s*", command):
-        segment = segment.strip()
-        segment = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+", "", segment)  # FOO=bar make x
+def _make_targets(command):
+    """Targets of every `make ...` call in one shell command line (options, variables and the -C folder aside)."""
+    targets = []
+    for segment in re.split(r"\s*(?:&&|\|\||;|\|)\s*", re.sub(r"\s+#.*$", "", command)):
+        segment = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)+", "", segment.strip())  # drop the FOO=bar of `FOO=bar make x`
         if not re.match(r"^(?:sudo\s+)?make(\s|$)", segment):
             continue
         try:
@@ -55,28 +43,29 @@ def _make_calls(command):
         except ValueError:
             tokens = segment.split()
         tokens = tokens[tokens.index("make") + 1 :]
-        targets, directory, skip = [], None, False
-        for i, token in enumerate(tokens):
-            if skip:
-                skip = False
+        for previous, token in zip([None, *tokens], tokens, strict=False):
+            if previous in ("-C", "--directory") or token.startswith(("-", "$", "<", ">", "#")) or "=" in token:
                 continue
-            if token in ("-C", "--directory"):
-                directory = tokens[i + 1] if i + 1 < len(tokens) else None
-                skip = True
-            elif token.startswith("-") or "=" in token or token.startswith(("$", "<", ">", "#")):
-                continue
-            elif re.fullmatch(r"[A-Za-z_][\w-]*", token):
+            if re.fullmatch(r"[A-Za-z_][\w-]*", token):
                 targets.append(token)
-        calls.append((targets, directory))
-    return calls
+    return targets
 
 
-@pytest.mark.parametrize("md", GUIDES, ids=GUIDE_IDS)
-def test_make_targets_in_the_guide_exist(md):
-    own = _own_component(md)
+def _leaves_the_applications(cd_target):
+    """True when a `cd` in a code block goes to a folder outside both applications (another product's commands follow)."""
+    return not (
+        cd_target in (".", "..", "~")
+        or cd_target.startswith(("..", "$"))
+        or any(name in cd_target for name in NAMES.values())
+        or "federal-and-aerospace" in cd_target
+    )
+
+
+@pytest.mark.parametrize("md", GUIDES, ids=docs.relative)
+def test_make_targets_in_the_code_blocks_exist_in_the_makefile_of_their_application(md):
+    """A target of the other application is fine when the guide names that application."""
     text = repo.text(md)
-    known_here = _ROOT_TARGETS[own] | _nearest_makefile_targets(md)
-    everywhere = set().union(*_ROOT_TARGETS.values()) | known_here
+    known_here = APP_TARGETS[docs.owner(md)] | _nearest_makefile_targets(md)
     bad = []
     for fence in docs.file_fences(md):
         if fence.lang not in SHELL_LANGS:
@@ -85,38 +74,29 @@ def test_make_targets_in_the_guide_exist(md):
         for command in docs.commands(fence.body):
             cd = re.match(r"^cd\s+(\S+)", command)
             if cd:
-                where = cd.group(1)
-                foreign = not (
-                    where in (".", "..", "~")
-                    or where.startswith(("..", "$"))
-                    or any(name in where for name in NAMES.values())
-                    or "federal-and-aerospace" in where
-                )
+                foreign = _leaves_the_applications(cd.group(1))
                 continue
             if foreign:
                 continue
-            for targets, _directory in _make_calls(command):
-                for target in targets:
-                    if SDK_MODE_TARGETS.match(target):
-                        continue
-                    if target not in everywhere:
-                        bad.append(f"line {fence.line}: `{command[:80]}` -> no target '{target}' in any Makefile")
-                    elif target not in known_here:
-                        owners = [k for k in NAMES if target in _ROOT_TARGETS[k]]
-                        if not any(NAMES[k] in text for k in owners):
-                            bad.append(f"line {fence.line}: `make {target}` belongs to {NAMES[owners[0]]} but the guide never says so")
+            for target in _make_targets(command):
+                if SDK_MODE_TARGETS.match(target) or target in known_here:
+                    continue
+                owners = [k for k in NAMES if target in APP_TARGETS[k]]
+                if not owners:
+                    bad.append(f"line {fence.line}: `{command[:80]}` -> no target '{target}' in any Makefile")
+                elif not any(NAMES[k] in text for k in owners):
+                    bad.append(f"line {fence.line}: `make {target}` belongs to {NAMES[owners[0]]} but the guide never says so")
     assert not bad, "\n".join(bad)
 
 
-@pytest.mark.parametrize("md", GUIDES, ids=GUIDE_IDS)
-def test_make_in_running_text_names_a_real_target(md):
-    """Inline `make x` outside code blocks (tables, sentences)."""
-    everywhere = set().union(*_ROOT_TARGETS.values()) | _nearest_makefile_targets(md)
-    bad = []
-    for number, line in enumerate(repo.text(md).splitlines(), 1):
-        for match in INLINE_MAKE.finditer(line):
-            target = match.group(1)
-            if target.endswith("-") or target in everywhere or SDK_MODE_TARGETS.match(target):  # `make up-<profile>` is a pattern, not a target
-                continue
-            bad.append(f"line {number}: `make {target}` is not a target of any Makefile")
+@pytest.mark.parametrize("md", GUIDES, ids=docs.relative)
+def test_inline_make_commands_name_a_real_target(md):
+    """Inline `make x` in tables and sentences; `make up-<profile>` is a pattern, not a target."""
+    everywhere = ANY_APP_TARGET | _nearest_makefile_targets(md)
+    bad = [
+        f"line {number}: `make {target}` is not a target of any Makefile"
+        for number, line in enumerate(repo.text(md).splitlines(), 1)
+        for target in INLINE_MAKE.findall(line)
+        if not (target.endswith("-") or target in everywhere or SDK_MODE_TARGETS.match(target))
+    ]
     assert not bad, "\n".join(bad)

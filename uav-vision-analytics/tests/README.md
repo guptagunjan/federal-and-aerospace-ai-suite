@@ -71,7 +71,8 @@ Each run writes `reports/<tiers>-<time>/` with `report.html`, `report.md`, `repo
 - The folder sets the tier (`static/`, `docs/`, `skills/`, `unit/`, `package/`, `live/`, `customize/`, `e2e/`).
 - Mark hardware needs with `needs_gpu`, `needs_npu`, `needs_camera`, `needs_vlm`, `needs_docker` or `needs_network`.
 - The first docstring line is the test's description in the report.
-- Live tests use stream paths starting with `uav-test-` and the `cleanup_pipelines` fixture.
+- Live tests use stream paths starting with `uav-test-` and the `cleanup_pipelines` fixture. Detection logs go to
+  `stack.LOG_DIR` (`resources/logs/`), the only folder the pipeline server can write.
 - Write only to `tmp_path`, never into the application folders.
 
 [TEST_PLAN.md](TEST_PLAN.md) lists what each tier covers.

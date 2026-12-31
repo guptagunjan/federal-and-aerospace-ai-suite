@@ -15,13 +15,14 @@ from lib import repo
 SCRIPTS = repo.VA / "scripts"
 CONVERT = str(SCRIPTS / "convert_video.sh")
 GIDS = str(SCRIPTS / "update_device_gids.sh")
-BENCH = str(repo.VA / "benchmark" / "calc_stream_density.sh")
+BENCH = repo.VA / "benchmark" / "calc_stream_density.sh"
 GID_KEYS = ("GPU_RENDER_GID", "GPU_CARD_GID", "NPU_GID", "CAMERA_GID")  # in the order the script assigns them
-PLACEHOLDER = 65501
+PLACEHOLDERS = [str(65501 + i) for i in range(4)]  # unused group numbers for devices without a group of their own, in that order
+ROOT_OWNED_DEVICES = {"GPU_DEVICE": "/dev/null", "GPU_RENDER_DEVICE": "/dev/null", "NPU_DEVICE": "/dev/null", "CAMERA_DEVICE_1": "/dev/null"}
 
 
-def sh(*cmd, env=None, cwd=None, timeout=120):
-    return subprocess.run(list(cmd), capture_output=True, text=True, env={**os.environ, **(env or {})}, cwd=cwd, timeout=timeout)
+def sh(*cmd, env=None):
+    return subprocess.run([str(c) for c in cmd], capture_output=True, text=True, env={**os.environ, **(env or {})}, timeout=120)
 
 
 # ── convert_video.sh (use-your-own-video.md) ──────────────────────────────────
@@ -62,7 +63,7 @@ needs_ffmpeg = pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("
 
 
 @pytest.fixture(scope="module")
-def source(tmp_path_factory):
+def clip(tmp_path_factory):
     """A 4 s test clip with an audio track (the conversion must drop it)."""
     src = tmp_path_factory.mktemp("convert") / "clip.mp4"
     lavfi = ["-f", "lavfi", "-i", "testsrc=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=frequency=440"]
@@ -78,9 +79,9 @@ def streams(path, *, count_frames=False):
 
 
 @pytest.fixture(scope="module")
-def converted(source):
-    out = source.parent / "out.avi"
-    result = sh(CONVERT, str(source), "-o", str(out), "-s", "640x360", "-g", "30", "-n", "60", "-r", "30", "-p", "ultrafast", "-f")
+def converted(clip):
+    out = clip.parent / "out.avi"
+    result = sh(CONVERT, str(clip), "-o", str(out), "-s", "640x360", "-g", "30", "-n", "60", "-r", "30", "-p", "ultrafast", "-f")
     assert result.returncode == 0, result.stdout + result.stderr
     return out
 
@@ -102,25 +103,25 @@ def test_convert_puts_a_keyframe_at_every_gop_so_the_loop_point_is_clean(convert
 
 
 @needs_ffmpeg
-def test_convert_will_not_overwrite_without_force(source, tmp_path):
+def test_convert_will_not_overwrite_without_force(clip, tmp_path):
     out = tmp_path / "out.avi"
     out.write_text("keep me")
-    result = sh(CONVERT, str(source), "-o", str(out), "-n", "10", "-g", "10", "-p", "ultrafast")
+    result = sh(CONVERT, str(clip), "-o", str(out), "-n", "10", "-g", "10", "-p", "ultrafast")
     assert result.returncode == 1 and "use --force" in result.stderr and out.read_text() == "keep me"
 
 
 @needs_ffmpeg
-def test_convert_refuses_more_frames_than_the_input_has(source, tmp_path):
-    result = sh(CONVERT, str(source), "-o", str(tmp_path / "o.avi"), "-n", "1000", "-r", "10")
+def test_convert_refuses_more_frames_than_the_input_has(clip, tmp_path):
+    result = sh(CONVERT, str(clip), "-o", str(tmp_path / "o.avi"), "-n", "1000", "-r", "10")
     assert result.returncode == 1 and "more than the input provides" in result.stderr
 
 
 @needs_ffmpeg
-def test_convert_names_the_output_after_the_input_by_default(source, tmp_path):
-    clip = tmp_path / "clip.mp4"
-    shutil.copy(source, clip)
+def test_convert_names_the_output_after_the_input_by_default(clip, tmp_path):
+    copy = tmp_path / "clip.mp4"
+    shutil.copy(clip, copy)
     fast = ("-g", "10", "-n", "10", "-r", "10", "-p", "ultrafast")
-    assert sh(CONVERT, str(clip), *fast).returncode == 0
+    assert sh(CONVERT, str(copy), *fast).returncode == 0
     assert (tmp_path / "clip.avi").is_file()
     assert sh(CONVERT, str(tmp_path / "clip.avi"), *fast).returncode == 0
     assert (tmp_path / "clip_converted.avi").is_file(), "an .avi input must not be overwritten"
@@ -136,30 +137,28 @@ def test_the_shipped_sample_videos_have_the_format_the_pipelines_read(name):
 # ── update_device_gids.sh (make init / pymav-up) ──────────────────────────────
 
 
-def write_env(tmp_path, **values):
+def update_gids(tmp_path, **values):
+    """Run the script on a .env of root-owned devices with `values` on top; return the .env file."""
     env = tmp_path / ".env"
-    env.write_text("".join(f"{k}={v}\n" for k, v in values.items()))
+    env.write_text("".join(f"{k}={v}\n" for k, v in {**ROOT_OWNED_DEVICES, **values}.items()))
+    result = sh(GIDS, env={"ENV_FILE": str(env)})
+    assert result.returncode == 0, result.stderr
     return env
 
 
 def gids(tmp_path, **devices):
-    env = write_env(
-        tmp_path, **{"GPU_DEVICE": "/dev/null", "GPU_RENDER_DEVICE": "/dev/null", "NPU_DEVICE": "/dev/null", "CAMERA_DEVICE_1": "/dev/null", **devices}
-    )
-    result = sh(GIDS, env={"ENV_FILE": str(env)})
-    assert result.returncode == 0, result.stderr
-    values = repo.env_keys(env)
+    values = repo.env_keys(update_gids(tmp_path, **devices))
     return [values[k] for k in GID_KEYS]
 
 
-def test_gids_need_an_env_file(tmp_path):
+def test_the_gid_update_needs_an_env_file(tmp_path):
     result = sh(GIDS, env={"ENV_FILE": str(tmp_path / "missing")})
     assert result.returncode == 1 and "run 'make init' first" in result.stderr
 
 
 def test_missing_or_root_owned_devices_get_four_different_unused_placeholders(tmp_path):
     """Compose rejects a group_add list with the same number twice; /dev/null (root) must never add group 0."""
-    assert gids(tmp_path, GPU_DEVICE="/dev/does-not-exist", GPU_RENDER_DEVICE="/dev/also-missing") == [str(PLACEHOLDER + i) for i in range(4)]
+    assert gids(tmp_path, GPU_DEVICE="/dev/does-not-exist", GPU_RENDER_DEVICE="/dev/also-missing") == PLACEHOLDERS
 
 
 def test_devices_in_the_same_group_do_not_repeat_the_number(tmp_path):
@@ -169,18 +168,17 @@ def test_devices_in_the_same_group_do_not_repeat_the_number(tmp_path):
     mine = os.stat(render).st_gid
     found = gids(tmp_path, GPU_DEVICE=card, GPU_RENDER_DEVICE=render)
     if mine == 0:  # running as root: the files are root-owned, like /dev/null
-        assert found == [str(PLACEHOLDER + i) for i in range(4)]
+        assert found == PLACEHOLDERS
     else:
-        assert found == [str(mine)] + [str(PLACEHOLDER + i) for i in range(3)], "the card shares the render group, so it gets a placeholder"
+        assert found == [str(mine)] + PLACEHOLDERS[:3], "the card shares the render group, so it gets a placeholder"
 
 
-def test_running_it_twice_changes_nothing(tmp_path):
+def test_running_the_gid_update_twice_changes_nothing(tmp_path):
     assert gids(tmp_path) == gids(tmp_path)
 
 
 def test_existing_gid_lines_are_replaced_not_appended(tmp_path):
-    env = write_env(tmp_path, GPU_DEVICE="/dev/null", GPU_RENDER_DEVICE="/dev/null", NPU_DEVICE="/dev/null", CAMERA_DEVICE_1="/dev/null", NPU_GID="44")
-    assert sh(GIDS, env={"ENV_FILE": str(env)}).returncode == 0
+    env = update_gids(tmp_path, NPU_GID="44")
     keys = [line.split("=")[0] for line in env.read_text().splitlines()]
     assert sorted(k for k in keys if k.endswith("_GID")) == sorted(GID_KEYS)
 
@@ -188,7 +186,7 @@ def test_existing_gid_lines_are_replaced_not_appended(tmp_path):
 # ── calc_stream_density.sh (run-uav-benchmarks.md) ────────────────────────────
 
 
-def test_benchmark_help_and_unknown_option():
+def test_benchmark_help_lists_its_options_and_an_unknown_option_fails():
     help_ = sh(BENCH, "--help")
     assert help_.returncode == 0 and "Usage" in help_.stdout + help_.stderr
     for option in ("-d", "-c", "-cd", "-n"):
@@ -196,8 +194,8 @@ def test_benchmark_help_and_unknown_option():
     assert sh(BENCH, "--definitely-not-an-option").returncode != 0
 
 
-def test_benchmark_targets_the_same_container_names_and_nginx_as_the_compose_file():
-    text = open(BENCH, encoding="utf-8").read()
+def test_benchmark_targets_the_container_names_of_the_compose_file_and_the_resources_models():
+    text = BENCH.read_text(encoding="utf-8")
     compose = (repo.VA / "docker-compose-pymavlink.yml").read_text(encoding="utf-8")
     for name in ("uav-va-nginx", "uav-va-metrics-manager"):
         assert name in text and f"container_name: {name}" in compose
@@ -206,6 +204,6 @@ def test_benchmark_targets_the_same_container_names_and_nginx_as_the_compose_fil
 
 def test_benchmark_never_sends_a_metadata_path_outside_resources():
     """The benchmark starts pipelines through REST, and DLSPS refuses a metadata path outside its resources folder."""
-    text = open(BENCH, encoding="utf-8").read()
+    text = BENCH.read_text(encoding="utf-8")
     for match in re.finditer(r'"metadata"\s*:\s*\{[^}]*"path"\s*:\s*"([^"]+)"', text):
         assert match.group(1).startswith("/home/pipeline-server/resources/"), match.group(1)

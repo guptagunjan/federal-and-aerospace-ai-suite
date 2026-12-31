@@ -15,10 +15,6 @@ from lib import gs
 main = gs.load()
 
 
-def run(coro):
-    return asyncio.run(coro)
-
-
 def mock_httpx(monkeypatch, handler):
     """Every httpx.AsyncClient the backend opens talks to `handler` instead of the network."""
     real = httpx.AsyncClient
@@ -105,7 +101,7 @@ def test_every_destination_path_is_listed_in_every_shape(destination, expected):
 # ── running pipelines of a host ────────────────────────────────────────────────
 
 
-def _dlsps(routes):
+def dlsps_handler(routes):
     def handler(request):
         reply = routes.get(request.url.path)
         return httpx.Response(reply[0], json=reply[1]) if isinstance(reply, tuple) else httpx.Response(200, json=reply)
@@ -114,13 +110,13 @@ def _dlsps(routes):
 
 
 def lookup(monkeypatch, routes, **kw):
-    mock_httpx(monkeypatch, _dlsps(routes))
+    mock_httpx(monkeypatch, dlsps_handler(routes))
 
     async def go():
         async with httpx.AsyncClient(base_url="http://uav") as client:
             return await main._instances_with_requests(client, "http://uav", **{"running_only": False, **kw})
 
-    return run(go())
+    return asyncio.run(go())
 
 
 def test_running_instances_come_first_with_their_requests(monkeypatch):
@@ -182,7 +178,7 @@ def test_every_connected_host_with_captions_is_kept_warm_and_a_down_host_is_skip
     monkeypatch.setattr(main.caption_log, "note_active", note)
     patch_asyncio(main, sleep=stop_after_one)
     with pytest.raises(asyncio.CancelledError):
-        run(main._sessions_keepwarm_loop())
+        asyncio.run(main._sessions_keepwarm_loop())
     assert noted == [("10.0.0.1", "front", "uav/caption/front")] and sleeps == [main._SESSION_KEEPWARM_INTERVAL_SECONDS]
 
 
@@ -201,78 +197,79 @@ def test_an_unexpected_error_does_not_end_the_keep_warm_loop(monkeypatch, caplog
     monkeypatch.setattr(main, "_instances_with_requests", explode)
     patch_asyncio(main, sleep=stop_on_second)
     with pytest.raises(asyncio.CancelledError):
-        run(main._sessions_keepwarm_loop())
+        asyncio.run(main._sessions_keepwarm_loop())
     assert len(rounds) == 2 and "unexpected error in keep-warm loop" in caplog.text
 
 
 # ── metrics streams ────────────────────────────────────────────────────────────
 
 
-def _sse(status=200, body=b"data: {}\n\n"):
+def sse(status=200, body=b"data: {}\n\n"):
     return lambda request: httpx.Response(status, content=body, headers={"content-type": "text/event-stream"})
 
 
+def refuse(request):
+    raise httpx.ConnectError("refused")
+
+
+def multi_host_events(hosts, count):
+    """The first `count` events of the several-hosts metrics stream, as JSON."""
+
+    async def go():
+        response = await main.metrics_stream_multi(hosts=hosts)
+        return await asyncio.wait_for(take(response, count), 5)
+
+    return [json.loads(event[len("data: ") :]) for event in asyncio.run(go())]
+
+
 @pytest.mark.parametrize("endpoint", ["local", "single"])
-def test_a_metrics_stream_is_relayed_to_the_browser(monkeypatch, endpoint):
-    mock_httpx(monkeypatch, _sse(200, b'data: {"cpu": 1}\n\n'))
-    response = run(main.local_metrics_stream()) if endpoint == "local" else run(main.metrics_stream(host="10.0.0.1"))
+@pytest.mark.parametrize(
+    "upstream,expected",
+    [
+        (sse(200, b'data: {"cpu": 1}\n\n'), ['data: {"cpu": 1}']),
+        (sse(503), ['event: error\ndata: {"status": 503}']),
+        (refuse, ["event: error", "refused"]),
+    ],
+    ids=["relayed", "error-status", "unreachable"],
+)
+def test_a_metrics_stream_relays_the_events_or_reports_a_failure_as_an_event(monkeypatch, endpoint, upstream, expected):
+    mock_httpx(monkeypatch, upstream)
+    response = asyncio.run(main.local_metrics_stream() if endpoint == "local" else main.metrics_stream(host="10.0.0.1"))
     assert response.media_type == "text/event-stream"
-    assert "".join(run(take(response, 1))).startswith("data:")
-
-
-@pytest.mark.parametrize("endpoint", ["local", "single"])
-def test_a_metrics_manager_that_answers_with_an_error_status_is_reported_as_an_event(monkeypatch, endpoint):
-    mock_httpx(monkeypatch, _sse(503))
-    response = run(main.local_metrics_stream()) if endpoint == "local" else run(main.metrics_stream(host="10.0.0.1"))
-    assert 'event: error\ndata: {"status": 503}' in run(take(response, 1))[0]
-
-
-@pytest.mark.parametrize("endpoint", ["local", "single"])
-def test_an_unreachable_metrics_manager_is_reported_as_an_event(monkeypatch, endpoint):
-    def refuse(request):
-        raise httpx.ConnectError("refused")
-
-    mock_httpx(monkeypatch, refuse)
-    response = run(main.local_metrics_stream()) if endpoint == "local" else run(main.metrics_stream(host="10.0.0.1"))
-    first = run(take(response, 1))[0]
-    assert "event: error" in first and "refused" in first
+    first = asyncio.run(take(response, 1))[0]
+    assert all(part in first for part in expected)
 
 
 def test_several_hosts_share_one_stream_and_every_event_names_its_host(monkeypatch):
     def handler(request):
-        host = request.url.host
-        if host == "10.0.0.3":
+        if request.url.host == "10.0.0.3":
             return httpx.Response(500)
         return httpx.Response(200, content=b'retry: 1\n\ndata: not json\n\ndata: {"cpu": 7}\n\n', headers={"content-type": "text/event-stream"})
 
     mock_httpx(monkeypatch, handler)
     monkeypatch.setattr(main, "METRICS_RECONNECT_DELAY_S", 0.01)
     monkeypatch.setattr(main, "_remote_base", lambda host: f"http://{host}")
-
-    async def go():
-        response = await main.metrics_stream_multi(hosts="10.0.0.1,10.0.0.3")
-        return await take(response, 2)
-
-    events = [json.loads(e[len("data: ") :]) for e in run(go())]
+    events = multi_host_events("10.0.0.1,10.0.0.3", 2)
     assert {"host": "10.0.0.1", "cpu": 7} in events and {"host": "10.0.0.3", "error": "status 500"} in events
 
 
 def test_a_host_that_cannot_be_reached_is_reported_and_retried(monkeypatch):
     attempts = []
 
-    def refuse(request):
+    def count_and_refuse(request):
         attempts.append(1)
-        raise httpx.ConnectError("refused")
+        refuse(request)
 
-    mock_httpx(monkeypatch, refuse)
+    mock_httpx(monkeypatch, count_and_refuse)
     monkeypatch.setattr(main, "METRICS_RECONNECT_DELAY_S", 0.01)
-
-    async def go():
-        response = await main.metrics_stream_multi(hosts="10.0.0.1")
-        return await take(response, 2)
-
-    events = [json.loads(e[len("data: ") :]) for e in run(go())]
+    events = multi_host_events("10.0.0.1", 2)
     assert all(e["host"] == "10.0.0.1" and "refused" in e["error"] for e in events) and len(attempts) >= 2
+
+
+def test_a_frame_that_is_not_an_object_does_not_end_the_host_stream(monkeypatch):
+    mock_httpx(monkeypatch, sse(200, b'data: [1]\n\ndata: {"cpu": 7}\n\n'))
+    monkeypatch.setattr(main, "METRICS_RECONNECT_DELAY_S", 0)
+    assert multi_host_events("10.0.0.1", 1) == [{"cpu": 7, "host": "10.0.0.1"}]
 
 
 @pytest.mark.parametrize(
@@ -289,37 +286,26 @@ def test_a_host_that_cannot_be_reached_is_reported_and_retried(monkeypatch):
 )
 def test_a_bad_host_list_is_refused(hosts):
     with pytest.raises(HTTPException) as caught:
-        run(main.metrics_stream_multi(hosts=hosts))
+        asyncio.run(main.metrics_stream_multi(hosts=hosts))
     assert caught.value.status_code == 400
-
-
-def test_a_frame_that_is_not_an_object_does_not_end_the_host_stream(monkeypatch):
-    mock_httpx(monkeypatch, _sse(200, b'data: [1]\n\ndata: {"cpu": 7}\n\n'))
-    monkeypatch.setattr(main, "METRICS_RECONNECT_DELAY_S", 0)
-
-    async def go():
-        response = await main.metrics_stream_multi(hosts="10.0.0.1")
-        try:
-            return await asyncio.wait_for(take(response, 1), 0.1)
-        except asyncio.TimeoutError:
-            return []
-
-    assert [json.loads(e[len("data: ") :]) for e in run(go())] == [{"cpu": 7, "host": "10.0.0.1"}]
 
 
 # ── caption streams over MQTT ──────────────────────────────────────────────────
 
 
 class FakeMqtt:
+    """paho's MQTT client; `connect_error` set on the class makes every connect fail with it."""
+
     instances: list = []
+    connect_error = None
 
     def __init__(self, *_a, **_k):
         FakeMqtt.instances.append(self)
-        self.subscribed, self.events, self.fail = [], [], None
+        self.subscribed, self.events = [], []
 
     def connect(self, host, port, keepalive=60):
-        if self.fail:
-            raise self.fail
+        if self.connect_error:
+            raise self.connect_error
         self.events.append(("connect", host, port))
 
     def subscribe(self, topic):
@@ -342,52 +328,42 @@ def mqtt(monkeypatch):
     return FakeMqtt
 
 
-def test_caption_messages_reach_the_browser_tagged_with_their_topic(mqtt):
-    async def go():
-        response = await main.captions_stream(host="10.0.0.1", topic="uav/caption/front")
-        client = mqtt.instances[0]
-        client.on_connect(client, None, {}, 0)
-        client.on_message(client, None, types.SimpleNamespace(topic="uav/caption/front", payload=b'{"text": "a car"}'))
-        client.on_message(client, None, types.SimpleNamespace(topic="uav/caption/front", payload=b"\xff not utf-8"))
-        client.on_message(client, None, types.SimpleNamespace(topic="uav/caption/front", payload=b"not json"))
-        return client, await take(response, 2)
+def run_captions(stream, count, result_code=0, payloads=()):
+    """Opens a caption stream, lets the broker accept (or refuse) the connection and deliver `payloads`; returns (client, first events)."""
 
-    client, events = run(go())
+    async def go():
+        response = await stream
+        client = FakeMqtt.instances[0]
+        client.on_connect(client, None, {}, result_code)
+        for payload in payloads:
+            client.on_message(client, None, types.SimpleNamespace(topic="uav/caption/front", payload=payload))
+        return client, await take(response, count)
+
+    return asyncio.run(go())
+
+
+def test_caption_messages_reach_the_browser_tagged_with_their_topic(mqtt):
+    client, events = run_captions(
+        main.captions_stream(host="10.0.0.1", topic="uav/caption/front"), 2, payloads=[b'{"text": "a car"}', b"\xff not utf-8", b"not json"]
+    )
     assert events[0].startswith("event: connected") and json.loads(events[1][len("data: ") :]) == {"topic": "uav/caption/front", "payload": {"text": "a car"}}
     assert client.subscribed == ["uav/caption/front"] and client.events[-2:] == ["loop_stop", "disconnect"]
 
 
 def test_several_topics_share_one_connection(mqtt):
-    async def go():
-        response = await main.captions_stream_multi(host="10.0.0.1", topics="uav/caption/a,uav/caption/b")
-        client = mqtt.instances[0]
-        client.on_connect(client, None, {}, 0)
-        await take(response, 1)
-        return client
-
-    client = run(go())
+    client, _ = run_captions(main.captions_stream_multi(host="10.0.0.1", topics="uav/caption/a,uav/caption/b"), 1)
     assert client.subscribed == ["uav/caption/a", "uav/caption/b"] and len(mqtt.instances) == 1
 
 
 def test_a_refused_mqtt_connection_subscribes_to_nothing(mqtt, caplog):
-    async def go():
-        response = await main.captions_stream(host="10.0.0.1", topic="uav/caption/front")
-        client = mqtt.instances[0]
-        client.on_connect(client, None, {}, 5)
-        await take(response, 1)
-        return client
-
-    assert run(go()).subscribed == [] and "MQTT connect failed" in caplog.text
+    client, _ = run_captions(main.captions_stream(host="10.0.0.1", topic="uav/caption/front"), 1, result_code=5)
+    assert client.subscribed == [] and "MQTT connect failed" in caplog.text
 
 
-def test_an_unreachable_broker_is_a_502(mqtt):
-    class Refusing(FakeMqtt):
-        def connect(self, host, port, keepalive=60):
-            raise OSError("no route")
-
-    main.mqtt.Client = Refusing
+def test_an_unreachable_broker_is_a_502(mqtt, monkeypatch):
+    monkeypatch.setattr(mqtt, "connect_error", OSError("no route"))
     with pytest.raises(HTTPException) as caught:
-        run(main.captions_stream(host="10.0.0.1", topic="uav/caption/front"))
+        asyncio.run(main.captions_stream(host="10.0.0.1", topic="uav/caption/front"))
     assert caught.value.status_code == 502 and "no route" in caught.value.detail
 
 
@@ -404,5 +380,5 @@ def test_an_unreachable_broker_is_a_502(mqtt):
 )
 def test_a_bad_topic_list_is_refused(mqtt, topics):
     with pytest.raises(HTTPException) as caught:
-        run(main.captions_stream_multi(host="10.0.0.1", topics=topics))
+        asyncio.run(main.captions_stream_multi(host="10.0.0.1", topics=topics))
     assert caught.value.status_code == 400 and not mqtt.instances

@@ -9,9 +9,8 @@ import pytest
 
 from lib import docs, repo
 
-DOCS = docs.md_files(repo.VA, repo.GS)
 GUIDES = docs.guides()
-GUIDE_IDS = [docs.relative(p) for p in GUIDES]
+# Path prefixes of files a guide names; other path-like tokens (URLs, container paths) are not checked.
 ROOT_DIRS = (
     "configs/",
     "scripts/",
@@ -43,19 +42,14 @@ TOKEN = re.compile(
 )
 
 
-def _own(md):
-    if "/docs/user-guide/uav-ground-station/" in str(md):
-        return repo.GS
-    return next(path for path in repo.COMPONENTS.values() if path in md.parents)
-
-
 def _candidates(md, token):
+    """Where a file the guide names may be: its own application, the other one, the repository root, the guide's folder."""
     token = token.removeprefix("./")
-    bases = [_own(md), *repo.COMPONENTS.values(), repo.ROOT, md.parent]
-    return [base / token for base in bases]
+    return [base / token for base in (repo.COMPONENTS[docs.owner(md)], *repo.COMPONENTS.values(), repo.ROOT, md.parent)]
 
 
 def _tokens(md):
+    """(line, path token, line text) of every file path in inline code and in the code blocks (comment lines aside)."""
     found = []
     for number, line in enumerate(repo.text(md).splitlines(), 1):
         for span in INLINE_CODE.findall(line):
@@ -68,7 +62,7 @@ def _tokens(md):
     return found
 
 
-@pytest.mark.parametrize("md", GUIDES, ids=GUIDE_IDS)
+@pytest.mark.parametrize("md", GUIDES, ids=docs.relative)
 def test_files_named_in_the_guide_exist(md):
     missing = []
     for number, token, line in _tokens(md):
@@ -134,17 +128,12 @@ TABLE_NAME = re.compile(r"`([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?:=[^`]*)?`")
 
 @lru_cache(maxsize=1)
 def _known_variables():
-    """Every UPPER_CASE word that appears in a non-guide file of the components (compose, scripts, code)."""
-    return {
-        name
-        for component in repo.COMPONENTS.values()
-        for path, content in repo.text_files(component, max_bytes=1_500_000)
-        if path.suffix != ".md" and not any(part in str(path) for part in AGENT_FILES + ("/docs/",))
-        for name in UPPER_NAME.findall(content)
-    }
+    """Every UPPER_CASE word of the code and configuration of the components (compose, scripts, backend)."""
+    return {name for component in repo.COMPONENTS.values() for _path, content in repo.code_files(component) for name in UPPER_NAME.findall(content)}
 
 
 def _assigned_variables(md):
+    """(line, name) of the variables a guide sets in a code block or lists in a table (blocks about proposed features aside)."""
     found = []
     lines = repo.text(md).splitlines()
     for fence in docs.file_fences(md):
@@ -161,7 +150,7 @@ def _assigned_variables(md):
     return found
 
 
-@pytest.mark.parametrize("md", SHIPPED_GUIDES, ids=[docs.relative(p) for p in SHIPPED_GUIDES])
+@pytest.mark.parametrize("md", SHIPPED_GUIDES, ids=docs.relative)
 def test_environment_variables_named_in_the_guide_are_read_by_the_code(md):
     known = _known_variables() | GENERIC_ENV
     unknown = [f"line {n}: {v}" for n, v in _assigned_variables(md) if v not in known]
@@ -170,7 +159,7 @@ def test_environment_variables_named_in_the_guide_are_read_by_the_code(md):
 
 # ── the ground-station settings table ─────────────────────────────────────────
 
-GS_CONFIGURATION = repo.VA / "docs/user-guide/uav-ground-station/configuration.md"
+GS_CONFIGURATION = docs.GS_GUIDE / "configuration.md"
 
 
 def _gs_defaults():
@@ -178,7 +167,7 @@ def _gs_defaults():
     defaults = {}
     for compose in sorted(repo.GS.glob("docker-compose*.yml")):
         defaults.update(re.findall(r"\$\{([A-Z][A-Z0-9_]*):-([^}]*)\}", repo.text(compose)))
-    defaults.update({k: v for k, v in repo.env_keys(repo.GS / ".env.example").items() if v})
+    defaults.update({k: v for k, v in repo.env_example(repo.GS).items() if v})
     return defaults
 
 
@@ -210,7 +199,7 @@ def test_ground_station_settings_table_states_the_shipped_defaults():
 
 def test_every_ground_station_setting_is_in_the_settings_table():
     documented = {name for _n, names, _v in _gs_settings_table() for name in names}
-    missing = sorted(set(repo.env_keys(repo.GS / ".env.example")) - documented)
+    missing = sorted(set(repo.env_example(repo.GS)) - documented)
     assert not missing, f"in .env.example but not in {docs.relative(GS_CONFIGURATION)}: {missing}"
 
 
@@ -219,7 +208,7 @@ def test_every_ground_station_setting_is_in_the_settings_table():
 
 def test_every_shipped_script_is_mentioned_in_a_guide():
     """A script nobody can find in the guides is dead weight (or a missing guide)."""
-    text = "\n".join(repo.text(md) for md in DOCS)
+    text = "\n".join(repo.text(md) for md in docs.md_files())
     mentioned = set(re.findall(r"[\w.-]+\.(?:py|sh)", text))
     missing = []
     for folder in ("scripts", "benchmark"):

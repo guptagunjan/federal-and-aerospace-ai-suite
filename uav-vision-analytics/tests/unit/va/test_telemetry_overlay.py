@@ -80,21 +80,20 @@ def sdk(monkeypatch):
     return _load_sdk(monkeypatch)
 
 
-OVERLAYS = [("pymav", "MavlinkReceiver"), ("sdk", "MqttReceiver")]
-DEFAULT_NAMES = {"pymav": "PyMAVLink Telemetry Overlay", "sdk": "SDK Telemetry Overlay"}
+# fixture of the overlay script -> (its receiver thread class, its default overlay name)
+OVERLAYS = {"pymav": ("MavlinkReceiver", "PyMAVLink Telemetry Overlay"), "sdk": ("MqttReceiver", "SDK Telemetry Overlay")}
 
 
 # ── what is drawn ─────────────────────────────────────────────────────────────
 
 
-@pytest.fixture(params=OVERLAYS, ids=[o[0] for o in OVERLAYS])
+@pytest.fixture(params=OVERLAYS)
 def overlay_module(request, monkeypatch):
     """Each overlay script with its receiver thread kept from starting; the module records the threads it would start."""
-    fixture, receiver = request.param
-    module = request.getfixturevalue(fixture)
-    module.started = []
+    receiver, default_name = OVERLAYS[request.param]
+    module = request.getfixturevalue(request.param)
+    module.started, module.default_name = [], default_name
     monkeypatch.setattr(getattr(module, receiver), "start", lambda self: module.started.append(self))
-    module.kind = fixture
     return module
 
 
@@ -133,7 +132,7 @@ def test_the_frame_counter_counts_frames_of_its_own_stream(overlay_module):
 
 
 def test_the_overlay_name_defaults_and_is_the_label_argument(overlay_module):
-    assert overlay_module.DrawDynamicText().name == DEFAULT_NAMES[overlay_module.kind]
+    assert overlay_module.DrawDynamicText().name == overlay_module.default_name
     assert overlay_module.DrawDynamicText("front-camera-NPU").name == "front-camera-NPU"
 
 
@@ -189,17 +188,17 @@ def test_mavlink_messages_set_their_fields_and_leave_the_others(pymav, message, 
     assert data == {**before, **expected}
 
 
-def test_other_messages_and_timeouts_change_nothing(pymav):
+def test_other_mavlink_messages_and_timeouts_change_nothing(pymav):
     before = dict(pymav.latest_data)
     assert _run_receiver(pymav, [None, _mav("ATTITUDE", roll=1.0), None, _mav("HEARTBEAT")]) == before
 
 
-def test_the_latest_message_wins(pymav):
+def test_the_latest_mavlink_message_wins(pymav):
     data = _run_receiver(pymav, [_mav("VFR_HUD", groundspeed=1.0), _mav("VFR_HUD", groundspeed=2.0)])
     assert data["speed"] == 2.0
 
 
-def test_stop_ends_the_receiver_loop(pymav):
+def test_stop_ends_the_mavlink_receiver_loop_before_any_read(pymav):
     receiver = pymav.MavlinkReceiver()
     receiver.stop()
     pymav.mavutil.mavlink_connection = lambda *_a, **_k: types.SimpleNamespace(
@@ -208,7 +207,7 @@ def test_stop_ends_the_receiver_loop(pymav):
     receiver.run()
 
 
-def test_listens_where_the_router_broadcasts(pymav):
+def test_the_mavlink_receiver_listens_where_the_router_broadcasts(pymav):
     seen = []
     pymav.mavutil.mavlink_connection = lambda conn, **_k: (
         seen.append(conn) or types.SimpleNamespace(wait_heartbeat=lambda: None, recv_match=lambda **_k: setattr(receiver, "running", False))
@@ -221,7 +220,7 @@ def test_listens_where_the_router_broadcasts(pymav):
 # ── the customization guide ───────────────────────────────────────────────────
 
 
-def test_the_guide_describes_what_the_scripts_really_do():
+def test_the_customization_guide_names_only_what_the_pymavlink_script_has():
     guide = (repo.VA / "docs/user-guide/uav-vision-analytics/how-to-customize/telemetry-overlay/customize-telemetry-overlay.md").read_text(encoding="utf-8")
     source = (repo.VA / "gvapython/telemetry-overlay-pymavlink.py").read_text(encoding="utf-8")
     for name in ("latest_data", "MavlinkReceiver", "DrawDynamicText", "process_frame", "add_region", "GLOBAL_POSITION_INT", "VFR_HUD", "GPS_RAW_INT"):
@@ -265,22 +264,28 @@ def test_sdk_messages_set_their_fields_and_leave_the_others(sdk, kind, payload, 
     assert _on_message(sdk, kind, payload) == {**before, **expected}
 
 
-@pytest.mark.parametrize("kind,payload", [("position", "not json"), ("position", b"\xff\xfe"), ("position", ""), ("battery", '{"percent": 50}')])
-def test_a_message_that_is_not_json_or_not_known_changes_nothing(sdk, kind, payload):
+@pytest.mark.parametrize(
+    "kind,payload",
+    [
+        ("position", "not json"),
+        ("position", b"\xff\xfe"),
+        ("position", ""),
+        ("position", "null"),
+        ("position", "[1, 2]"),
+        ("position", "42"),
+        ("battery", '{"percent": 50}'),
+    ],
+    ids=["not-json", "not-utf8", "empty", "json-null", "json-list", "json-number", "unknown-kind"],
+)
+def test_a_message_that_is_not_a_json_object_or_of_an_unknown_kind_changes_nothing(sdk, kind, payload):
     before = dict(sdk.latest_data)
     assert _on_message(sdk, kind, payload) == before
-
-
-@pytest.mark.parametrize("payload", ["null", "[1, 2]", "42"])
-def test_a_json_value_that_is_not_an_object_changes_nothing(sdk, payload):
-    before = dict(sdk.latest_data)
-    assert _on_message(sdk, "position", payload) == before
 
 
 def test_a_null_field_does_not_break_the_overlay(sdk, monkeypatch):
     monkeypatch.setattr(sdk.MqttReceiver, "start", lambda self: None)
     _on_message(sdk, "position", '{"relative_altitude_m": null}')
-    sdk.DrawDynamicText().process_frame(Frame())
+    assert sdk.DrawDynamicText().process_frame(Frame()) is True
 
 
 def test_the_receiver_subscribes_to_the_telemetry_of_its_vehicle_when_connected(monkeypatch):
@@ -299,7 +304,7 @@ def test_a_refused_connection_subscribes_to_nothing(sdk, capsys):
 @pytest.mark.parametrize(
     "env,expected", [({}, ("host.docker.internal", 1883)), ({"MQTT_HOST": "broker", "MQTT_PORT": "1884"}, ("broker", 1884))], ids=["default", "env"]
 )
-def test_run_connects_to_the_broker_from_the_environment_and_stop_disconnects(monkeypatch, env, expected):
+def test_the_mqtt_receiver_connects_to_the_broker_from_the_environment_and_stop_disconnects(monkeypatch, env, expected):
     module = _load_sdk(monkeypatch, **env)
     receiver = module.MqttReceiver()
     receiver.run()

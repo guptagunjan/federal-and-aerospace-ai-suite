@@ -19,6 +19,9 @@ pytestmark = pytest.mark.skipif(not (shutil.which("make") and shutil.which("open
 _MAKE_INPUTS = {"DEVICE", "FORCE", "ACCEPT_VSS_MODELS", "MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "ENV_FILE"}
 _ENV = {k: v for k, v in os.environ.items() if k not in _MAKE_INPUTS and k not in repo.env_keys(repo.GS / ".env.example")}
 
+PASSWORDS = ("VSS_MINIO_PASSWORD", "VSS_POSTGRES_PASSWORD")
+DEFAULT_MODELS = {"VSS_EMBEDDING_MODEL": "CLIP/clip-vit-b-32", "DATAPREP_DETECTION_MODEL": "OpenVINO/yolox_s-int8-ov"}
+
 
 def _copy_app(folder):
     (folder / "scripts").mkdir(parents=True)
@@ -67,33 +70,30 @@ def test_init_creates_env_with_every_setting_and_generated_credentials(initialis
     values = env_of(folder)
     assert set(repo.env_keys(folder / ".env.example")) <= set(values)
     assert values["VSS_MINIO_USER"] == "vss-admin" and values["VSS_POSTGRES_USER"] == "vss"
-    assert re.fullmatch(r"[0-9a-f]{32}", values["VSS_MINIO_PASSWORD"]) and re.fullmatch(r"[0-9a-f]{32}", values["VSS_POSTGRES_PASSWORD"])
+    assert all(re.fullmatch(r"[0-9a-f]{32}", values[key]) for key in PASSWORDS)
     assert values["VSS_MINIO_PASSWORD"] != values["VSS_POSTGRES_PASSWORD"]
 
 
 def test_every_init_generates_different_passwords(initialised):
     first, second = env_of(initialised["first"][0]), env_of(initialised["second"][0])
-    assert first["VSS_MINIO_PASSWORD"] != second["VSS_MINIO_PASSWORD"] and first["VSS_POSTGRES_PASSWORD"] != second["VSS_POSTGRES_PASSWORD"]
+    assert all(first[key] != second[key] for key in PASSWORDS)
 
 
-def test_the_default_models_are_filled_in_only_after_consent(initialised):
-    accepted_folder, accepted = initialised["first"]
-    declined_folder, declined = initialised["declined"]
-    assert "set to the defaults" in accepted.stdout and "left blank" in declined.stdout
-    assert (
-        env_of(accepted_folder)["VSS_EMBEDDING_MODEL"] == "CLIP/clip-vit-b-32"
-        and env_of(accepted_folder)["DATAPREP_DETECTION_MODEL"] == "OpenVINO/yolox_s-int8-ov"
-    )
-    assert env_of(declined_folder)["VSS_EMBEDDING_MODEL"] == "" and env_of(declined_folder)["DATAPREP_DETECTION_MODEL"] == ""
+@pytest.mark.parametrize(
+    "run,message,models", [("first", "set to the defaults", DEFAULT_MODELS), ("declined", "left blank", {key: "" for key in DEFAULT_MODELS})]
+)
+def test_the_default_models_are_filled_in_only_after_consent(initialised, run, message, models):
+    folder, result = initialised[run]
+    assert message in result.stdout
+    assert {key: env_of(folder)[key] for key in models} == models
 
 
 def test_the_models_the_guide_names_are_the_ones_init_fills_in():
     text = (repo.GS / "Makefile").read_text(encoding="utf-8")
-    guides = "".join((repo.VA / "docs/user-guide/uav-ground-station" / n).read_text(encoding="utf-8") for n in ("get-started.md", "configuration.md")) + (
-        repo.GS / "README.md"
-    ).read_text(encoding="utf-8")
-    for model in ("CLIP/clip-vit-b-32", "OpenVINO/yolox_s-int8-ov"):
-        assert model in text and model in guides, f"{model}: Makefile and the guides must agree"
+    guides = [repo.VA / "docs/user-guide/uav-ground-station" / name for name in ("get-started.md", "configuration.md")] + [repo.GS / "README.md"]
+    guide_text = "".join(path.read_text(encoding="utf-8") for path in guides)
+    for model in DEFAULT_MODELS.values():
+        assert model in text and model in guide_text, f"{model}: Makefile and the guides must agree"
 
 
 def test_init_leaves_an_existing_env_alone(app):
@@ -131,46 +131,52 @@ def test_init_binds_the_detected_lan_address_and_warns(app, tmp_path, stubs, add
 # ── make up-vss: the checks before anything starts ────────────────────────────
 
 
-def ready_env(app, **extra):
-    values = dict(
-        VSS_MINIO_USER="vss-admin",
-        VSS_MINIO_PASSWORD="0123456789abcdef",
-        VSS_POSTGRES_USER="vss",
-        VSS_POSTGRES_PASSWORD="pgpass",
-        VSS_EMBEDDING_MODEL="CLIP/clip-vit-b-32",
-        DATAPREP_DETECTION_MODEL="OpenVINO/yolox_s-int8-ov",
-    )
-    values.update(extra)
-    write_env(app, **values)
+READY_ENV = {
+    "VSS_MINIO_USER": "vss-admin",
+    "VSS_MINIO_PASSWORD": "0123456789abcdef",
+    "VSS_POSTGRES_USER": "vss",
+    "VSS_POSTGRES_PASSWORD": "pgpass",
+    **DEFAULT_MODELS,
+}
+MINIO_LIMITS = ["at least 3 characters", "at least 8"]
 
 
-def test_a_complete_env_passes_the_pre_flight_check(app):
-    ready_env(app)
-    assert make(app, "_check_vss_env").returncode == 0
+@pytest.mark.parametrize(
+    "overrides,errors",
+    [
+        ({}, None),
+        ({"VSS_MINIO_USER": "abc", "VSS_MINIO_PASSWORD": "12345678"}, None),
+        ({"VSS_MINIO_USER": "ab"}, MINIO_LIMITS),
+        ({"VSS_MINIO_PASSWORD": "1234567"}, MINIO_LIMITS),
+        ({"VSS_EMBEDDING_MODEL": ""}, ["VSS_EMBEDDING_MODEL"]),
+        ({"DATAPREP_DETECTION_MODEL": ""}, ["DATAPREP_DETECTION_MODEL"]),
+        ({"VSS_POSTGRES_PASSWORD": ""}, ["VSS_POSTGRES_PASSWORD"]),
+    ],
+    ids=[
+        "complete",
+        "minio-shortest-allowed",
+        "minio-user-too-short",
+        "minio-password-too-short",
+        "no-embedding-model",
+        "no-detection-model",
+        "no-postgres-password",
+    ],
+)
+def test_the_pre_flight_check_passes_a_complete_env_and_names_what_is_wrong(app, overrides, errors):
+    write_env(app, **{**READY_ENV, **overrides})
+    result = make(app, "_check_vss_env")
+    if errors is None:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode != 0 and all(error in result.stderr for error in errors), result.stderr
 
 
 def test_the_pre_flight_check_lists_everything_that_is_missing_at_once(app):
     write_env(app)
     result = make(app, "_check_vss_env")
     assert result.returncode != 0
-    for name in ("VSS_MINIO_USER", "VSS_MINIO_PASSWORD", "VSS_POSTGRES_USER", "VSS_POSTGRES_PASSWORD", "VSS_EMBEDDING_MODEL", "DATAPREP_DETECTION_MODEL"):
+    for name in READY_ENV:
         assert name in result.stderr, f"{name} missing from: {result.stderr}"
-
-
-@pytest.mark.parametrize("name", ["VSS_EMBEDDING_MODEL", "DATAPREP_DETECTION_MODEL", "VSS_POSTGRES_PASSWORD"])
-def test_one_missing_value_is_named(app, name):
-    ready_env(app, **{name: ""})
-    result = make(app, "_check_vss_env")
-    assert result.returncode != 0 and name in result.stderr
-
-
-@pytest.mark.parametrize("user,password,ok", [("abc", "12345678", True), ("ab", "12345678", False), ("abc", "1234567", False)])
-def test_minio_credential_length_limits(app, user, password, ok):
-    ready_env(app, VSS_MINIO_USER=user, VSS_MINIO_PASSWORD=password)
-    result = make(app, "_check_vss_env")
-    assert (result.returncode == 0) is ok
-    if not ok:
-        assert "at least 3 characters" in result.stderr and "at least 8" in result.stderr
 
 
 # ── make up-vss DEVICE= ───────────────────────────────────────────────────────
@@ -263,65 +269,58 @@ def run_ports(app, *specs, docker="exit 0"):
     return subprocess.run([str(app / "scripts/resolve-ports.sh"), *specs], capture_output=True, text=True, cwd=app, env={**_ENV, "PATH": path}, timeout=60)
 
 
+@pytest.fixture
 def free_port():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
 
 
-@needs_ss
-def test_a_free_port_is_left_alone(app):
-    port = free_port()
-    write_env(app, VIZ_PORT=str(port))
-    result = run_ports(app, f"VIZ_PORT:{port}")
-    assert result.returncode == 0 and env_of(app)["VIZ_PORT"] == str(port) and "taken" not in result.stdout
-
-
-@needs_ss
-def test_a_port_in_use_is_moved_to_the_next_free_one_and_saved(app):
+@pytest.fixture
+def busy_port():
+    """A port some other program listens on for the duration of the test."""
     with socket.socket() as busy:
         busy.bind(("0.0.0.0", 0))
         busy.listen()
-        port = busy.getsockname()[1]
-        write_env(app, VIZ_PORT=str(port))
-        result = run_ports(app, f"VIZ_PORT:{port}")
+        yield busy.getsockname()[1]
+
+
+@needs_ss
+def test_a_free_port_is_left_alone(app, free_port):
+    write_env(app, VIZ_PORT=str(free_port))
+    result = run_ports(app, f"VIZ_PORT:{free_port}")
+    assert result.returncode == 0 and env_of(app)["VIZ_PORT"] == str(free_port) and "taken" not in result.stdout
+
+
+@needs_ss
+def test_a_port_in_use_is_moved_to_the_next_free_one_and_saved(app, busy_port):
+    write_env(app, VIZ_PORT=str(busy_port))
+    result = run_ports(app, f"VIZ_PORT:{busy_port}")
     moved = int(env_of(app)["VIZ_PORT"])
-    assert result.returncode == 0 and moved > port and f"using {moved}" in result.stdout
+    assert result.returncode == 0 and moved > busy_port and f"using {moved}" in result.stdout
 
 
 @needs_ss
-def test_ports_that_must_stay_together_move_together(app):
-    with socket.socket() as busy:
-        busy.bind(("0.0.0.0", 0))
-        busy.listen()
-        port = busy.getsockname()[1]
-        write_env(app, MEDIAMTX_WEBRTC_ICE_UDP_PORT=str(port), MEDIAMTX_WEBRTC_ICE_TCP_PORT=str(port))
-        run_ports(app, f"MEDIAMTX_WEBRTC_ICE_UDP_PORT+MEDIAMTX_WEBRTC_ICE_TCP_PORT:{port}")
+def test_ports_that_must_stay_together_move_together(app, busy_port):
+    write_env(app, MEDIAMTX_WEBRTC_ICE_UDP_PORT=str(busy_port), MEDIAMTX_WEBRTC_ICE_TCP_PORT=str(busy_port))
+    run_ports(app, f"MEDIAMTX_WEBRTC_ICE_UDP_PORT+MEDIAMTX_WEBRTC_ICE_TCP_PORT:{busy_port}")
     values = env_of(app)
-    assert values["MEDIAMTX_WEBRTC_ICE_UDP_PORT"] == values["MEDIAMTX_WEBRTC_ICE_TCP_PORT"] != str(port)
+    assert values["MEDIAMTX_WEBRTC_ICE_UDP_PORT"] == values["MEDIAMTX_WEBRTC_ICE_TCP_PORT"] != str(busy_port)
 
 
 @needs_ss
-def test_two_settings_never_end_up_on_the_same_port(app):
-    with socket.socket() as busy:
-        busy.bind(("0.0.0.0", 0))
-        busy.listen()
-        port = busy.getsockname()[1]
-        write_env(app, VIZ_PORT=str(port), MEDIAMTX_WEBRTC_PORT=str(port))
-        run_ports(app, f"VIZ_PORT:{port}", f"MEDIAMTX_WEBRTC_PORT:{port}")
+def test_two_settings_never_end_up_on_the_same_port(app, busy_port):
+    write_env(app, VIZ_PORT=str(busy_port), MEDIAMTX_WEBRTC_PORT=str(busy_port))
+    run_ports(app, f"VIZ_PORT:{busy_port}", f"MEDIAMTX_WEBRTC_PORT:{busy_port}")
     values = env_of(app)
     assert values["VIZ_PORT"] != values["MEDIAMTX_WEBRTC_PORT"]
 
 
 @needs_ss
-def test_a_port_published_by_this_stacks_own_container_is_kept(app):
-    with socket.socket() as busy:
-        busy.bind(("0.0.0.0", 0))
-        busy.listen()
-        port = busy.getsockname()[1]
-        write_env(app, VIZ_PORT=str(port))
-        result = run_ports(app, f"VIZ_PORT:{port}", docker=f'case "$*" in *uav-gs-*) echo "0.0.0.0:{port}->8080/tcp";; esac')
-    assert result.returncode == 0 and env_of(app)["VIZ_PORT"] == str(port), "running make up again must change nothing"
+def test_a_port_published_by_this_stacks_own_container_is_kept(app, busy_port):
+    write_env(app, VIZ_PORT=str(busy_port))
+    result = run_ports(app, f"VIZ_PORT:{busy_port}", docker=f'case "$*" in *uav-gs-*) echo "0.0.0.0:{busy_port}->8080/tcp";; esac')
+    assert result.returncode == 0 and env_of(app)["VIZ_PORT"] == str(busy_port), "running make up again must change nothing"
 
 
 @pytest.mark.parametrize("var,port", [("VIZ_PORT", 8080), ("MEDIAMTX_WEBRTC_PORT", 8889)])

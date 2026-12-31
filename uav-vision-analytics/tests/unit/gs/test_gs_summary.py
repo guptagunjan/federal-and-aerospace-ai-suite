@@ -39,7 +39,7 @@ def build(cameras, window=15, highlights=20, **kw):
     return vss_summary.build_summary(HOST, cameras, window, highlights, now=NOW, **kw)
 
 
-def test_without_captions_the_report_says_what_to_check(history):
+def test_without_captions_the_report_says_what_to_check():
     report = build(["a"])
     assert report["total_captions"] == 0 and report["highlights"] == [] and report["keywords"] == []
     assert "No captions were received from a in the last 15 minute(s)" in report["overview"]
@@ -65,11 +65,10 @@ def test_identical_consecutive_captions_become_one_scene(history):
     assert first["start"] < first["end"]
 
 
-def test_the_window_decides_which_captions_count(history):
+@pytest.mark.parametrize("window,count", [(1, 0), (15, 1), (60, 2)])
+def test_the_window_decides_which_captions_count(history, window, count):
     history({"a": [(30 * 60, "too old"), (5 * 60, "recent")]})
-    assert build(["a"], window=15)["total_captions"] == 1
-    assert build(["a"], window=60)["total_captions"] == 2
-    assert build(["a"], window=1)["total_captions"] == 0
+    assert build(["a"], window=window)["total_captions"] == count
 
 
 def test_keywords_ignore_stopwords_and_short_words_and_are_limited_to_ten(history):
@@ -130,14 +129,25 @@ def test_downsampling_keeps_the_ends_and_the_notable_scenes(spans, budget, kept)
     assert [s.text for s in vss_summary._downsample(scenes(*spans), budget)] == kept
 
 
-def test_a_unknown_camera_is_an_empty_group_not_an_error(history):
+def test_the_highlight_budget_holds_with_more_cameras_than_highlights(history):
+    history({c: [(100 - i, f"scene {c} {i}") for i in range(5)] for c in "abc"})
+    assert len(build(list("abc"), highlights=1)["highlights"]) <= 1
+
+
+def test_a_camera_listed_twice_is_reported_once(history):
+    history({"a": [(100 - i, f"scene {i}") for i in range(10)]})
+    report = build(["a", "a"], highlights=4)
+    assert len(report["highlights"]) <= 4 and report["cameras"] == ["a"]
+
+
+def test_an_unknown_camera_is_an_empty_group_not_an_error(history):
     history({"a": [(100, "something")]})
     report = build(["a", "ghost"])
     assert report["camera_breakdown"]["ghost"] == {"captions": 0, "scenes": 0}
     assert [g["camera"] for g in report["highlights_by_camera"]] == ["a", "ghost"]
 
 
-def test_the_search_context_is_carried_into_the_report(history):
+def test_the_search_context_is_carried_into_the_report():
     context = vss_summary.SearchContext(query="red car", clips=[vss_summary.SearchContextClip(camera="a", score=87.5)])
     assert build(["a"], search_context=context)["search_context"]["query"] == "red car"
     assert build(["a"])["search_context"] is None
@@ -152,7 +162,7 @@ def test_report_times_are_utc_iso_strings(history):
 # ── HTTP ──────────────────────────────────────────────────────────────────────
 
 
-def test_post_summary(client, history):
+def test_post_summary_returns_the_report_of_the_window(client, history):
     history({"a": [(100, "a boat on the water")]})
     response = client.post("/api/summary", json={"host": HOST, "cameras": ["a"], "window_minutes": 60})
     assert response.status_code == 200 and response.json()["window_minutes"] == 60 and response.json()["cameras"] == ["a"]
@@ -167,6 +177,7 @@ def test_post_summary(client, history):
         {"host": HOST, "cameras": ["a"], "max_highlights": 0},
         {"host": HOST, "cameras": ["a"], "max_highlights": 101},
         {"host": "", "cameras": ["a"]},
+        {"host": "a b/../c", "cameras": ["a"]},
         {"cameras": ["a"]},
         {"host": HOST, "cameras": ["a"] * 17},
         {"host": HOST, "cameras": ["a"], "search_context": {"query": "x" * 501}},
@@ -181,7 +192,7 @@ def test_post_summary_rejects_bad_camera_names(client, camera):
     assert client.post("/api/summary", json={"host": HOST, "cameras": [camera]}).status_code == 400
 
 
-def test_pdf_download(client, history):
+def test_the_pdf_download_is_a_complete_pdf_named_after_the_host_and_cameras(client, history):
     history({"front": [(100, "A truck (parked) near a barn \\ yard.")]})
     response = client.get("/api/summary.pdf", params={"host": HOST, "cameras": "front", "query": "truck"})
     assert response.status_code == 200 and response.headers["content-type"] == "application/pdf"
@@ -191,7 +202,7 @@ def test_pdf_download(client, history):
     assert response.headers["content-disposition"] == f'attachment; filename="uav-summary-{HOST}-front.pdf"'
 
 
-def test_pdf_of_an_empty_window_is_still_a_valid_pdf(client, history):
+def test_pdf_of_an_empty_window_is_still_a_valid_pdf(client):
     response = client.get("/api/summary.pdf", params={"host": HOST, "cameras": "a,b"})
     assert response.status_code == 200 and response.content.startswith(b"%PDF-")
     assert b"No scene captions were available" in response.content
@@ -202,16 +213,32 @@ def test_pdf_rejects_bad_camera_lists(client, cameras):
     assert client.get("/api/summary.pdf", params={"host": HOST, "cameras": cameras}).status_code == 400
 
 
-def test_pdf_window_limits(client):
-    for window in (0, 24 * 60 + 1):
-        assert client.get("/api/summary.pdf", params={"host": HOST, "cameras": "a", "window_minutes": window}).status_code == 422
-
-
-def test_the_host_in_the_pdf_file_name_is_validated_like_everywhere_else(client):
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"window_minutes": 0},
+        {"window_minutes": 24 * 60 + 1},
+        {"host": 'a"b'},
+        {"host": "a b"},
+        {"host": "a\r\nX-Injected: 1"},
+        {"host": "a/b"},
+    ],
+    ids=["window-zero", "window-over-a-day", "host-quote", "host-space", "host-header-injection", "host-slash"],
+)
+def test_pdf_validates_the_window_and_the_host_of_its_file_name(client, params):
     """A host with a quote or a line break would end up unescaped in the Content-Disposition header."""
-    for host in ('a"b', "a b", "a\r\nX-Injected: 1", "a/b"):
-        response = client.get("/api/summary.pdf", params={"host": host, "cameras": "a"})
-        assert response.status_code == 422, f"host {host!r} was accepted ({response.status_code})"
+    assert client.get("/api/summary.pdf", params={"host": HOST, "cameras": "a", **params}).status_code == 422
+
+
+def test_a_pdf_that_cannot_be_rendered_is_a_500_not_a_traceback(client, monkeypatch, history):
+    history({"a": [(100, "scene")]})
+
+    def broken(_report):
+        raise ValueError("render failed")
+
+    monkeypatch.setattr(vss_summary, "_render_pdf", broken)
+    reply = client.get("/api/summary.pdf", params={"host": "10.0.0.1", "cameras": "a"})
+    assert reply.status_code == 500 and reply.json()["detail"] == "Failed to render PDF report"
 
 
 # ── the PDF writer ────────────────────────────────────────────────────────────
@@ -274,35 +301,6 @@ def test_an_empty_report_is_one_page():
     assert b"/Count 1" in data and data.startswith(b"%PDF-")
 
 
-def test_the_pdf_shows_the_search_clips_and_the_camera_groups():
-    report = build(
-        ["a"], search_context=vss_summary.SearchContext(query="red car", clips=[vss_summary.SearchContextClip(camera="a", score=87.5, filename="f.mp4"), {}])
-    )
-    report["highlights_by_camera"] = [{"camera": "a", "highlights": [{"start": "t0", "occurrences": 3, "text": "a red car"}]}]
-    report["highlights"] = report["highlights_by_camera"][0]["highlights"]
-    data = vss_summary._render_pdf(report)
-    for text in (b'search for: "red car"', b"camera a \xb7 88% relevance \xb7 f.mp4", b"- matched clip", b"Camera: a", b"t0 \\(x3\\) - a red car"):
-        assert text in data, text
-
-
-# ── budget and input edge cases ───────────────────────────────────────────────
-
-
-def test_the_highlight_budget_holds_with_more_cameras_than_highlights(history):
-    history({c: [(100 - i, f"scene {c} {i}") for i in range(5)] for c in "abc"})
-    assert len(build(list("abc"), highlights=1)["highlights"]) <= 1
-
-
-def test_a_camera_listed_twice_is_reported_once(history):
-    history({"a": [(100 - i, f"scene {i}") for i in range(10)]})
-    report = build(["a", "a"], highlights=4)
-    assert len(report["highlights"]) <= 4 and report["cameras"] == ["a"]
-
-
-def test_post_summary_validates_the_host_like_the_pdf_route(client):
-    assert client.post("/api/summary", json={"host": "a b/../c", "cameras": ["a"]}).status_code == 422
-
-
 def test_a_rule_is_drawn_across_the_text_width():
     def rules(report):
         return re.findall(rb"([\d.]+) [\d.]+ m ([\d.]+) [\d.]+ l S", report.render())
@@ -313,12 +311,12 @@ def test_a_rule_is_drawn_across_the_text_width():
     assert all((float(x0), float(x1)) == (pdf_writer.MARGIN, pdf_writer.PAGE_WIDTH - pdf_writer.MARGIN) for x0, x1 in with_rule)
 
 
-def test_a_pdf_that_cannot_be_rendered_is_a_500_not_a_traceback(client, monkeypatch, history):
-    history({"a": [(100, "scene")]})
-
-    def broken(_report):
-        raise ValueError("render failed")
-
-    monkeypatch.setattr(vss_summary, "_render_pdf", broken)
-    reply = client.get("/api/summary.pdf", params={"host": "10.0.0.1", "cameras": "a"})
-    assert reply.status_code == 500 and reply.json()["detail"] == "Failed to render PDF report"
+def test_the_pdf_shows_the_search_clips_and_the_camera_groups():
+    report = build(
+        ["a"], search_context=vss_summary.SearchContext(query="red car", clips=[vss_summary.SearchContextClip(camera="a", score=87.5, filename="f.mp4"), {}])
+    )
+    report["highlights_by_camera"] = [{"camera": "a", "highlights": [{"start": "t0", "occurrences": 3, "text": "a red car"}]}]
+    report["highlights"] = report["highlights_by_camera"][0]["highlights"]
+    data = vss_summary._render_pdf(report)
+    for text in (b'search for: "red car"', b"camera a \xb7 88% relevance \xb7 f.mp4", b"- matched clip", b"Camera: a", b"t0 \\(x3\\) - a red car"):
+        assert text in data, text

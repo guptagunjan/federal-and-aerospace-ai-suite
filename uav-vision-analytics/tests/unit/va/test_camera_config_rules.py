@@ -10,10 +10,79 @@ from lib import va
 
 cc = va.camera_config()
 
+# field path (a camera field, or section.field) -> (accepted values, refused values)
+FIELD_RULES = {
+    "id": (["a", "front_camera", "a1_b2", "x" * 32, "cam_1"], ["", "Front", "1a", "a-b", "a b", "x" * 33, "_a", "a.b", "é"]),
+    "video": (
+        ["uav_sample_front.avi", "a.mp4", "b-c_d.mkv", "clip.ts", "x.y.avi"],
+        ["a.mov", "dir/a.avi", "a b.avi", ".avi", "a.avi;rm", "../a.avi", "a", "clip.AVI"],
+    ),
+    "device": (
+        ["/dev/video0", "/dev/video12", "/dev/v4l/by-id/usb-Intel_RealSense-video-index0", "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1:1.0-video-index0"],
+        ["/dev/null", "/dev/video", "/dev/video1234", "/etc/passwd", "video0", "/dev/v4l/by-id/a b", "/dev/v4l/by-id/../x"],
+    ),
+    "rtsp": (
+        ["rtsp://host.docker.internal:8554/{uav_id}/nadir", "rtsp://10.0.0.5/live", "rtsp://cam-1.local:554/a/b_c.d-e", "rtsp://h/{uav_id}/{uav_id}"],
+        [
+            "http://h/x",
+            "rtsp://user:pw@h/x",
+            "rtsp://h",
+            "rtsp://h/",
+            "rtsp://h:123456/x",
+            "rtsp://h/x y",
+            "rtsp://h/{other}",
+            "rtsp://h/{uav_id",
+            "rtsp://h/uav_id}",
+            "rtsp://h/{}",
+            "rtsp://{uav_id}/x",
+            "rtsp://h/x?token=1",
+        ],
+    ),
+    "rtsp_path": (["uav-front", "a_b-1", "x" * 48], ["x" * 49, "", "a b", "a/b", "a.b"]),
+    "mqtt_topic": (
+        ["uav/caption/front", "uav/caption/a_b-1", "uav/caption/" + "x" * 48],
+        ["uav/caption/" + "x" * 49, "uav/caption/", "uav/other/x", "uav/caption/a/b", "uav/caption/+", "caption/x", "#"],
+    ),
+    "detection.device": (["cpu", "gpu", "npu"], ["tpu", "CPU", "", "gpu0"]),
+    "detection.model": (
+        ["yolo11s/yolo11s_openvino_model/yolo11s.xml", "m.xml", "a/b/c.xml", "my_model-1.xml"],
+        # yolo..v2: the pipeline schema refuses it at arming, so `make check-cameras` refuses it too
+        ["/abs/m.xml", "../m.xml", "a/../b.xml", "a/..", "m.bin", "a b.xml", "a;b.xml", "m.xml.bak", "", "yolo..v2/m.xml"],
+    ),
+    "captioning.device": (["cpu", "gpu"], ["npu", "GPU"]),
+    "captioning.max_new_tokens": ([1, 50, 4096], [0, 4097, -1, "many", 1.5]),
+    "captioning.model": (["InternVL2-1B", "gemma-4-E4B-it-int8-ov", "a.b_c"], ["..", ".", "...", "a b", "a/b", "a;b", ""]),
+    "captioning.prompt": (
+        ["Describe what you see in the scene.", "What's there? Yes, here - ok.", "Count 3 cars"],
+        ['say "hi"', "a;b", "$(id)", "line\nbreak", "back`tick", "{parameters[x]}", ""],
+    ),
+}
+# a YAML block scalar (`prompt: >`) ends with a newline; it must not reach a pipeline parameter
+TRAILING_NEWLINE = {"id": "a\n", "video": "a.avi\n", "rtsp": "rtsp://h/x\n", "rtsp_path": "uav-a\n", "captioning.prompt": "Describe the scene.\n"}
+
+
+def _cases(index):
+    rules = [(path, value) for path, values in FIELD_RULES.items() for value in values[index]]
+    if index == 1:
+        rules += [pytest.param(path, value, id=f"{path}-trailing-newline") for path, value in TRAILING_NEWLINE.items()]
+    return rules
+
 
 def cam(**kw):
     kw.setdefault("id", "front_camera")
     return cc.Camera(**kw)
+
+
+def one(**kw):
+    """A document with one camera (id `a` unless given)."""
+    kw.setdefault("id", "a")
+    return {"cameras": [kw]}
+
+
+def one_with(path, value):
+    """A one-camera document with the camera field or section.field at `path` set to `value`."""
+    section, _, field = path.rpartition(".")
+    return one(**({section: {field: value}} if section else {field: value}))
 
 
 def errors(data):
@@ -22,32 +91,30 @@ def errors(data):
     return str(info.value)
 
 
-def one(**kw):
-    kw.setdefault("id", "a")
-    return {"cameras": [kw]}
+# ── field rules ───────────────────────────────────────────────────────────────
 
 
-# ── ids and sources ───────────────────────────────────────────────────────────
+@pytest.mark.parametrize("path,value", _cases(0))
+def test_an_accepted_value_reaches_the_camera_unchanged(path, value):
+    section, _, field = path.rpartition(".")
+    camera = cc.parse_config(one_with(path, value)).cameras[0]
+    assert getattr(getattr(camera, section) if section else camera, field) == value
 
 
-@pytest.mark.parametrize("value", ["a", "front_camera", "a1_b2", "x" * 32, "cam_1"])
-def test_valid_camera_ids(value):
-    assert cam(id=value).id == value
+@pytest.mark.parametrize("path,value", _cases(1))
+def test_a_refused_value_is_reported_at_its_field_path(path, value):
+    assert f"cameras.0.{path}" in errors(one_with(path, value))
 
 
-@pytest.mark.parametrize("value", ["", "Front", "1a", "a-b", "a b", "x" * 33, "_a", "a.b", "é"])
-def test_invalid_camera_ids(value):
-    assert "cameras.0.id" in errors(one(id=value))
+@pytest.mark.parametrize("field,low,high", [("width", 16, 7680), ("height", 16, 4320), ("fps", 1, 120)])
+def test_live_camera_size_and_rate_are_kept_within_their_limits(field, low, high):
+    assert getattr(cam(device="/dev/video0", **{field: low}), field) == low
+    assert getattr(cam(device="/dev/video0", **{field: high}), field) == high
+    for bad in (low - 1, high + 1):
+        assert f"cameras.0.{field}" in errors(one(device="/dev/video0", **{field: bad}))
 
 
-@pytest.mark.parametrize("value", ["uav_sample_front.avi", "a.mp4", "b-c_d.mkv", "clip.ts", "x.y.avi"])
-def test_valid_video_names(value):
-    assert cam(video=value).video == value
-
-
-@pytest.mark.parametrize("value", ["a.mov", "dir/a.avi", "a b.avi", ".avi", "a.avi;rm", "../a.avi", "a", "clip.AVI"])
-def test_invalid_video_names(value):
-    assert "cameras.0.video" in errors(one(video=value))
+# ── sources ───────────────────────────────────────────────────────────────────
 
 
 def test_a_camera_without_a_source_uses_the_sample_video():
@@ -65,7 +132,7 @@ def test_a_camera_without_a_source_uses_the_sample_video():
     ],
     ids=["video+device", "video+rtsp", "device+rtsp", "all"],
 )
-def test_only_one_source_per_camera(sources):
+def test_a_camera_may_have_only_one_source(sources):
     assert "set only one of" in errors(one(**sources))
 
 
@@ -75,208 +142,17 @@ def test_camera_size_and_rate_need_a_live_camera(source, field, value):
     assert "apply to a live camera" in errors(one(**source, **{field: value}))
 
 
-@pytest.mark.parametrize(
-    "device", ["/dev/video0", "/dev/video12", "/dev/v4l/by-id/usb-Intel_RealSense-video-index0", "/dev/v4l/by-path/pci-0000:00:14.0-usb-0:1:1.0-video-index0"]
-)
-def test_valid_devices(device):
-    assert cam(device=device).device == device
-
-
-@pytest.mark.parametrize("device", ["/dev/null", "/dev/video", "/dev/video1234", "/etc/passwd", "video0", "/dev/v4l/by-id/a b", "/dev/v4l/by-id/../x"])
-def test_invalid_devices(device):
-    assert "cameras.0.device" in errors(one(device=device))
-
-
-@pytest.mark.parametrize("field,low,high", [("width", 16, 7680), ("height", 16, 4320), ("fps", 1, 120)])
-def test_live_camera_limits(field, low, high):
-    assert getattr(cam(device="/dev/video0", **{field: low}), field) == low
-    assert getattr(cam(device="/dev/video0", **{field: high}), field) == high
-    for bad in (low - 1, high + 1):
-        assert f"cameras.0.{field}" in errors(one(device="/dev/video0", **{field: bad}))
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "rtsp://host.docker.internal:8554/{uav_id}/nadir",
-        "rtsp://10.0.0.5/live",
-        "rtsp://cam-1.local:554/a/b_c.d-e",
-        "rtsp://h/{uav_id}/{uav_id}",
-    ],
-)
-def test_valid_rtsp_sources(url):
-    assert cam(rtsp=url).rtsp == url
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "http://h/x",
-        "rtsp://user:pw@h/x",
-        "rtsp://h",
-        "rtsp://h/",
-        "rtsp://h:123456/x",
-        "rtsp://h/x y",
-        "rtsp://h/{other}",
-        "rtsp://h/{uav_id",
-        "rtsp://h/uav_id}",
-        "rtsp://h/{}",
-        "rtsp://{uav_id}/x",
-        "rtsp://h/x?token=1",
-    ],
-)
-def test_invalid_rtsp_sources(url):
-    assert "cameras.0.rtsp" in errors(one(rtsp=url))
-
-
-# ── detection and captioning ──────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize("device", ["cpu", "gpu", "npu"])
-def test_detection_devices(device):
-    assert cc.Detection(device=device).device == device
-
-
-@pytest.mark.parametrize("device", ["tpu", "CPU", "", "gpu0"])
-def test_invalid_detection_devices(device):
-    assert "detection.device" in errors(one(detection={"device": device}))
-
-
-@pytest.mark.parametrize("model", ["yolo11s/yolo11s_openvino_model/yolo11s.xml", "m.xml", "a/b/c.xml", "my_model-1.xml"])
-def test_valid_detection_models(model):
-    assert cc.Detection(model=model).model == model
-
-
-@pytest.mark.parametrize("model", ["/abs/m.xml", "../m.xml", "a/../b.xml", "a/..", "m.bin", "a b.xml", "a;b.xml", "m.xml.bak", ""])
-def test_invalid_detection_models(model):
-    assert "detection.model" in errors(one(detection={"model": model}))
-
-
-@pytest.mark.parametrize("device,ok", [("cpu", True), ("gpu", True), ("npu", False), ("GPU", False)])
-def test_the_vlm_runs_on_cpu_or_gpu_only(device, ok):
-    if ok:
-        assert cc.Captioning(device=device).device == device
-    else:
-        assert "captioning.device" in errors(one(captioning={"device": device}))
-
-
-@pytest.mark.parametrize("tokens,ok", [(1, True), (50, True), (4096, True), (0, False), (4097, False), (-1, False), ("many", False), (1.5, False)])
-def test_caption_length_limits(tokens, ok):
-    if ok:
-        assert cc.Captioning(max_new_tokens=tokens).max_new_tokens == tokens
-    else:
-        assert "captioning.max_new_tokens" in errors(one(captioning={"max_new_tokens": tokens}))
-
-
-@pytest.mark.parametrize(
-    "name,ok",
-    [
-        ("InternVL2-1B", True),
-        ("gemma-4-E4B-it-int8-ov", True),
-        ("a.b_c", True),
-        ("..", False),
-        (".", False),
-        ("a b", False),
-        ("a/b", False),
-        ("a;b", False),
-        ("", False),
-    ],
-)
-def test_vlm_folder_names(name, ok):
-    if ok:
-        assert cc.Captioning(model=name).model == name
-    else:
-        assert "captioning.model" in errors(one(captioning={"model": name}))
-
-
-@pytest.mark.parametrize(
-    "prompt,ok",
-    [
-        ("Describe what you see in the scene.", True),
-        ("What's there? Yes, here - ok.", True),
-        ("Count 3 cars", True),
-        ('say "hi"', False),
-        ("a;b", False),
-        ("$(id)", False),
-        ("line\nbreak", False),
-        ("back`tick", False),
-        ("{parameters[x]}", False),
-        ("", False),
-    ],
-)
-def test_prompt_characters(prompt, ok):
-    if ok:
-        assert cc.Captioning(prompt=prompt).prompt == prompt
-    else:
-        assert "captioning.prompt" in errors(one(captioning={"prompt": prompt}))
-
-
-@pytest.mark.parametrize(
-    "path,ok", [("uav-front", True), ("a_b-1", True), ("x" * 48, True), ("x" * 49, False), ("", False), ("a b", False), ("a/b", False), ("a.b", False)]
-)
-def test_rtsp_path_rule(path, ok):
-    if ok:
-        assert cam(rtsp_path=path).rtsp_path == path
-    else:
-        assert "cameras.0.rtsp_path" in errors(one(rtsp_path=path))
-
-
-@pytest.mark.parametrize(
-    "topic,ok",
-    [
-        ("uav/caption/front", True),
-        ("uav/caption/a_b-1", True),
-        ("uav/caption/" + "x" * 48, True),
-        ("uav/caption/" + "x" * 49, False),
-        ("uav/caption/", False),
-        ("uav/other/x", False),
-        ("uav/caption/a/b", False),
-        ("uav/caption/+", False),
-        ("caption/x", False),
-        ("#", False),
-    ],
-)
-def test_mqtt_topic_rule(topic, ok):
-    if ok:
-        assert cam(mqtt_topic=topic).mqtt_topic == topic
-    else:
-        assert "cameras.0.mqtt_topic" in errors(one(mqtt_topic=topic))
-
-
-@pytest.mark.parametrize(
-    "camera,field",
-    [
-        ({"id": "a\n"}, "id"),
-        ({"video": "a.avi\n"}, "video"),
-        ({"rtsp": "rtsp://h/x\n"}, "rtsp"),
-        ({"rtsp_path": "uav-a\n"}, "rtsp_path"),
-        ({"captioning": {"prompt": "Describe the scene.\n"}}, "captioning.prompt"),
-    ],
-    ids=["id", "video", "rtsp", "rtsp_path", "prompt"],
-)
-def test_a_trailing_newline_is_refused(camera, field):
-    """A YAML block scalar (`prompt: >`) ends with a newline; it must not reach a pipeline parameter."""
-    assert f"cameras.0.{field}" in errors(one(**{"id": "a", **camera}))
-
-
-@pytest.mark.parametrize("camera", [{"detection": {"model": "yolo..v2/m.xml"}}, {"captioning": {"model": "..."}}], ids=["detection", "vlm"])
-def test_a_model_path_the_pipeline_schema_refuses_is_refused_by_check(camera):
-    """`make check-cameras` refuses a model path that the pipeline schema would refuse at arming."""
-    with pytest.raises(cc.ConfigError):
-        cc.parse_config(one(**camera))
-
-
 # ── whole file ────────────────────────────────────────────────────────────────
 
 
-def test_defaults():
+def test_unset_fields_take_the_documented_defaults():
     c = cam()
     assert (c.enabled, c.overlay) == (True, True)
     assert (c.rtsp, c.device, c.width, c.height, c.fps, c.rtsp_path, c.mqtt_topic) == (None,) * 7
     assert c.detection.device == "npu" and c.detection.model == "yolo11s/yolo11s_openvino_model/yolo11s.xml"
     assert c.captioning.enabled is False and c.captioning.device == "gpu" and c.captioning.model == "InternVL2-1B"
     assert c.captioning.max_new_tokens == 50 and c.captioning.prompt == "Describe what you see in the scene."
-    assert cc.parse_config({"cameras": [{"id": "a"}]}).version == cc.SCHEMA_VERSION
+    assert cc.parse_config(one()).version == cc.SCHEMA_VERSION
 
 
 @pytest.mark.parametrize(
@@ -285,7 +161,7 @@ def test_defaults():
         (one(captionning={"enabled": True}), "captionning"),
         (one(captioning={"enabld": True}), "enabld"),
         (one(detection={"modle": "m.xml"}), "modle"),
-        ({"cameras": [{"id": "a"}], "extra": 1}, "extra"),
+        ({**one(), "extra": 1}, "extra"),
     ],
 )
 def test_a_misspelled_key_is_an_error_not_ignored(data, key):
@@ -293,13 +169,13 @@ def test_a_misspelled_key_is_an_error_not_ignored(data, key):
     assert key in message and "Extra inputs are not permitted" in message
 
 
-def test_version_must_be_the_supported_one():
-    assert cc.parse_config({"version": cc.SCHEMA_VERSION, "cameras": [{"id": "a"}]})
-    assert "unsupported version 2" in errors({"version": 2, "cameras": [{"id": "a"}]})
+def test_only_the_supported_version_is_accepted():
+    assert cc.parse_config({"version": cc.SCHEMA_VERSION, **one()})
+    assert "unsupported version 2" in errors({"version": 2, **one()})
 
 
 @pytest.mark.parametrize("data", [{}, {"cameras": []}, {"cameras": None}])
-def test_at_least_one_camera(data):
+def test_a_file_without_cameras_is_refused(data):
     assert "cameras" in errors(data)
 
 
@@ -325,64 +201,75 @@ def test_duplicates_are_refused_and_name_both_cameras(cameras, message):
     assert message in text and f"'{cameras[0]['id']}' and '{cameras[1]['id']}'" in text
 
 
-def test_different_sources_do_not_clash():
+def test_cameras_with_different_sources_do_not_clash():
     config = cc.parse_config({"cameras": [{"id": "a", "device": "/dev/video0"}, {"id": "b", "device": "/dev/video1"}, {"id": "c"}, {"id": "d"}]})
     assert [c.id for c in config.cameras] == ["a", "b", "c", "d"]
 
 
 def test_every_problem_is_listed_not_only_the_first():
-    message = errors({"cameras": [{"id": "A", "video": "x.mov", "detection": {"device": "tpu"}}]})
+    message = errors(one(id="A", video="x.mov", detection={"device": "tpu"}))
     assert {line.split(":")[0] for line in message.splitlines()} == {"cameras.0.id", "cameras.0.video", "cameras.0.detection.device"}
 
 
 def test_error_lines_say_where_the_problem_is_without_pydantic_noise():
-    assert errors({"cameras": [{"id": "a", "overlay": "maybe"}]}).startswith("cameras.0.overlay: ")
+    assert errors(one(overlay="maybe")).startswith("cameras.0.overlay: ")
     assert "Value error" not in errors(one(id="A"))
 
 
 # ── loading ───────────────────────────────────────────────────────────────────
 
 
-def test_load_a_yaml_file(tmp_path):
-    f = tmp_path / "c.yaml"
-    f.write_text("version: 1\ncameras:\n  - id: a\n    overlay: false\n")
-    assert cc.load_config(str(f)).cameras[0].overlay is False
-
-
-def test_a_json_file_loads_too(tmp_path):
-    f = tmp_path / "c.json"
-    f.write_text(json.dumps({"cameras": [{"id": "a"}]}))
-    assert cc.load_config(str(f)).cameras[0].id == "a"
-
-
-@pytest.mark.parametrize("name", ["nope.yaml", "."], ids=["missing", "directory"])
-def test_a_file_that_cannot_be_read(tmp_path, name):
-    with pytest.raises(cc.ConfigError, match="cannot read"):
-        cc.load_config(str(tmp_path / name))
-
-
-@pytest.mark.parametrize("text,message", [("cameras: [unclosed\n", "not valid YAML"), ("", "mapping"), ("- a\n- b\n", "mapping")])
-def test_broken_or_empty_yaml(tmp_path, text, message):
-    f = tmp_path / "c.yaml"
+@pytest.mark.parametrize(
+    "name,text", [("c.yaml", "version: 1\ncameras:\n  - id: a\n    overlay: false\n"), ("c.json", json.dumps(one(overlay=False)))], ids=["yaml", "json"]
+)
+def test_a_yaml_or_json_file_loads(tmp_path, name, text):
+    f = tmp_path / name
     f.write_text(text)
+    camera = cc.load_config(str(f)).cameras[0]
+    assert (camera.id, camera.overlay) == ("a", False)
+
+
+@pytest.mark.parametrize(
+    "name,content,message",
+    [
+        ("nope.yaml", None, "cannot read"),
+        (".", None, "cannot read"),
+        ("c.yaml", "cameras: [unclosed\n", "not valid YAML"),
+        ("c.yaml", "", "mapping"),
+        ("c.yaml", "- a\n- b\n", "mapping"),
+        # saved as Latin-1: a ConfigError the manager reports, not a traceback
+        ("c.yaml", b"cameras:\n  - id: a\n    captioning: {prompt: caf\xe9}\n", "not UTF-8 text"),
+    ],
+    ids=["missing", "directory", "broken-yaml", "empty", "list", "not-utf8"],
+)
+def test_a_file_that_cannot_be_read_or_parsed_is_a_config_error(tmp_path, name, content, message):
+    f = tmp_path / name
+    if isinstance(content, bytes):
+        f.write_bytes(content)
+    elif content is not None:
+        f.write_text(content)
     with pytest.raises(cc.ConfigError, match=message):
         cc.load_config(str(f))
 
 
-def test_a_file_that_is_not_utf8_is_a_config_error(tmp_path):
-    """A file saved as Latin-1 gives a ConfigError (which the manager reports), not a traceback."""
-    f = tmp_path / "c.yaml"
-    f.write_bytes(b"cameras:\n  - id: a\n    captioning: {prompt: caf\xe9}\n")
-    with pytest.raises(cc.ConfigError):
-        cc.load_config(str(f))
-
-
-def test_json_schema_describes_a_camera_for_forms():
+def test_the_json_schema_describes_a_camera_for_forms():
     schema = cc.json_schema()
     assert schema["additionalProperties"] is False
     camera = schema["$defs"]["Camera"]["properties"]
-    assert {"id", "enabled", "video", "rtsp", "device", "width", "height", "fps", "detection", "captioning", "overlay", "rtsp_path", "mqtt_topic"} == set(
-        camera
-    )
+    assert set(camera) == {
+        "id",
+        "enabled",
+        "video",
+        "rtsp",
+        "device",
+        "width",
+        "height",
+        "fps",
+        "detection",
+        "captioning",
+        "overlay",
+        "rtsp_path",
+        "mqtt_topic",
+    }
     assert {"Detection", "Captioning"} <= set(schema["$defs"])
     json.dumps(schema)

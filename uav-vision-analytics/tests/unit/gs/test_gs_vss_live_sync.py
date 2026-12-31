@@ -31,9 +31,16 @@ def detected(*cameras, reachable=True):
     return {"reachable": reachable, "cameras": [{"camera": c} for c in cameras]}
 
 
-def stream(camera, state="running", host=HOST, url=None, name=None):
-    name = name or uav_naming.stream_name(host, camera)
-    return {"stream_name": name, "state": state, "stream_url": url or f"rtsp://{host}:8555/{camera}", "stream_id": f"id-{camera}"}
+def feed(camera, state="running", url=None, host=HOST):
+    """A VSS live stream as this app registers it for `camera` of `host`."""
+    name = uav_naming.stream_name(host, camera)
+    return {
+        "stream_id": f"s-{camera}",
+        "stream_name": name,
+        "state": state,
+        "tags": ["uav", host, camera, name],
+        "stream_url": url or f"rtsp://{host}:8555/{camera}",
+    }
 
 
 def plan(cams, streams=(), now=NOW, reachable=True):
@@ -62,29 +69,29 @@ def test_the_registry_is_updated_before_anything_is_sent():
 
 @pytest.mark.parametrize("state", ["running", "starting", "reconnecting"])
 def test_an_active_feed_needs_nothing(state):
-    result = plan(["a"], [stream("a", state)])
+    result = plan(["a"], [feed("a", state)])
     assert result["start"] == [] and result["delete"] == [] and result["pause"] == []
 
 
 def test_a_paused_feed_is_resumed():
-    paused = stream("a", "paused")
+    paused = feed("a", "paused")
     assert plan(["a"], [paused])["start"] == [("resume", paused["stream_name"], "a", paused)]
 
 
 @pytest.mark.parametrize("url", ["rtsp://10.0.0.5:9999/a", "rtsp://10.0.0.7:8555/a", "rtsp://10.0.0.5:8555/b"])
 def test_a_feed_that_moved_to_another_url_is_deleted_and_registered_again(url):
-    old = stream("a", url=url)
+    old = feed("a", url=url)
     result = plan(["a"], [old])
     assert result["delete"] == [old] and actions(result) == [("register", old["stream_name"])]
 
 
 def test_a_trailing_slash_is_not_a_move():
-    assert plan(["a"], [stream("a", url="rtsp://10.0.0.5:8555/a/")])["delete"] == []
+    assert plan(["a"], [feed("a", url="rtsp://10.0.0.5:8555/a/")])["delete"] == []
 
 
 @pytest.mark.parametrize("state", ["error", "stopped"])
 def test_a_failed_feed_is_recreated_but_not_on_every_pass(state):
-    failed = stream("a", state)
+    failed = feed("a", state)
     first = plan(["a"], [failed])
     assert first["delete"] == [failed] and len(first["start"]) == 1
     sync._recreated_at[failed["stream_name"]] = NOW - 10
@@ -94,24 +101,24 @@ def test_a_failed_feed_is_recreated_but_not_on_every_pass(state):
 
 
 def test_a_failed_feed_that_also_moved_is_recreated_at_once():
-    failed = stream("a", "error", url="rtsp://10.0.0.5:9999/a")
+    failed = feed("a", "error", url="rtsp://10.0.0.5:9999/a")
     sync._recreated_at[failed["stream_name"]] = NOW - 1
     assert plan(["a"], [failed])["delete"] == [failed]
 
 
 @pytest.mark.parametrize("state", sync.ACTIVE_STATES)
 def test_a_feed_of_a_camera_that_stopped_is_paused_so_it_frees_its_slot(state):
-    gone = stream("gone", state)
-    assert plan(["a"], [gone, stream("a")])["pause"] == [gone]
+    gone = feed("gone", state)
+    assert plan(["a"], [gone, feed("a")])["pause"] == [gone]
 
 
 @pytest.mark.parametrize("state", sync.IDLE_STATES)
 def test_a_stopped_camera_whose_feed_is_already_idle_is_left_alone(state):
-    assert plan(["a"], [stream("gone", state), stream("a")])["pause"] == []
+    assert plan(["a"], [feed("gone", state), feed("a")])["pause"] == []
 
 
 def test_streams_of_other_hosts_and_foreign_streams_are_never_touched():
-    other_host = stream("a", host=OTHER)
+    other_host = feed("a", host=OTHER)
     foreign = {"stream_name": "someone-elses-stream", "state": "running", "stream_url": "rtsp://x/y"}
     nameless = {"state": "running", "stream_url": "rtsp://x/z"}
     result = plan([], [other_host, foreign, nameless])
@@ -128,7 +135,7 @@ def test_a_legacy_stream_is_adopted_by_the_first_host_that_sees_it():
 
 
 def test_an_unreachable_host_keeps_its_feeds_for_a_while_then_pauses_them():
-    running = stream("a")
+    running = feed("a")
     first = plan([], [running], reachable=False)
     assert first["pause"] == [] and first["error"] == f"UAV host {HOST} is not reachable" and first["start"] == []
     assert plan([], [running], now=NOW + sync.UNREACHABLE_PAUSE_SECONDS - 1, reachable=False)["pause"] == []
@@ -136,7 +143,7 @@ def test_an_unreachable_host_keeps_its_feeds_for_a_while_then_pauses_them():
 
 
 def test_an_unreachable_host_does_not_pause_feeds_that_are_already_idle():
-    idle = stream("a", "paused")
+    idle = feed("a", "paused")
     plan([], [idle], reachable=False)
     assert plan([], [idle], now=NOW + 999, reachable=False)["pause"] == []
 
@@ -245,20 +252,28 @@ def vss(monkeypatch):
     return fake
 
 
-def reconcile(*cameras, reachable=True, hosts=(HOST,)):
-    asyncio.run(sync._reconcile(None, list(hosts), [detected(*cameras, reachable=reachable) for _ in hosts]))
+@pytest.fixture
+def no_vss_client(monkeypatch):
+    """The VSS client is a placeholder: every VSS call goes through the patched `sync._call`."""
+
+    @contextlib.asynccontextmanager
+    async def placeholder(**_):
+        yield None
+
+    monkeypatch.setattr(vss_search, "_client", lambda **_: placeholder())
+
+
+def detect_on_every_host(monkeypatch, *cameras):
+    async def detector(_host):
+        return detected(*cameras)
+
+    monkeypatch.setattr(sync, "_detector", detector)
+
+
+def reconcile(*cameras, reachable=True):
+    """One reconciliation pass for HOST alone; returns its state."""
+    asyncio.run(sync._reconcile(None, [HOST], [detected(*cameras, reachable=reachable)]))
     return sync._hosts[HOST]
-
-
-def feed(camera, state="running", url=None, host=HOST):
-    name = uav_naming.stream_name(host, camera)
-    return {
-        "stream_id": f"s-{camera}",
-        "stream_name": name,
-        "state": state,
-        "tags": ["uav", host, camera, name],
-        "stream_url": url or f"rtsp://{host}:8555/{camera}",
-    }
 
 
 def test_a_new_camera_is_registered_once_with_its_four_tags(vss):
@@ -344,20 +359,11 @@ def test_a_vss_limit_lower_than_ours_queues_the_rest(vss):
     assert len(vss.verbs("POST")) == 2, "after the first refusal no more registrations are tried in this pass"
 
 
-def test_the_tab_being_viewed_gets_the_free_slots_first(vss, monkeypatch):
+def test_the_tab_being_viewed_gets_the_free_slots_first(vss, no_vss_client, monkeypatch):
     monkeypatch.setattr(sync, "LIVE_STREAM_MAX", 1)
     sync._hosts[OTHER] = sync._new_host_state()
     monkeypatch.setattr(sync, "_priority_host", OTHER)
-
-    async def detector(host):
-        return detected("a")
-
-    @contextlib.asynccontextmanager
-    async def no_client(**_):
-        yield None
-
-    monkeypatch.setattr(sync, "_detector", detector)
-    monkeypatch.setattr(vss_search, "_client", lambda **_: no_client())
+    detect_on_every_host(monkeypatch, "a")
     asyncio.run(sync._run_once())
     assert [body["tags"][1] for _m, _u, body in vss.verbs("POST")] == [OTHER]
     assert [s["state"] for s in sync._hosts[HOST]["streams"]] == ["queued"]
@@ -369,14 +375,12 @@ def test_a_host_dropped_while_its_cameras_were_looked_up_is_skipped(vss):
 
 
 def test_a_failed_register_is_reported_and_does_not_stop_the_other_cameras(vss, monkeypatch):
-    original = vss.__call__
-
-    async def flaky(client, method, url, **kwargs):
+    async def camera_a_fails(client, method, url, **kwargs):
         if method == "POST" and kwargs["json"]["tags"][2] == "a":
             raise RuntimeError("POST /streams -> 500: boom")
-        return await original(client, method, url, **kwargs)
+        return await vss(client, method, url, **kwargs)
 
-    monkeypatch.setattr(sync, "_call", flaky)
+    monkeypatch.setattr(sync, "_call", camera_a_fails)
     state = reconcile("a", "b")
     assert state["last_error"] == "POST /streams -> 500: boom"
     assert [s["stream_name"] for s in vss.streams] == [uav_naming.stream_name(HOST, "b")]
@@ -390,13 +394,8 @@ def test_a_failed_delete_or_pause_is_reported(vss, verb):
     assert "vss down" in state["last_error"]
 
 
-def test_the_last_error_is_bounded(vss, monkeypatch):
-    async def failing(client, method, url, **kwargs):
-        if method == "POST":
-            raise RuntimeError("x" * 400)
-        return await vss(client, method, url, **kwargs)
-
-    monkeypatch.setattr(sync, "_call", failing)
+def test_the_last_error_is_bounded(vss):
+    vss.fail["POST"] = RuntimeError("x" * 400)
     assert len(reconcile("a", "b")["last_error"]) == 500
 
 
@@ -437,21 +436,10 @@ def test_an_unreachable_host_is_reported_and_keeps_its_feeds_for_now(vss):
 # ── one pass of the loop ──────────────────────────────────────────────────────
 
 
-def test_run_once_records_a_vss_failure_on_every_tracked_host(monkeypatch):
-    async def down(client, method, url, **kwargs):
-        raise RuntimeError("GET /streams -> 503: unavailable")
-
-    async def detector(host):
-        return detected("a")
-
-    @contextlib.asynccontextmanager
-    async def client(**_):
-        yield None
-
+def test_run_once_records_a_vss_failure_on_every_tracked_host(vss, no_vss_client, monkeypatch):
+    vss.fail["GET"] = RuntimeError("GET /streams -> 503: unavailable")
     sync._hosts[OTHER] = sync._new_host_state()
-    monkeypatch.setattr(sync, "_detector", detector)
-    monkeypatch.setattr(sync, "_call", down)
-    monkeypatch.setattr(vss_search, "_client", lambda **kw: client())
+    detect_on_every_host(monkeypatch, "a")
     before = sync._pass_count
     asyncio.run(sync._run_once())
     assert {h: s["last_error"] for h, s in sync._hosts.items()} == {HOST: "GET /streams -> 503: unavailable", OTHER: "GET /streams -> 503: unavailable"}
@@ -547,17 +535,11 @@ def test_only_one_loop_runs_however_often_a_tab_asks(monkeypatch):
 
 
 @pytest.fixture
-def api(client, vss, monkeypatch):
+def api(client, vss, no_vss_client, monkeypatch):
     """The live-sync routes with search on, no background loop and a VSS that needs no network."""
     monkeypatch.setattr(vss_search, "VSS_ENABLED", True)
     monkeypatch.setattr(sync, "_ensure_loop", lambda: None)
     monkeypatch.setattr(sync, "KICK_WAIT_SECONDS", 0)
-
-    @contextlib.asynccontextmanager
-    async def no_client(**_):
-        yield None
-
-    monkeypatch.setattr(vss_search, "_client", lambda **kw: no_client())
     return client
 
 

@@ -9,13 +9,7 @@ import pytest
 from lib import repo, va
 
 cc = va.camera_config()
-FILES = [("cameras-pymavlink.yaml", "config-pymavlink"), ("cameras-uavsdk.yaml", "config-uavsdk")]
 STANDALONE = "cameras-pymavlink.yaml"
-
-
-@pytest.fixture(autouse=True)
-def _uav_id(monkeypatch):
-    monkeypatch.setenv("UAV_ID", "uav-1")
 
 
 @lru_cache(maxsize=None)
@@ -23,21 +17,17 @@ def _load(name):
     return cc.load_config(str(repo.VA / "configs" / name))
 
 
-def _pipelines(*configs):
-    return {p["name"] for config in configs for p in va.pipeline_config(config)}
-
-
-@pytest.mark.parametrize("cameras,config", FILES)
-def test_shipped_file_is_valid_against_its_pipelines(cameras, config):
-    plans = cc.build_plan(_load(cameras), check_files=False, pipelines=_pipelines(config))
+@pytest.mark.parametrize("cameras,config", va.SHIPPED_CAMERAS.items())
+def test_a_shipped_file_plans_three_cameras_on_distinct_paths_and_topics(cameras, config):
+    plans = cc.build_plan(_load(cameras), check_files=False, pipelines=va.pipeline_names(config))
     assert len(plans) == 3
     assert len({p.rtsp_path for p in plans}) == len(plans), "two cameras on one stream path"
     topics = [p.mqtt_topic for p in plans if p.mqtt_topic]
     assert len(topics) == len(set(topics)), "two cameras publish captions on one topic"
 
 
-@pytest.mark.parametrize("cameras,config", FILES)
-def test_shipped_file_has_version_and_comments_for_every_option(cameras, config):
+@pytest.mark.parametrize("cameras", va.SHIPPED_CAMERAS)
+def test_a_shipped_file_has_a_version_and_shows_every_option(cameras):
     text = (repo.VA / "configs" / cameras).read_text(encoding="utf-8")
     assert "version: 1" in text and "cpu | gpu | npu" in text, "the file must say which devices detection can use"
     for option in ("enabled:", "overlay:", "detection:", "captioning:", "device:", "model:", "prompt:", "max_new_tokens:"):
@@ -50,7 +40,7 @@ def test_standalone_cameras_read_the_sample_videos_that_ship():
         assert (repo.VA / "resources/videos" / camera.video).is_file(), f"{camera.id}: {camera.video}"
 
 
-def test_standalone_default_has_a_live_camera_example_that_is_disabled():
+def test_the_standalone_live_camera_example_is_disabled():
     """A live camera needs hardware, so the shipped example must not start without one."""
     live = [c for c in _load(STANDALONE).cameras if c.device]
     assert live and all(not c.enabled for c in live)
@@ -64,5 +54,5 @@ def test_the_live_camera_example_runs_once_enabled(configs, captions, pipeline):
     for camera in config.cameras:
         camera.enabled = camera.device is not None
         camera.captioning.enabled = captions
-    plans = cc.build_plan(config, check_files=False, pipelines=_pipelines(*configs))
+    plans = cc.build_plan(config, check_files=False, pipelines=va.pipeline_names(*configs))
     assert [p.pipeline for p in plans] == [pipeline]

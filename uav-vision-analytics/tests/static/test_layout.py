@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""Required files, executable scripts, every script, YAML and JSON file parses."""
+"""Required files exist, scripts are executable, and every shell, Python, YAML and JSON file parses."""
 
 import json
 import os
@@ -64,8 +64,42 @@ REQUIRED = {
 }
 
 
-def _all(component, pattern):
-    return repo.files(repo.COMPONENTS[component], pattern)
+def _bash_syntax_error(path):
+    result = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True)
+    return result.stderr.strip() if result.returncode else None
+
+
+def _python_syntax_error(path):
+    try:
+        compile(repo.text(path), str(path), "exec")
+    except SyntaxError as exc:
+        return f"line {exc.lineno}: {exc.msg}"
+    return None
+
+
+def _yaml_error(path):
+    try:
+        list(yaml.safe_load_all(repo.text(path)))
+    except yaml.YAMLError as exc:
+        return str(exc).splitlines()[0]
+    return None
+
+
+def _json_error(path):
+    try:
+        json.loads(repo.text(path))
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+# kind -> (file name globs, function returning the parse error of a file or None)
+PARSERS = {
+    "shell": (("*.sh",), _bash_syntax_error),
+    "python": (("*.py",), _python_syntax_error),
+    "yaml": (("*.yml", "*.yaml"), _yaml_error),
+    "json": (("*.json",), _json_error),
+}
 
 
 @pytest.mark.parametrize("component", REQUIRED)
@@ -76,52 +110,16 @@ def test_required_files_exist(component):
 
 
 @pytest.mark.parametrize("component", REQUIRED)
-def test_scripts_are_executable(component):
+def test_shell_scripts_are_executable(component):
     """The Makefiles call ./scripts/x.sh directly, so a lost executable bit breaks `make`."""
-    not_exec = [str(p.relative_to(repo.ROOT)) for p in _all(component, "*.sh") if not os.access(p, os.X_OK)]
+    not_exec = [str(p.relative_to(repo.ROOT)) for p in repo.files(repo.COMPONENTS[component], "*.sh") if not os.access(p, os.X_OK)]
     assert not not_exec, f"not executable: {not_exec}"
 
 
+@pytest.mark.parametrize("kind", PARSERS)
 @pytest.mark.parametrize("component", REQUIRED)
-def test_shell_scripts_parse(component):
-    bad = []
-    for path in _all(component, "*.sh"):
-        result = subprocess.run(["bash", "-n", str(path)], capture_output=True, text=True)
-        if result.returncode:
-            bad.append(f"{path.relative_to(repo.ROOT)}: {result.stderr.strip()}")
-    assert not bad, "\n".join(bad)
-
-
-@pytest.mark.parametrize("component", REQUIRED)
-def test_python_files_compile(component):
-    bad = []
-    for path in _all(component, "*.py"):
-        try:
-            compile(repo.text(path), str(path), "exec")
-        except SyntaxError as exc:
-            bad.append(f"{path.relative_to(repo.ROOT)}:{exc.lineno}: {exc.msg}")
-    assert not bad, "\n".join(bad)
-
-
-@pytest.mark.parametrize("component", REQUIRED)
-def test_yaml_files_parse(component):
-    bad = []
-    for path in _all(component, "*.y*ml"):
-        if path.suffix not in (".yml", ".yaml"):
-            continue
-        try:
-            list(yaml.safe_load_all(repo.text(path)))
-        except yaml.YAMLError as exc:
-            bad.append(f"{path.relative_to(repo.ROOT)}: {str(exc).splitlines()[0]}")
-    assert not bad, "\n".join(bad)
-
-
-@pytest.mark.parametrize("component", REQUIRED)
-def test_json_files_parse(component):
-    bad = []
-    for path in _all(component, "*.json"):
-        try:
-            json.loads(repo.text(path))
-        except ValueError as exc:
-            bad.append(f"{path.relative_to(repo.ROOT)}: {exc}")
+def test_source_files_parse(component, kind):
+    patterns, error_of = PARSERS[kind]
+    paths = [p for pattern in patterns for p in repo.files(repo.COMPONENTS[component], pattern)]
+    bad = [f"{p.relative_to(repo.ROOT)}: {error}" for p in paths if (error := error_of(p))]
     assert not bad, "\n".join(bad)

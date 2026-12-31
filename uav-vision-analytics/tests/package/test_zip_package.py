@@ -27,9 +27,11 @@ APPS = ("uav-vision-analytics", "uav-ground-station")
 TOP_LEVEL = {"uav-mission-compute-sdk", "uav-vision-analytics", "uav-ground-station"}
 URL_RE = re.compile(r"https://github\.com/[^\s)`\"']+/releases/download/[^\s)`\"']+")
 EXPECTED_URL = f"https://github.com/open-edge-platform/federal-and-aerospace-ai-suite/releases/download/fedaero-latest/{ZIP_NAME}"
-# Device state and developer files that must never ship.
+# Device state, developer files and the test suite, which must never ship.
 FORBIDDEN = (
     r"(^|/)tests/",
+    r"(^|/)pytest\.ini$",
+    r"(^|/)conftest\.py$",
     r"(^|/)\.env$",
     r"/ssl/",
     r"/resources/venv/",
@@ -71,6 +73,25 @@ def _make_init(app_dir):
     return subprocess.run(["make", "init"], cwd=app_dir, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
 
 
+def _initialised_env(app_dir):
+    """The .env of the unzipped application, running `make init` first when no earlier test did."""
+    env = app_dir / ".env"
+    if not env.is_file():
+        out = _make_init(app_dir)
+        assert out.returncode == 0, out.stdout[-800:] + out.stderr[-800:]
+        assert env.is_file(), "make init did not create .env"
+    return env
+
+
+def _git_ls(*options):
+    """`git ls-files <options>` of the packaged folders, NUL-separated; skips outside a git checkout."""
+    _need("git")
+    out = subprocess.run(["git", "-C", str(ROOT), "ls-files", *options, "--", *sorted(TOP_LEVEL)], capture_output=True)
+    if out.returncode != 0:
+        pytest.skip("not a git checkout")
+    return out.stdout.decode()
+
+
 @pytest.fixture(scope="session")
 def built_zip(tmp_path_factory):
     """The package, built once per run into a folder that does not exist yet."""
@@ -96,19 +117,10 @@ def unzipped(built_zip, tmp_path_factory):
 # --- the documented download -------------------------------------------------------------------------------------
 
 
-def _doc_urls():
-    found = {}
-    for comp in repo.COMPONENTS.values():
-        for md in repo.files(comp, "*.md"):
-            for url in URL_RE.findall(md.read_text(errors="replace")):
-                found.setdefault(url.rstrip(".,;"), set()).add(str(md.relative_to(ROOT)))
-    return found
-
-
 def test_the_guides_point_at_the_published_package():
-    urls = _doc_urls()
+    urls = {url.rstrip(".,;") for md in docs.md_files() for url in URL_RE.findall(repo.text(md))}
     assert urls, "no guide shows how to download the package"
-    assert set(urls) == {EXPECTED_URL}, f"unexpected package URLs in the guides: {sorted(set(urls) - {EXPECTED_URL})}"
+    assert urls == {EXPECTED_URL}, f"unexpected package URLs in the guides: {sorted(urls - {EXPECTED_URL})}"
 
 
 def test_the_published_name_is_what_the_makefile_builds(built_zip):
@@ -167,12 +179,22 @@ GUIDES_WITH_DOWNLOAD = (
     "uav-vision-analytics/docs/user-guide/uav-vision-analytics/deploy/deploy-standalone.md",
     "uav-vision-analytics/docs/user-guide/uav-ground-station/get-started.md",
 )
+# Files the guides tell a user to open or run after unzipping.
+PACKAGED = (
+    *(f"{app}/{name}" for app in APPS for name in ("Makefile", ".env.example", "README.md")),
+    *GUIDES_WITH_DOWNLOAD,
+    *(f"uav-ground-station/{name}" for name in repo.COMPOSE_FILES["gs"]),
+    "uav-ground-station/backend/main.py",
+    "uav-ground-station/configs/mediamtx.yml",
+    *(f"uav-vision-analytics/{name}" for name in repo.COMPOSE_FILES["va"]),
+    "uav-vision-analytics/configs/cameras-pymavlink.yaml",
+    "uav-vision-analytics/scripts/mavlink_pipeline_manager.py",
+)
 
 
 def _documented_install_commands(guide):
     """The shell lines of the guide's 'Download the ZIP' block, exactly as a reader copies them."""
-    text = (ROOT / guide).read_text(encoding="utf-8")
-    for fence in docs.fences(text):
+    for fence in docs.file_fences(ROOT / guide):
         commands = docs.commands(fence.body)
         if any(c.startswith("curl -OjL") for c in commands):
             return commands
@@ -180,10 +202,10 @@ def _documented_install_commands(guide):
 
 
 @pytest.mark.parametrize("guide", GUIDES_WITH_DOWNLOAD)
-def test_each_guide_documents_the_download_and_the_unzip(guide):
+def test_the_guide_documents_the_download_and_the_unzip(guide):
     commands = _documented_install_commands(guide)
-    assert commands[0] == f"curl -OjL {EXPECTED_URL}", commands
-    assert f"unzip {ZIP_NAME}" in "\n".join(f.body for f in docs.fences((ROOT / guide).read_text(encoding="utf-8")))
+    assert commands and commands[0] == f"curl -OjL {EXPECTED_URL}", commands
+    assert any(f"unzip {ZIP_NAME}" in fence.body for fence in docs.file_fences(ROOT / guide))
 
 
 @pytest.fixture(scope="session")
@@ -215,7 +237,7 @@ def run_download(tmp_path_factory):
 @pytest.mark.needs_network
 @pytest.mark.parametrize("guide", GUIDES_WITH_DOWNLOAD)
 def test_the_documented_download_and_unzip_give_both_application_folders(guide, run_download):
-    """Corner: runs the commands of the guide as written (curl -OjL, unzip) in an empty folder, with the network the reader has."""
+    """Runs the commands of the guide as written (curl -OjL, unzip) in an empty folder, with the network the reader has."""
     folder = run_download(_documented_install_commands(guide)[0])
     for app in APPS:
         assert (folder / app / "Makefile").is_file(), f"{app}/ is not in the downloaded package"
@@ -229,7 +251,7 @@ def test_the_package_is_a_valid_zip(built_zip):
         assert z.testzip() is None
 
 
-def test_only_the_expected_top_level_folders(names):
+def test_the_package_holds_only_the_three_product_folders(names):
     assert {n.split("/", 1)[0] for n in names} == TOP_LEVEL
 
 
@@ -238,61 +260,26 @@ def test_each_application_folder_is_there_and_not_empty(names, app):
     assert sum(n.startswith(app + "/") and not n.endswith("/") for n in names) > 20
 
 
-@pytest.mark.parametrize("app", APPS)
-@pytest.mark.parametrize("required", ["Makefile", ".env.example", "README.md"])
-def test_files_a_guide_relies_on_are_in_the_package(names, app, required):
-    assert any(n.startswith(f"{app}/{required}") for n in names), f"{app}/{required} is missing from the package"
-
-
-def test_the_user_guides_are_in_the_package(names):
-    """Both applications' guides live under uav-vision-analytics/docs/user-guide."""
-    for guide in (
-        "uav-vision-analytics/docs/user-guide/uav-vision-analytics/deploy/deploy-standalone.md",
-        "uav-vision-analytics/docs/user-guide/uav-ground-station/get-started.md",
-    ):
-        assert guide in names, f"{guide} is missing from the package"
-
-
-def test_the_ground_station_compose_files_are_in_the_package(names):
-    for f in ("docker-compose.yml", "docker-compose-mediamtx.yml", "docker-compose-vss.yml"):
-        assert f"uav-ground-station/{f}" in names
-
-
-def test_the_vision_analytics_assets_are_in_the_package(names):
-    for needed in (
-        "uav-vision-analytics/configs/cameras-pymavlink.yaml",
-        "uav-vision-analytics/scripts/mavlink_pipeline_manager.py",
-        "uav-vision-analytics/docker-compose-pymavlink.yml",
-        "uav-ground-station/docker-compose-mediamtx.yml",
-        "uav-ground-station/backend/main.py",
-        "uav-ground-station/configs/mediamtx.yml",
-    ):
-        assert needed in names, f"{needed} is missing from the package"
+@pytest.mark.parametrize("entry", PACKAGED)
+def test_a_file_the_guides_rely_on_is_in_the_package(names, entry):
+    assert entry in names
 
 
 @pytest.mark.parametrize("pattern", FORBIDDEN)
-def test_no_device_state_or_developer_files_in_the_package(names, pattern):
+def test_no_device_state_developer_file_or_test_file_in_the_package(names, pattern):
     leaked = [n for n in names if re.search(pattern, n)]
     assert not leaked, f"{pattern!r} must not ship: {leaked[:5]}"
 
 
-def test_the_test_suite_stays_out_of_the_package(names):
-    assert not [n for n in names if "/tests/" in n or n.endswith("pytest.ini") or n.endswith("conftest.py")]
-
-
-def test_nothing_tracked_is_left_out_by_mistake(names):
-    _need("git")
-    out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", *sorted(TOP_LEVEL)], capture_output=True)
-    if out.returncode != 0:
-        pytest.skip("not a git checkout")
-    tracked = {n for n in out.stdout.decode().split("\0") if n and not (ROOT / n).is_symlink()}
-    tracked = {n for n in tracked if not re.search("|".join(FORBIDDEN), n)}
+def test_every_tracked_file_that_may_ship_is_in_the_package(names):
+    forbidden = re.compile("|".join(FORBIDDEN))
+    tracked = {n for n in _git_ls("-z").split("\0") if n and not (ROOT / n).is_symlink() and not forbidden.search(n)}
     missing = sorted(tracked - set(names))
     assert not missing, f"tracked files missing from the package: {missing[:10]}"
 
 
 def test_a_stale_package_is_replaced_not_updated(built_zip, names, tmp_path):
-    """Corner: an older package in dist/ (a re-run) is rebuilt from scratch; `zip` alone would keep its stale entries."""
+    """An older package in dist/ (a re-run) is rebuilt from scratch; `zip` alone would keep its stale entries."""
     stale = tmp_path / ZIP_NAME
     shutil.copy(built_zip, stale)
     with zipfile.ZipFile(stale, "a") as z:
@@ -304,22 +291,14 @@ def test_a_stale_package_is_replaced_not_updated(built_zip, names, tmp_path):
 
 def test_no_git_ignored_file_of_the_checkout_is_in_the_package(names):
     """Device state of a deployed checkout (.env, TLS keys, models, venv, caches, results) is git-ignored and never ships."""
-    _need("git")
-    out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "-o", "-i", "--exclude-standard", "--", *sorted(TOP_LEVEL)], capture_output=True)
-    if out.returncode != 0:
-        pytest.skip("not a git checkout")
-    ignored = {n for n in out.stdout.decode().split("\0") if n}
+    ignored = {n for n in _git_ls("-z", "-o", "-i", "--exclude-standard").split("\0") if n}
     leaked = sorted(ignored & set(names))
     assert not leaked, f"git-ignored files in the package: {leaked[:10]}"
 
 
 def test_executable_scripts_stay_executable_in_the_package(built_zip):
     """make init and make pymav-up run ./scripts/*.sh directly: a lost exec bit breaks them after unzip."""
-    _need("git")
-    out = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-s", "--", *sorted(TOP_LEVEL)], capture_output=True, text=True)
-    if out.returncode != 0:
-        pytest.skip("not a git checkout")
-    executable = {line.split("\t", 1)[1] for line in out.stdout.splitlines() if line.startswith("100755 ")}
+    executable = {line.split("\t", 1)[1] for line in _git_ls("-s").splitlines() if line.startswith("100755 ")}
     with zipfile.ZipFile(built_zip) as z:
         modes = {i.filename: (i.external_attr >> 16) & 0o777 for i in z.infolist()}
     lost = sorted(n for n in executable if n in modes and not modes[n] & 0o100)
@@ -330,78 +309,75 @@ def test_executable_scripts_stay_executable_in_the_package(built_zip):
 
 
 @pytest.mark.parametrize("app", APPS)
-def test_unzip_gives_the_application_folders(unzipped, app):
+def test_unzip_extracts_the_application_folder(unzipped, app):
     assert (unzipped / app / "Makefile").is_file()
 
 
-@pytest.mark.parametrize("app", APPS)
-def test_documented_make_targets_resolve_in_the_unzipped_tree(unzipped, app):
+@pytest.mark.parametrize(
+    "app,target",
+    [
+        ("uav-vision-analytics", "init"),
+        ("uav-vision-analytics", "pymav-up"),
+        ("uav-vision-analytics", "model"),
+        ("uav-ground-station", "init"),
+        ("uav-ground-station", "up"),
+    ],
+)
+def test_documented_make_target_expands_in_the_unzipped_tree(unzipped, app, target):
     """`make -n` parses the Makefile and its includes without running anything."""
-    wanted = ["init", "up"] if app == "uav-ground-station" else ["init", "pymav-up", "model"]
-    for target in wanted:
-        out = subprocess.run(["make", "-n", target], cwd=unzipped / app, capture_output=True, text=True, timeout=60)
-        assert out.returncode == 0, f"make -n {target} in {app}: {out.stderr[-500:]}"
+    out = subprocess.run(["make", "-n", target], cwd=unzipped / app, capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr[-500:]
 
 
 @pytest.mark.parametrize("app,key", [("uav-vision-analytics", "HOST_IP"), ("uav-ground-station", "VIZ_HOST_IP")])
-def test_make_init_creates_the_env_file(unzipped, app, key):
+def test_make_init_creates_an_env_file_with_every_setting_and_a_host_address(unzipped, app, key):
     _need("make")
     app_dir = unzipped / app
-    env = app_dir / ".env"
-    env.unlink(missing_ok=True)
-    out = _make_init(app_dir)
-    assert out.returncode == 0, out.stdout[-800:] + out.stderr[-800:]
-    assert env.is_file(), "make init did not create .env"
-    values = dict(row.split("=", 1) for row in env.read_text().splitlines() if "=" in row and not row.lstrip().startswith("#"))
+    (app_dir / ".env").unlink(missing_ok=True)
+    values = repo.env_keys(_initialised_env(app_dir))
     assert re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", values.get(key, "")), f"{key} is not an IPv4 address: {values.get(key)!r}"
-    example = app_dir / ".env.example"
-    example_keys = {row.split("=", 1)[0] for row in example.read_text().splitlines() if "=" in row and not row.lstrip().startswith("#")}
-    assert example_keys <= set(values), f"keys of .env.example missing from .env: {sorted(example_keys - set(values))[:5]}"
+    missing = sorted(set(repo.env_example(app_dir)) - set(values))
+    assert not missing, f"keys of .env.example missing from .env: {missing[:5]}"
 
 
 @pytest.mark.parametrize("app", APPS)
 def test_make_init_keeps_an_existing_env(unzipped, app):
-    """Corner: running it again (or after the user edited .env) must not overwrite the user's settings."""
-    env = unzipped / app / ".env"
-    if not env.is_file():
-        _make_init(unzipped / app)
+    """Running it again (or after the user edited .env) must not overwrite the user's settings."""
+    env = _initialised_env(unzipped / app)
     env.write_text(env.read_text() + "\nUSER_MARKER=keep-me\n")
     out = _make_init(unzipped / app)
     assert out.returncode == 0, out.stderr[-500:]
     assert "USER_MARKER=keep-me" in env.read_text()
 
 
+# device variable -> (globs of the host nodes that must all exist, prefix of the mapped node)
+DEVICE_NODES = {
+    "GPU_DEVICE": (("/dev/dri/card*", "/dev/dri/renderD*"), "/dev/dri/card"),
+    "GPU_RENDER_DEVICE": (("/dev/dri/card*", "/dev/dri/renderD*"), "/dev/dri/renderD"),
+    "NPU_DEVICE": (("/dev/accel/accel*",), "/dev/accel/accel"),
+}
+
+
+@pytest.mark.parametrize("key", DEVICE_NODES)
 @pytest.mark.parametrize("app", APPS)
-def test_make_init_maps_exactly_the_devices_the_host_has(unzipped, app):
+def test_make_init_maps_exactly_the_devices_the_host_has(unzipped, app, key):
     """A GPU or NPU node of the host is mapped; a host without one gets /dev/null, so compose starts on a CPU-only host."""
-    env = unzipped / app / ".env"
-    if not env.is_file():
-        assert _make_init(unzipped / app).returncode == 0
-    values = repo.env_keys(env)
-    has_gpu = bool(glob.glob("/dev/dri/card*")) and bool(glob.glob("/dev/dri/renderD*"))
-    has_npu = bool(glob.glob("/dev/accel/accel*"))
-    for key, present, pattern in (
-        ("GPU_DEVICE", has_gpu, "/dev/dri/card"),
-        ("GPU_RENDER_DEVICE", has_gpu, "/dev/dri/renderD"),
-        ("NPU_DEVICE", has_npu, "/dev/accel/accel"),
-    ):
-        value = values.get(key, "")
-        if present:
-            assert value.startswith(pattern) and os.path.exists(value), f"{key}={value!r} although the host has {pattern}*"
-        else:
-            assert value == "/dev/null", f"{key}={value!r} on a host without {pattern}*"
+    value = repo.env_keys(_initialised_env(unzipped / app)).get(key, "")
+    globs, prefix = DEVICE_NODES[key]
+    if all(glob.glob(g) for g in globs):
+        assert value.startswith(prefix) and os.path.exists(value), f"{key}={value!r} although the host has {prefix}*"
+    else:
+        assert value == "/dev/null", f"{key}={value!r} on a host without {prefix}*"
 
 
-def test_the_unzipped_tree_needs_nothing_from_the_repository(unzipped):
-    """The compose files of both applications only name folders that exist inside the package (build contexts, mounts)."""
-    import yaml
-
+def test_the_build_contexts_of_the_unzipped_compose_files_exist(unzipped):
+    """The package needs nothing from the repository around it to build its images."""
     problems = []
     for app in APPS:
         for compose in (unzipped / app).glob("docker-compose*.yml"):
-            for name, svc in (yaml.safe_load(compose.read_text()).get("services") or {}).items():
+            for name, svc in repo.compose_services(compose).items():
                 build = svc.get("build")
-                ctx = build if isinstance(build, str) else (build or {}).get("context")
-                if ctx and not (compose.parent / ctx).resolve().exists():
-                    problems.append(f"{app}/{compose.name}:{name} build context {ctx}")
+                context = build if isinstance(build, str) else (build or {}).get("context")
+                if context and not (compose.parent / context).resolve().exists():
+                    problems.append(f"{app}/{compose.name}:{name} build context {context}")
     assert not problems, problems

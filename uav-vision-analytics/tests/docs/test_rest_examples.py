@@ -9,8 +9,7 @@ import pytest
 
 from lib import docs, repo, routes
 
-DOCS = docs.md_files(repo.VA, repo.GS)
-IDS = [docs.relative(p) for p in DOCS]
+DOCS = docs.md_files()
 URL = re.compile(r"""https?://[^\s"'`\\|)]+""")
 CURL_SPLIT = re.compile(r"(?=\bcurl\b)")
 NOT_AN_APP = ("github", "astral", "gh.io")
@@ -19,7 +18,7 @@ ROUTE_CELL = re.compile(rf"`({METHODS}(?:/{METHODS})*)\s+(/api/[A-Za-z0-9_/.{{}}
 
 
 def _curls(md):
-    """(line, method, path, query dict, has body) for each curl command in the guide's shell blocks."""
+    """(fence line, method, path, query dict, command) of the first application URL of each curl command in the guide's code blocks."""
     found = []
     for fence in docs.file_fences(md):
         for chunk in CURL_SPLIT.split(fence.body)[1:]:
@@ -27,16 +26,15 @@ def _curls(md):
             urls = [u for u in URL.findall(command) if not any(host in u for host in NOT_AN_APP)]
             if not urls:
                 continue
-            method = re.search(r"-X\s+([A-Z]+)", command) or re.search(r"--request\s+([A-Z]+)", command)
+            method = re.search(r"(?:-X|--request)\s+([A-Z]+)", command)
             method = method.group(1) if method else ("POST" if re.search(r"\s(-d|--data\S*|-F)\s", command) else "GET")
-            for url in urls[:1]:
-                path_query = re.sub(r"^https?://[^/]+", "", url)
-                path, _, query = path_query.partition("?")
-                found.append((fence.line, method, path.rstrip("/.,"), parse_qs(query.rstrip("\"'")), command))
+            path, _, query = re.sub(r"^https?://[^/]+", "", urls[0]).partition("?")
+            found.append((fence.line, method, path.rstrip("/.,"), parse_qs(query.rstrip("\"'")), command))
     return found
 
 
-def _classify(path):
+def _service(path):
+    """ "dlsps" (pipeline server and metrics), "gs" (ground-station backend) or None for a path of another server."""
     if path.startswith(("/pipelines", "/api/v1/metrics", "/metrics/")):
         return "dlsps"
     if path.startswith("/api/"):
@@ -44,16 +42,12 @@ def _classify(path):
     return None
 
 
-def _placeholder(text):
-    return bool(re.search(r"[<{$]", text))
-
-
-@pytest.mark.parametrize("md", DOCS, ids=IDS)
-def test_curl_examples_call_existing_routes(md):
+@pytest.mark.parametrize("md", DOCS, ids=docs.relative)
+def test_curl_examples_call_existing_routes_with_their_required_parameters(md):
     problems = []
     gs_routes = routes.gs_routes()
     for line, method, path, query, command in _curls(md):
-        kind = _classify(path)
+        kind = _service(path)
         if kind is None:
             continue
         label = f"line {line}: {method} {path}"
@@ -61,9 +55,8 @@ def test_curl_examples_call_existing_routes(md):
             probe = re.sub(r"\$\{?\w+\}?|<[^>]+>|\{[^}]+\}", "X", path)
             if not any(m == method and re.fullmatch(p, probe) for m, p in routes.DLSPS_ROUTES):
                 problems.append(f"{label}: not a DL Streamer Pipeline Server / metrics route")
-        elif kind == "gs":
-            clean = path.split("?")[0]
-            match = [r for r in gs_routes if r[0] == clean]
+        else:
+            match = [r for r in gs_routes if r[0] == path]
             if not match:
                 problems.append(f"{label}: the ground station has no such route")
                 continue
@@ -71,22 +64,22 @@ def test_curl_examples_call_existing_routes(md):
                 problems.append(f"{label}: route exists but not for {method} (offers {sorted(set().union(*(r[1] for r in match)))})")
                 continue
             required = set().union(*(r[2] for r in match if method in r[1]))
-            given = {k for k in query} | set(re.findall(r"[?&]([A-Za-z_]+)=", command))
+            given = set(query) | set(re.findall(r"[?&]([A-Za-z_]+)=", command))
             missing = sorted(required - given)
             if missing:
                 problems.append(f"{label}: missing required query parameter(s) {missing} (the route answers 422 without them)")
     assert not problems, "\n".join(problems)
 
 
-def test_the_guides_contain_curl_examples_for_each_service():
-    kinds = {_classify(path) for md in DOCS for _l, _m, path, _q, _c in _curls(md)}
+def test_the_guides_contain_curl_examples_for_both_services():
+    kinds = {_service(path) for md in DOCS for _l, _m, path, _q, _c in _curls(md)}
     assert {"dlsps", "gs"} <= kinds, f"extraction found only {kinds}"
 
 
 def _documented_gs_routes():
     """path -> methods of the backend route tables in configuration.md (`GET/POST /api/x`, and `/api/y` after it in the same cell)."""
     documented = {}
-    text = repo.text(repo.VA / "docs/user-guide/uav-ground-station/configuration.md")
+    text = repo.text(docs.GS_GUIDE / "configuration.md")
     for line in text.splitlines():
         for cell in line.split("|") if line.lstrip().startswith("|") else ():
             methods = None
@@ -99,7 +92,7 @@ def _documented_gs_routes():
     return documented
 
 
-def test_gs_documented_route_table_matches_the_backend():
+def test_ground_station_route_table_matches_the_backend():
     """configuration.md lists every backend route with its methods, and no route the backend does not have."""
     documented = _documented_gs_routes()
     actual = {}

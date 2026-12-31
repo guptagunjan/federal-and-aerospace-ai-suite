@@ -39,4 +39,18 @@ def pipeline_config(name: str) -> list:
     return repo.load_json(repo.VA / "configs" / f"{name}.json")["config"]["pipelines"]
 
 
+@lru_cache(maxsize=None)
+def pipeline_names(*names: str) -> frozenset:
+    """The pipeline names the given configs/<name>.json files register together."""
+    return frozenset(p["name"] for name in names for p in pipeline_config(name))
+
+
+def pipeline_properties(name: str) -> dict:
+    """Pipeline name -> its JSON-schema request parameters, from configs/<name>.json."""
+    return {p["name"]: p["parameters"]["properties"] for p in pipeline_config(name)}
+
+
 CONFIG_FILES = {"pymavlink": "config-pymavlink", "realsense": "config-pymavlink-realsense"}
+
+# shipped cameras file (configs/) -> the pipeline config (configs/<name>.json) it runs against
+SHIPPED_CAMERAS = {"cameras-pymavlink.yaml": "config-pymavlink", "cameras-uavsdk.yaml": "config-uavsdk"}

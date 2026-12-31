@@ -45,7 +45,7 @@ def test_two_uavs_with_the_same_camera_name_get_different_streams():
     assert naming.stream_name("10.0.0.5", "uav-front-camera") != naming.stream_name("10.0.0.6", "uav-front-camera")
 
 
-def test_ownership_needs_no_state():
+def test_ownership_of_a_stream_name_needs_no_registry():
     mine = naming.stream_name("10.0.0.5", "cam")
     assert naming.owns(mine, "10.0.0.5") and not naming.owns(mine, "10.0.0.6")
     assert not naming.owns("", "10.0.0.5") and not naming.owns(None, "10.0.0.5")
@@ -57,7 +57,7 @@ def test_legacy_names_are_recognised_but_have_no_host():
     assert not naming.is_managed_name("my-own-stream") and not naming.is_managed_name("") and not naming.is_managed_name(None)
 
 
-def test_registry_register_info_and_unregister():
+def test_the_registry_registers_looks_up_and_unregisters_a_stream():
     naming.register("n1", "10.0.0.5", "cam")
     assert naming.info_for("n1") == ("10.0.0.5", "cam") and naming.stream_names_for_host("10.0.0.5") == {"n1"}
     naming.unregister("n1")
@@ -77,7 +77,7 @@ def test_replacing_a_hosts_registry_drops_cameras_that_are_gone_and_keeps_legacy
     assert naming.info_for("uav-legacy") == ("10.0.0.5", "uav-legacy"), "legacy claims are not touched"
 
 
-def test_known_cameras_and_the_search_filter_sources():
+def test_the_search_sources_combine_known_and_registered_cameras_until_a_host_is_forgotten():
     naming.note_known("10.0.0.5", ["b", "a"])
     naming.register(naming.stream_name("10.0.0.6", "z"), "10.0.0.6", "z")
     assert naming.hosts_and_cameras() == {"10.0.0.5": ["a", "b"], "10.0.0.6": ["z"]}
@@ -131,10 +131,6 @@ def message(payload):
     return types.SimpleNamespace(payload=body)
 
 
-def run(coro):
-    return asyncio.run(coro)
-
-
 def test_a_subscriber_connects_to_the_uav_broker_and_subscribes_on_connect(captions):
     async def scenario():
         await captions.note_active("10.0.0.5", "front", "uav/caption/front")
@@ -146,39 +142,36 @@ def test_a_subscriber_connects_to_the_uav_broker_and_subscribes_on_connect(capti
         sub._on_connect(client, None, None, 5)
         assert client.subscribed == ["uav/caption/front"], "no subscription after a refused connection"
 
-    run(scenario())
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize(
-    "payload,text",
+    "payload,captions_read",
     [
-        ({"metadata": {"result": "A car on the road"}, "metrics": {}}, "A car on the road"),
-        ({"metadata": {"caption": "c"}}, "c"),
-        ({"metadata": {"text": "t"}}, "t"),
-        ({"caption": "flat"}, "flat"),
-        ({"text": "flat2"}, "flat2"),
-        ({"message": "m"}, "m"),
+        ({"metadata": {"result": "A car on the road"}, "metrics": {}}, ["A car on the road"]),
+        ({"metadata": {"caption": "c"}}, ["c"]),
+        ({"metadata": {"text": "t"}}, ["t"]),
+        ({"caption": "flat"}, ["flat"]),
+        ({"text": "flat2"}, ["flat2"]),
+        ({"message": "m"}, ["m"]),
+        # no caption in the message: ignored
+        (b"not json", []),
+        (b"\xff\xfe", []),
+        ({"metadata": {}}, []),
+        ({"other": 1}, []),
+        ([1, 2], []),
+        ("text only", []),
+        ({"metadata": {"result": ""}}, []),
     ],
 )
-def test_every_known_caption_payload_shape_is_understood(captions, payload, text):
+def test_the_caption_is_read_from_every_known_payload_shape(captions, payload, captions_read):
     async def scenario():
         await captions.note_active("h", "c", "uav/caption/c")
         captions._subscribers[("h", "c")]._on_message(None, None, message(payload))
         await asyncio.sleep(0)
-        assert [e.text for e in captions.get_captions("h", "c", 0)] == [text]
+        assert [e.text for e in captions.get_captions("h", "c", 0)] == captions_read
 
-    run(scenario())
-
-
-@pytest.mark.parametrize("payload", [b"not json", b"\xff\xfe", {"metadata": {}}, {"other": 1}, [1, 2], "text only", {"metadata": {"result": ""}}])
-def test_messages_without_a_caption_are_ignored(captions, payload):
-    async def scenario():
-        await captions.note_active("h", "c", "uav/caption/c")
-        captions._subscribers[("h", "c")]._on_message(None, None, message(payload))
-        await asyncio.sleep(0)
-        assert captions.get_captions("h", "c", 0) == []
-
-    run(scenario())
+    asyncio.run(scenario())
 
 
 def test_captions_are_returned_oldest_first_and_filtered_by_time(captions):
@@ -191,7 +184,7 @@ def test_captions_are_returned_oldest_first_and_filtered_by_time(captions):
         assert [e.text for e in captions.get_captions("h", "c", 200.0)] == ["mid", "new"]
         assert captions.get_captions("h", "other", 0) == [] and captions.get_captions("x", "c", 0) == []
 
-    run(scenario())
+    asyncio.run(scenario())
 
 
 def test_the_buffer_keeps_only_the_newest_captions(captions):
@@ -205,7 +198,7 @@ def test_the_buffer_keeps_only_the_newest_captions(captions):
         assert len(texts) == 50 and texts[0] == "c30" and texts[-1] == "c79"
         assert isinstance(sub.buffer, deque) and sub.buffer.maxlen == 50
 
-    run(scenario())
+    asyncio.run(scenario())
 
 
 def test_noting_the_same_camera_again_keeps_the_subscriber_but_a_new_topic_replaces_it(captions):
@@ -218,7 +211,7 @@ def test_noting_the_same_camera_again_keeps_the_subscriber_but_a_new_topic_repla
         assert captions._subscribers[("h", "c")] is not first and FakeMqtt.instances[0].stopped
         assert captions._subscribers[("h", "c")].topic == "uav/caption/b"
 
-    run(scenario())
+    asyncio.run(scenario())
 
 
 def test_known_cameras_of_a_host_are_sorted(captions):
@@ -228,7 +221,7 @@ def test_known_cameras_of_a_host_are_sorted(captions):
         await captions.note_active("other", "x", "t")
         assert captions.known_cameras("h") == ["alpha", "zeta"] and captions.known_cameras("none") == []
 
-    run(scenario())
+    asyncio.run(scenario())
 
 
 def test_idle_subscribers_are_dropped_and_disconnected_and_the_cleanup_ends(captions, monkeypatch):
@@ -240,7 +233,7 @@ def test_idle_subscribers_are_dropped_and_disconnected_and_the_cleanup_ends(capt
         await asyncio.wait_for(captions._gc_task, 1)
         assert captions._subscribers == {} and FakeMqtt.instances[0].stopped and FakeMqtt.instances[0].disconnected
 
-    run(scenario())
+    asyncio.run(scenario())
 
 
 def test_active_subscribers_survive_the_cleanup(captions, monkeypatch):
@@ -253,7 +246,7 @@ def test_active_subscribers_survive_the_cleanup(captions, monkeypatch):
         assert ("h", "c") in captions._subscribers and not captions._gc_task.done()
         assert not FakeMqtt.instances[0].stopped
 
-    run(scenario())
+    asyncio.run(scenario())
 
 
 def test_only_one_cleanup_task_runs_and_a_finished_one_is_restarted(captions):
@@ -267,4 +260,4 @@ def test_only_one_cleanup_task_runs_and_a_finished_one_is_restarted(captions):
         await captions.note_active("h", "a", "t")
         assert captions._gc_task is not first and not captions._gc_task.done()
 
-    run(scenario())
+    asyncio.run(scenario())

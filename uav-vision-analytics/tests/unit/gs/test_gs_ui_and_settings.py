@@ -15,6 +15,12 @@ JS_FILES = sorted(p for p in (STATIC / "js").rglob("*.js") if "vendor" not in p.
 INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
 # src="js/app.js?v=59": the path, without the cache-busting query string
 PAGE_REFS = re.findall(r'(?:src|href)="/?([^"#:?]+\.(?:js|css|svg|png|ico))(?:\?[^"]*)?"', INDEX)
+COMPOSE_FILES = ("docker-compose.yml", "docker-compose-vss.yml", "docker-compose-mediamtx.yml")
+GUIDES = repo.VA / "docs/user-guide"
+
+
+def _compose_text():
+    return "".join((repo.GS / name).read_text(encoding="utf-8") for name in COMPOSE_FILES)
 
 
 # ── served files ──────────────────────────────────────────────────────────────
@@ -118,27 +124,28 @@ def _backend_variables():
 
 def test_every_setting_the_backend_reads_can_be_set_through_compose():
     """A variable the backend reads but no compose file passes in cannot be changed from .env."""
-    compose = "".join((repo.GS / name).read_text(encoding="utf-8") for name in ("docker-compose.yml", "docker-compose-vss.yml", "docker-compose-mediamtx.yml"))
+    compose = _compose_text()
     internal = {"LOG_LEVEL", "VSS_PREVIEW_CACHE_DIR", "LOCAL_METRICS_MANAGER_BASE"}  # debugging and container-internal addresses
     missing = sorted(f"{name} ({module})" for name, module in _backend_variables().items() if not re.search(rf"\b{name}\b", compose) and name not in internal)
     assert not missing, f"read by the backend, passed by no compose file: {missing}"
 
 
 def test_every_setting_in_the_guide_table_is_a_variable_of_the_env_file():
-    text = (repo.VA / "docs/user-guide/uav-ground-station/configuration.md").read_text(encoding="utf-8")
+    text = (GUIDES / "uav-ground-station/configuration.md").read_text(encoding="utf-8")
     env = repo.env_keys(repo.GS / ".env.example")
     listed = set(re.findall(r"`((?:VIZ|VSS|MEDIAMTX|CAPTION|DATAPREP)_[A-Z0-9_]+)`", text))
-    compose = "".join((repo.GS / name).read_text(encoding="utf-8") for name in ("docker-compose.yml", "docker-compose-mediamtx.yml", "docker-compose-vss.yml"))
+    compose = _compose_text()
     unknown = sorted(v for v in listed if v not in env and not re.search(rf"\b{v}\b", compose))
     assert not unknown, f"configuration.md documents variables that exist nowhere: {unknown}"
 
 
 def test_every_setting_of_the_env_file_is_in_the_guide():
-    text = (
-        (repo.VA / "docs/user-guide/uav-ground-station/configuration.md").read_text(encoding="utf-8")
-        + (repo.VA / "docs/user-guide/uav-vision-analytics/how-to-customize/search-tuning/vss-search-tuning.md").read_text(encoding="utf-8")
-        + (repo.VA / "docs/user-guide/uav-ground-station/get-started.md").read_text(encoding="utf-8")
+    guides = (
+        "uav-ground-station/configuration.md",
+        "uav-vision-analytics/how-to-customize/search-tuning/vss-search-tuning.md",
+        "uav-ground-station/get-started.md",
     )
+    text = "".join((GUIDES / guide).read_text(encoding="utf-8") for guide in guides)
     secrets = {"VSS_MINIO_USER", "VSS_MINIO_PASSWORD", "VSS_POSTGRES_USER", "VSS_POSTGRES_PASSWORD"}
     undocumented = sorted(k for k in repo.env_keys(repo.GS / ".env.example") if k not in text and k not in secrets)
     assert not undocumented, f"in .env.example but in no guide: {undocumented}"

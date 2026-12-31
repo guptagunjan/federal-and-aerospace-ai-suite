@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 #
-# Test suite of the UAV Vision Analytics + UAV Ground Station applications.
+# Test suite of UAV Vision Analytics and UAV Ground Station.
 # Every run writes a report to reports/<tiers>-<time>/ (report.html, report.md, report.json, junit.xml);
 # reports/latest points at the newest one. Pass pytest options with ARGS="-k camera -x".
 
@@ -15,7 +15,7 @@ PYTEST := $(PY) -m pytest
 
 .PHONY: help deps lint fmt test test-static test-docs test-skills test-unit test-package test-live test-e2e test-all test-coverage report clean
 
-help: ## Show the targets
+help: ## Show this help
 	@awk 'BEGIN{FS=":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 $(VENV)/.installed: requirements.txt
@@ -29,13 +29,13 @@ deps: $(VENV)/.installed ## Create the virtual environment and install the test 
 PY_PATHS := $(HERE)../scripts $(HERE)../gvapython $(HERE). $(HERE)../../uav-ground-station/backend
 RUFF := $(VENV)/bin/ruff --config $(HERE)ruff.toml
 
-lint: deps ## Style checks CI runs: ruff (lint + format) on the Python, shellcheck on the scripts, actionlint on the workflows
+lint: deps ## Check style: ruff (lint and format) on Python, shellcheck on shell scripts, actionlint on the UAV workflows
 	$(RUFF) check $(PY_PATHS)
 	$(RUFF) format --check $(PY_PATHS)
 	$(VENV)/bin/shellcheck -S warning $$(find $(HERE).. $(HERE)../../uav-ground-station/scripts -name '*.sh' -not -path '*/venv/*' -not -path '*/.venv/*' -not -path '*/resources/*')
 	$(VENV)/bin/actionlint $(HERE)../../.github/workflows/uav-*.yaml
 
-fmt: deps ## Fix what lint reports automatically: ruff import order, safe fixes and formatting
+fmt: deps ## Apply the automatic ruff fixes and formatting
 	$(RUFF) check --fix $(PY_PATHS)
 	$(RUFF) format $(PY_PATHS)
 
@@ -43,36 +43,36 @@ fmt: deps ## Fix what lint reports automatically: ruff import order, safe fixes 
 COV_FLAGS := --cov=$(HERE)../scripts --cov=$(HERE)../gvapython --cov=$(HERE)../../uav-ground-station/backend --cov-config=$(HERE).coveragerc \
 	--cov-report=term-missing:skip-covered --cov-report=html:$(HERE)reports/coverage --cov-report=xml:$(HERE)reports/coverage.xml
 
-test: deps ## Offline, under a minute, what a pull request runs: static + docs + skills + unit + package (needs make, zip, unzip). COVERAGE=1 adds line coverage
+test: deps ## Run the offline tiers (static, docs, skills, unit, package), as pull requests do; COVERAGE=1 adds line coverage
 	cd $(HERE) && $(PYTEST) static docs skills unit package $(if $(COVERAGE),$(COV_FLAGS)) $(ARGS)
 
-test-static: deps ## Repository files only: layout, compose, ports, tags, pipeline contract, Makefiles
+test-static: deps ## Check repository files: layout, compose, ports, image tags, pipeline contract, Makefiles
 	cd $(HERE) && $(PYTEST) static $(ARGS)
 
-test-docs: deps ## Guides against the code: links, make targets, snippets, REST examples, ports, tags
+test-docs: deps ## Check the guides against the code: links, make targets, snippets, REST examples
 	cd $(HERE) && $(PYTEST) docs $(ARGS)
 
-test-skills: deps ## Agent skills and the e2e script against the code: paths, rules, examples
+test-skills: deps ## Check the agent skills and the e2e script against the code
 	cd $(HERE) && $(PYTEST) skills $(ARGS)
 
-test-unit: deps ## Code with fakes: camera parser, pipeline manager, overlay, ground-station backend
+test-unit: deps ## Run the unit tests of the VA scripts and the ground-station backend against fakes
 	cd $(HERE) && $(PYTEST) unit $(ARGS)
 
-test-package: deps ## The ZIP of the guides: URL, download, contents, unzip, make init (builds the ZIP)
+test-package: deps ## Build the release ZIP and check its download URL, contents and make init
 	cd $(HERE) && $(PYTEST) package $(ARGS)
 
-test-live: deps ## Against the RUNNING stacks (make pymav-up; ground station make up-vss): REST, RTSP, MQTT, search, guide scenarios. Starts and stops cameras
+test-live: deps ## Run the live and customize tiers against the running stacks (starts and stops pipelines)
 	cd $(HERE) && UAV_TESTS_DISRUPTIVE=1 UAV_TESTS_HEAVY=1 $(PYTEST) live customize $(ARGS)
 
-test-e2e: deps ## A fresh install as the guides say (builds models, replaces both stacks): init, model, deploy, pipeline, dashboard in a browser
+test-e2e: deps ## Run a fresh install as the guides describe (builds models, replaces both stacks)
 	cd $(HERE) && UAV_TESTS_DISRUPTIVE=1 UAV_TESTS_HEAVY=1 $(PYTEST) e2e $(ARGS)
 
-test-all: test test-live ## Everything except the fresh-install journey: make test, then make test-live
+test-all: test test-live ## Run test, then test-live
 
-test-coverage: deps ## Line coverage of the Python code by the unit tests; HTML in reports/coverage
+test-coverage: deps ## Measure line coverage of the applications' Python code by the unit tests (HTML in reports/coverage)
 	cd $(HERE) && $(PYTEST) unit $(COV_FLAGS) $(ARGS)
 
-report: ## Print where the newest report is
+report: ## Print the folder of the newest report
 	@ls -d $(HERE)reports/latest/ 2>/dev/null && echo "  report.html  report.md  report.json  junit.xml" || echo "no report yet: run make test"
 
 clean: ## Remove reports and caches (keeps the virtual environment)
