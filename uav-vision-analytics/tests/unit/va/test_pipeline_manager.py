@@ -693,6 +693,21 @@ def test_start_now_starts_without_a_vehicle_stops_on_ctrl_c_and_frees_the_lock(m
     again.close()
 
 
+def test_ctrl_c_while_the_cameras_start_stops_every_camera_already_started(monkeypatch, server, clock, cameras_file):
+    """SIGTERM can arrive before the last camera reports RUNNING; the cameras posted so far must not be left streaming."""
+    real, waited = m._wait_until_running, []
+
+    def interrupted_at_the_second_camera(name, instance_id):
+        waited.append(name)
+        if len(waited) == 2:
+            raise KeyboardInterrupt
+        return real(name, instance_id)
+
+    monkeypatch.setattr(m, "_wait_until_running", interrupted_at_the_second_camera)
+    assert run_main(monkeypatch, "--start-now", "--config", str(cameras_file)) == 0
+    assert sorted(server.deleted()) == ["id1", "id2"]
+
+
 def test_a_second_manager_refuses_to_start_and_leaves_the_running_cameras_alone(monkeypatch, server, cameras_file, capsys, running_manager):
     """A second manager POSTs the same stream paths and the pipeline server aborts the running pipelines."""
     assert run_main(monkeypatch, "--start-now", "--config", str(cameras_file)) == 3

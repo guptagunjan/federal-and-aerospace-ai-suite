@@ -14,7 +14,9 @@ import requests
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from lib import devices, repo, report, stack  # noqa: E402
+from lib import devices, profile, repo, report, stack  # noqa: E402
+
+profile.apply()  # before the test modules are imported: the e2e expectations depend on it
 
 OFFLINE_TIERS, TIERS = report.OFFLINE_TIERS, report.TIERS
 COMPONENT_DIRS = ("va", "gs")
@@ -49,7 +51,6 @@ CAPABILITIES = {
     "needs_gpu": (lambda: devices.usable("gpu"), "no usable Intel GPU (node, driver or UAV_TEST_DEVICES)"),
     "needs_npu": (lambda: devices.usable("npu"), "no usable Intel NPU (node, driver or UAV_TEST_DEVICES)"),
     "needs_camera": (lambda: _camera_device() is not None, "no live camera (set UAV_TEST_CAMERA_DEVICE)"),
-    "needs_vlm": (lambda: devices.vlm_exported(), "the captioning model is not exported (make vlm-model)"),
     "needs_docker": (_docker_ok, "Docker is not available"),
     "needs_network": (_network_ok, "no Internet access"),
 }
@@ -72,7 +73,9 @@ def pytest_configure(config):
         directory = report.default_directory(HERE / "reports", tiers if len(tiers) < 40 else "all")
         report.prune(HERE / "reports", keep=int(os.environ.get("UAV_TESTS_KEEP_REPORTS", "20")))
     info = {
+        "profile": profile.NAME,
         "capabilities": ", ".join(f"{n[6:]}={'yes' if c() else 'no'}" for n, (c, _) in CAPABILITIES.items() if n != "needs_network"),
+        "captioning model": "exported" if devices.vlm_exported() else "not exported",
         "dlsps_image": _env_value("DLSTREAMER_PIPELINE_SERVER_IMAGE"),
     }
     plugin = report.ReportPlugin(directory, repo.ROOT, info)
@@ -93,7 +96,7 @@ def _env_value(key: str) -> str:
 
 def pytest_report_header(config):
     caps = ", ".join(f"{name[6:]}={'yes' if check() else 'no'}" for name, (check, _) in CAPABILITIES.items() if name != "needs_network")
-    return [f"uav-tests: tree under test {repo.ROOT}", f"uav-tests: capabilities {caps}"]
+    return [f"uav-tests: tree under test {repo.ROOT}", f"uav-tests: profile {profile.NAME}, capabilities {caps}"]
 
 
 def pytest_collection_modifyitems(config, items):
@@ -111,6 +114,11 @@ def pytest_runtest_setup(item):
     for name, (check, reason) in CAPABILITIES.items():
         if item.get_closest_marker(name) and not check():
             pytest.skip(reason)
+    if item.get_closest_marker("needs_vlm"):
+        if profile.NAME == "light":
+            pytest.skip("captions are off in the light profile")
+        if not devices.vlm_exported():
+            profile.captions_unavailable("the captioning model is not exported (make vlm-model)")
     if item.get_closest_marker("heavy") and not _flag("UAV_TESTS_HEAVY"):
         pytest.skip("heavy test: set UAV_TESTS_HEAVY=1")
     if item.get_closest_marker("disruptive") and not _flag("UAV_TESTS_DISRUPTIVE"):

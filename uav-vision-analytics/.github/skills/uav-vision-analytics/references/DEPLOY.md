@@ -13,7 +13,7 @@
 | `broker` | `eclipse-mosquitto:2.0.22` | *(none — reached only via `nginx`)* | MQTT broker for detection metadata and captions |
 | `px4` | `px4io/px4-sitl:v1.18.0-beta1-660-g61907962c9` | — | PX4 SITL flight controller simulator (requires `10040_sihsim_quadx.post` volume mount) |
 | `mavlink-router` | custom build | `${MAVLINK_UDP_PORT:-14551}/udp` | Routes MAVLink :14550 → :14541 broadcast; also republishes UDP to the host for a remote QGroundControl |
-| `metrics-manager` | `intel/metrics-manager:2026.3.0-*` | — | CPU/GPU/NPU/power metrics collection |
+| `metrics-manager` | `intel/metrics-manager:2026.3.0` | — | CPU/GPU/NPU/power metrics collection |
 | `nginx` | `nginx:1.27-alpine` | `80`, `443`, `8555`, `1883` | Reverse proxy / TLS termination (self-signed cert) for REST+UI (`80`→`443` redirect) and RTSP; raw MQTT passthrough on `1883` |
 
 `dlstreamer-pipeline-server` and `broker` publish **no** ports to the host directly —
@@ -266,7 +266,7 @@ And set `UAV_ID` env var (default `uav-1`).
 | Var | Set by | Purpose |
 | --- | --- | --- |
 | `HOST_IP` | `make init` (auto-detects LAN IP) | Binds nginx's published ports (`80`/`443`/`8555`/`1883`) and is used in RTSP/REST URLs. `127.0.0.1` restricts to loopback (breaks remote QGroundControl/VLC/ffplay). |
-| `DLSTREAMER_PIPELINE_SERVER_IMAGE` | generated, pinned | e.g. `intel/dlstreamer-pipeline-server:2026.3.0-ubuntu24` |
+| `DLSTREAMER_PIPELINE_SERVER_IMAGE` | generated, pinned | e.g. `intel/dlstreamer-pipeline-server:2027.0.0-20261215-weekly-ubuntu24` |
 | `GPU_DEVICE`, `GPU_RENDER_DEVICE` | `make init` (auto-detect) or manual | GPU device paths, e.g. `/dev/dri/card0`, `/dev/dri/renderD128` |
 | `NPU_DEVICE` | `make init` (auto-detect, `/dev/null` if absent) | NPU device path, e.g. `/dev/accel/accel0` |
 | `GPU_CARD_GID`, `GPU_RENDER_GID`, `NPU_GID`, `CAMERA_GID` | written by `scripts/update_device_gids.sh` on `pymav-up`/`uavsdk-up` | `group_add` values so the container can access the devices; never set these by hand |

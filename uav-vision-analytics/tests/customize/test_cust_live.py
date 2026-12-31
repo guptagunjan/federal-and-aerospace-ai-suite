@@ -16,7 +16,7 @@ import uuid
 
 import pytest
 
-from lib import devices, repo, stack
+from lib import devices, profile, repo, stack
 from live.helpers import assert_refused, caption_text, end_state, frames_flow, plan_request, start_running, unique_path, vlm_device
 
 pytestmark = pytest.mark.needs_docker
@@ -34,7 +34,7 @@ MATRIX = [pytest.param(d, v, marks=marks(d, v), id=f"det-{d}-vlm-{v or 'off'}") 
 @pytest.mark.parametrize("det,vlm", MATRIX)
 def test_the_request_the_camera_file_builds_runs_on_the_chosen_devices(cleanup_pipelines, det, vlm):
     if vlm and not devices.vlm_model_present(vlm, VLM):
-        pytest.skip(f"{VLM} is not exported for {vlm.upper()} (make vlm-model VLM_DEVICE={vlm.upper()})")
+        profile.captions_unavailable(f"{VLM} is not exported for {vlm.upper()} (make vlm-model VLM_DEVICE={vlm.upper()})")
     pipeline, request = plan_request(det, vlm)
     instance = start_running(cleanup_pipelines, pipeline, request, timeout=150)
     launch = cleanup_pipelines.instance(instance)["launch_command"]

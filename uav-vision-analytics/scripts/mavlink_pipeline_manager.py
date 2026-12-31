@@ -495,10 +495,10 @@ def main() -> int:
         return 2
 
     if args.start_now:
-        start_cameras(active.plans)
-        print_stream_urls(active.plans)
-        log("Running without a vehicle. Press Ctrl+C to stop the cameras.")
-        try:
+        try:  # a signal while the cameras start must stop the ones already started
+            start_cameras(active.plans)
+            print_stream_urls(active.plans)
+            log("Running without a vehicle. Press Ctrl+C to stop the cameras.")
             while True:
                 time.sleep(1)
         except KeyboardInterrupt:

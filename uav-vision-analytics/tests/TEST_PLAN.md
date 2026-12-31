@@ -22,6 +22,8 @@ itself (it is exercised through the application, not tested on its own).
 - The suite never edits application files; a run that changes a tracked application file fails.
 - Live tests only start pipelines on `uav-test-*` stream paths and delete them afterwards.
 - Hardware-bound tests declare what they need and report the reason when the host lacks it.
+- Optional features (captions, video search) follow the profile: tested when present (`auto`), left out (`light`), or
+  required (`full`). The live tier tests the image tags of the checkout, never a stale local `.env`.
 - Every test finishes within 120 s.
 
 ## Tiers

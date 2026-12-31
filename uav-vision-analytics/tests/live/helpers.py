@@ -6,9 +6,7 @@ import itertools
 import json
 import time
 
-import pytest
-
-from lib import devices, stack, va
+from lib import devices, profile, stack, va
 
 _counter = itertools.count()
 
@@ -72,7 +70,7 @@ def vlm_device(model: str = "InternVL2-1B") -> str:
     for device in ("gpu", "cpu"):
         if devices.usable(device) and devices.vlm_model_present(device, model):
             return device
-    pytest.skip(f"{model} is not exported for a device this host has (make vlm-model)")
+    profile.captions_unavailable(f"{model} is not exported for a device this host has (make vlm-model)")
 
 
 def caption_text(payload: bytes) -> str:

@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 
 import pytest
 
-from lib import stack
+from lib import repo, stack
 
 pytestmark = pytest.mark.needs_docker
 BAD_HOSTS = ["a b", "http://evil", "1.2.3.4/../x", ";ls", "$(id)", "a" * 300]
@@ -200,12 +200,39 @@ def _first_event(gs, url, params=None, timeout=20, accept=lambda event: True):
 
 # what the dashboard's utilization panel always shows; GPU and NPU metrics depend on the host
 HOST_METRICS = {"cpu_usage_user", "mem_used_percent"}
+GS_METRICS_MANAGER = "uav-gs-metrics-manager"
+# read the metrics manager's own stream from inside its container (it publishes no host port)
+_MANAGER_NAMES = """
+import json, time, urllib.request
+deadline = time.time() + 30
+with urllib.request.urlopen("http://localhost:9090/metrics/stream", timeout=35) as stream:
+    for line in stream:
+        if line.startswith(b"data:"):
+            names = {m.get("name") for m in json.loads(line[5:]).get("metrics", [])}
+            if names or time.time() > deadline:
+                print(" ".join(sorted(names)))
+                break
+"""
+
+
+def _has_host_metrics(event) -> bool:
+    return HOST_METRICS <= {m.get("name") for m in event.get("metrics", [])}
+
+
+def test_the_local_metrics_stream_relays_the_metrics_manager_samples(gs, gs_url):
+    event = _first_event(gs, gs_url + "/api/local-metrics-stream", timeout=30)
+    assert event is not None, "no event within 30 s"
+    assert isinstance(event["timestamp"], int) and event["timestamp"] > 0 and isinstance(event["metrics"], list), event
 
 
 def test_the_local_metrics_stream_delivers_cpu_and_memory_usage(gs, gs_url):
     """The first samples after the metrics manager starts may still be empty; a full one follows within seconds."""
-    event = _first_event(gs, gs_url + "/api/local-metrics-stream", timeout=30, accept=lambda e: HOST_METRICS <= {m.get("name") for m in e.get("metrics", [])})
-    assert event is not None, f"no sample with {sorted(HOST_METRICS)} within 30 s"
+    event = _first_event(gs, gs_url + "/api/local-metrics-stream", timeout=30, accept=_has_host_metrics)
+    if event is None:
+        own = stack.docker_exec(GS_METRICS_MANAGER, "/opt/venv/bin/python", "-c", _MANAGER_NAMES, timeout=60)
+        if own.returncode == 0 and not HOST_METRICS & set(own.stdout.split()):
+            pytest.skip(f"intel/metrics-manager publishes no CPU or memory metrics on this host (docker logs {GS_METRICS_MANAGER})")
+        pytest.fail(f"no sample with {sorted(HOST_METRICS)} within 30 s; the metrics manager itself publishes: {own.stdout.strip() or own.stderr.strip()}")
     assert isinstance(event["timestamp"], int) and event["timestamp"] > 0
 
 
@@ -266,6 +293,14 @@ def test_the_search_routes_follow_the_deployment_mode(gs, gs_url):
         assert status == {**status, "reachable": False, "search_enabled": False}, status
         codes = {route: gs.request(method, gs_url + route, timeout=15, **request).status_code for method, route, request in SEARCH_ROUTES}
         assert set(codes.values()) == {404}, codes
+
+
+def test_the_video_search_containers_run_the_vss_tag_of_the_checkout(search_on):
+    """A .env written before a VSS tag change would test the old images."""
+    tag = repo.env_example(repo.GS)["VSS_TAG"]
+    running = {name: stack.docker("inspect", "-f", "{{.Config.Image}}", name).stdout.strip() for name in VSS_CONTAINERS}
+    wrong = {name: image for name, image in running.items() if not image.endswith(f":{tag}")}
+    assert not wrong, f"the checkout ships VSS {tag}, but {wrong}: set VSS_TAG in .env and make up-vss"
 
 
 @pytest.fixture

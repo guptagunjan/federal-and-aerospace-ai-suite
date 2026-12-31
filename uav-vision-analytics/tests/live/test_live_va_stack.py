@@ -10,7 +10,7 @@ import uuid
 import pytest
 import requests
 
-from lib import stack, va
+from lib import repo, stack, va
 
 pytestmark = pytest.mark.needs_docker
 CONTAINERS = [f"uav-va-{n}" for n in ("broker", "px4", "mavlink-router", "dlstreamer-pipeline-server", "metrics-manager", "nginx")]
@@ -171,3 +171,14 @@ def test_an_unknown_rtsp_path_is_not_served(host_ip):
     if not stack.have("ffprobe"):
         pytest.skip("ffprobe is not installed")
     assert stack.rtsp_probe(f"rtsp://{host_ip}:8555/uav-test-does-not-exist", timeout=6) is None
+
+
+def _running_image(container: str) -> str:
+    return stack.docker("inspect", "-f", "{{.Config.Image}}", container).stdout.strip()
+
+
+def test_the_pipeline_server_runs_the_image_of_the_checkout():
+    """The stack runs the DLSPS tag of .env.example: a .env written before a tag change would test the old image."""
+    shipped = repo.env_example(repo.VA)["DLSTREAMER_PIPELINE_SERVER_IMAGE"]
+    running = _running_image(stack.DLSPS_CONTAINER)
+    assert running == f"{shipped}-pymavlink", f"runs {running}, the checkout ships {shipped}: set DLSTREAMER_PIPELINE_SERVER_IMAGE in .env and make pymav-up"

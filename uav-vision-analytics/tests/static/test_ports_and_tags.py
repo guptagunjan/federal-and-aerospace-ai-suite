@@ -47,11 +47,6 @@ def _vss_tag():
     return repo.env_example(repo.GS)["VSS_TAG"]
 
 
-def _release(tag):
-    """The YYYY.N.N base version of an image tag."""
-    return re.match(r"\d+\.\d+\.\d+", tag).group(0)
-
-
 def test_dlsps_tag_is_the_same_everywhere():
     """Compose, .env.example, scripts and guides all name the DLSPS tag of .env.example (or its -pymavlink variant)."""
     tag = _dlsps_tag()
@@ -61,9 +56,13 @@ def test_dlsps_tag_is_the_same_everywhere():
     assert not wrong, f".env.example says {tag}, but:\n{_where(wrong)}"
 
 
-def test_dlsps_tag_is_an_ubuntu24_release_or_release_candidate():
+DLSPS_TAG_FORMAT = re.compile(r"\d{4}\.\d+\.\d+(?P<weekly>-\d{8}-weekly)?-ubuntu24(?P<rc>-rc\d+)?")
+
+
+def test_dlsps_tag_is_an_ubuntu24_release_release_candidate_or_weekly_build():
+    """Any DLSPS build may be tested: the suite runs against the tag of .env.example, whatever its release line."""
     tag = _dlsps_tag()
-    assert re.fullmatch(r"\d{4}\.\d+\.\d+-ubuntu24(-rc\d+)?", tag), f"unexpected DLSPS tag format {tag}"
+    assert DLSPS_TAG_FORMAT.fullmatch(tag), f"unexpected DLSPS tag format {tag}"
 
 
 def test_metrics_manager_tag_is_the_same_everywhere():
@@ -84,10 +83,21 @@ def test_vss_image_tags_everywhere_match_env_example():
     assert not wrong, f"VSS_TAG is {tag}, but:\n{_where(wrong)}"
 
 
-def test_all_images_belong_to_the_same_release_line():
-    """DLSPS, metrics-manager and VSS carry the same YYYY.N.N base version."""
-    bases = {"dlsps": {_release(_dlsps_tag())}, "vss": {_release(_vss_tag())}, "metrics-manager": {_release(v) for _, _, v, _ in _found(METRICS_TAG)}}
-    assert len(set().union(*bases.values())) == 1, bases
+RELEASE_TAG = re.compile(r"\d{4}\.\d+\.\d+(?:-rc\d+)?")
+
+
+def _other_intel_tags() -> dict:
+    return {"vss": {_vss_tag()}, "metrics-manager": {v for _, _, v, _ in _found(METRICS_TAG)}}
+
+
+@pytest.mark.parametrize("image", ["vss", "metrics-manager"])
+def test_the_other_intel_images_are_pinned_to_a_release_or_release_candidate(image):
+    """DLSPS follows its weekly builds between quarterly releases; VSS and metrics-manager use a release or its rc.
+
+    Each is updated on its own: VSS may move to a new release while metrics-manager stays on the old one.
+    """
+    tags = _other_intel_tags()[image]
+    assert tags and all(RELEASE_TAG.fullmatch(t) for t in tags), f"{image}: {sorted(tags)} (expected YYYY.N.N or YYYY.N.N-rcN)"
 
 
 # ── ports ─────────────────────────────────────────────────────────────────────

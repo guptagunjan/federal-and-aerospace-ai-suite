@@ -1,15 +1,17 @@
 # SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""The pipeline manager and check-cameras in the running container, with configs/cameras-pymavlink.yaml.
+"""The pipeline manager and check-cameras in the running container, with a cameras file.
 
-The disruptive tests start the cameras of the file (streams uav-front-camera ...) with `--start-now` and stop them
-again; they skip when those streams already run. The file is lowered to the devices the host has (a CPU runner has no
-GPU or NPU) and written under /tmp, which the container shares.
+The file is configs/cameras-pymavlink.yaml, lowered to the devices the host has (a CPU runner has no GPU or NPU), or the
+file UAV_TEST_CAMERAS names, used exactly as written so its detection and captioning devices are what runs. The
+disruptive tests start the cameras of the file with `--start-now` and stop them again; they skip when those streams
+already run. The file is copied under /tmp, which the container shares.
 """
 
 import os
 import subprocess
 import uuid
+from pathlib import Path
 
 import pytest
 import yaml
@@ -17,7 +19,8 @@ import yaml
 from lib import devices, repo, stack, va
 
 pytestmark = [pytest.mark.needs_docker, pytest.mark.timeout(900)]
-CAMERAS_FILE = repo.VA / "configs/cameras-pymavlink.yaml"
+SHIPPED_CAMERAS = repo.VA / "configs/cameras-pymavlink.yaml"
+OWN_CAMERAS = os.environ.get("UAV_TEST_CAMERAS")  # a user's cameras file, tested as written
 MANAGER = "/home/pipeline-server/scripts/pipeline_manager.py"
 CAMERA_CONFIG = "/home/pipeline-server/scripts/camera_config.py"
 START_TIMEOUT = 300  # the manager starts the cameras one after the other and waits up to 180 s for each
@@ -34,7 +37,10 @@ def _write_tmp(raw, tag: str) -> str:
 
 @pytest.fixture(scope="module")
 def cameras_file():
-    raw, notes = devices.lowered(yaml.safe_load(CAMERAS_FILE.read_text(encoding="utf-8")))
+    if OWN_CAMERAS:
+        raw, notes = yaml.safe_load(Path(OWN_CAMERAS).read_text(encoding="utf-8")), [f"{OWN_CAMERAS} as written"]
+    else:
+        raw, notes = devices.lowered(yaml.safe_load(SHIPPED_CAMERAS.read_text(encoding="utf-8")))
     path = _write_tmp(raw, "cameras")
     print("cameras used:", notes or "as shipped")
     try:

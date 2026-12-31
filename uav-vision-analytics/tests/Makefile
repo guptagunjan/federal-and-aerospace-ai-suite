@@ -4,6 +4,7 @@
 # Test suite of UAV Vision Analytics and UAV Ground Station.
 # Every run writes a report to reports/<tiers>-<time>/ (report.html, report.md, report.json, junit.xml);
 # reports/latest points at the newest one. Pass pytest options with ARGS="-k camera -x".
+# PROFILE=auto|light|full chooses which optional features the live and e2e tiers test (see README.md, Profiles).
 
 SHELL := /bin/bash
 HERE := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
@@ -12,6 +13,10 @@ PY := $(VENV)/bin/python
 PYTEST := $(PY) -m pytest
 
 .DEFAULT_GOAL := help
+
+ifdef PROFILE
+export UAV_TEST_PROFILE := $(PROFILE)
+endif
 
 .PHONY: help deps lint fmt test test-static test-docs test-skills test-unit test-package test-live test-e2e test-all test-coverage report clean
 
